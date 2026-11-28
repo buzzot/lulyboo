@@ -593,6 +593,8 @@ module.exports = function requestRoutes(router, { db, config }) {
     }
     // New POs: forwarded / CC'd to orders@… → read by AI, wait under Import orders until checked
     if (toList.some((x) => /^orders@/i.test(x.trim()))) {
+      // PO placement first: our PO going out from po@…, or the supplier's answer to one (PO number / their address)
+      try { const pl = await require('../placement').handleEmail({ db, config, from, to: String(f.To || f.to || ''), subject, text: String(f['body-plain'] || text), files: Object.values(parsed.files).flat() }); if (pl.handled) return res.json({ ok: true, placement: true, ...pl }); } catch (e) { console.error('PO placement email:', e.message); }
       try { const out = await require('../order-inbox').handleOrderEmail({ db, config, from, subject, text: String(f['body-plain'] || text), files: Object.values(parsed.files).flat() }); return res.json({ ok: true, orders: true, ...out }); }
       catch (err) { const P = require('../projects'); await P.notifyOwner(config, `[Orders] Could not read an email from ${from}`, `${subject}\n${err.message}`).catch(() => null); return res.json({ ok: true, orders: false, error: err.message }); }
     }

@@ -5859,3 +5859,67 @@ test('warehouse: delivery email matched by container no., plan to confirm, unmat
   pg = (await req(base, 'GET', '/admin/warehouse', { cookie })).text;
   assert.match(pg, /Documents to collect/); assert.match(pg, /Proof of delivery missing/);
 });
+
+test('PO placement: PO sent from po@ waits; supplier proposes changes (highlighted); accept + send updated PO; confirm with signed PO + PI; approve → Purchase orders; bell count', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  process.env.RESEND_API_KEY = 're_test'; process.env.ANTHROPIC_API_KEY = 'test';
+  const PC = require('../src/placement');
+  let ai = {}; const realFetch = global.fetch; const sent = [];
+  global.fetch = async (url, opts) => {
+    if (String(url).startsWith('https://api.resend.com/emails')) { sent.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ id: 'em' }), { status: 200 }); }
+    if (String(url).startsWith('https://api.anthropic.com')) { const b = JSON.parse(opts.body); return new Response(JSON.stringify({ model: 'x', usage: {}, content: [{ type: 'tool_use', name: b.tool_choice.name, input: ai }] }), { status: 200 }); }
+    return realFetch(url, opts);
+  };
+  t.after(() => { global.fetch = realFetch; delete process.env.RESEND_API_KEY; delete process.env.ANTHROPIC_API_KEY; });
+  const s = await db.insert('suppliers', { name: 'Ningbo Kean', email: 'sales@nbkean.com' });
+  const file = (name) => ({ name, type: 'text/csv', buffer: Buffer.from('PO,SKU,Qty,Price\n900031,LB-101,1000,2.10\n900031,LB-102,500,3.40\n') });
+  // 1) our PO goes out from po@ (orders@ in Bcc)
+  ai = { supplier_name: 'Ningbo Kean', orders: [
+    { po: '900031', sku: 'LB-101', product: 'Baby bib', qty: 1000, unit_price: 2.1, currency: 'USD', ready_date: '2027-01-20' },
+    { po: '900031', sku: 'LB-102', product: 'Burp cloth', qty: 500, unit_price: 3.4, currency: 'USD', ready_date: '2027-01-20' }] };
+  let out = await PC.handleEmail({ db, config: {}, from: 'Lulyboo PO <po@lulyboo.com>', to: 'Amy <sales@nbkean.com>', subject: 'PO 900031', text: 'Please confirm.', files: [file('PO 900031.csv')] });
+  assert.equal(out.handled, true);
+  let p = db.tables.po_placements[0];
+  assert.equal(p.status, 'awaiting'); assert.equal(p.supplier_id, s.id); assert.equal(p.lines.length, 2); assert.equal(db.tables.plan_orders?.length || 0, 0, 'nothing in Purchase orders yet');
+  // our forward to orders@ only stays the Import orders path
+  assert.equal((await PC.handleEmail({ db, config: {}, from: 'marsel@lulyboo.com', to: 'orders@in.lulyboo.space', subject: 'Fwd: PO 900099', text: '', files: [file('PO 900099.csv')] })).handled, false);
+  // 2) the supplier proposes changes: price on LB-101, a new ready date for all
+  ai = { agrees: false, changes: [{ line: 'LB-101', field: 'unit_price', to: '2.25' }], general_ready_date: '2027-02-05', questions: ['Can we ship LB-102 in 2 cartons sizes?'], summary: 'Price up on LB-101, ready Feb 5' };
+  out = await PC.handleEmail({ db, config: {}, from: 'Amy <amy@nbkean.com>', subject: 'RE: PO 900031', text: 'New price 2.25 and ready Feb 5', files: [] });
+  p = db.tables.po_placements[0];
+  assert.equal(out.status, 'changes'); assert.equal(p.proposed[0].changes.length, 2); assert.equal(p.proposed[1].changes.length, 1);
+  let cnt = JSON.parse((await req(base, 'GET', '/admin/notifications/count.json', { cookie })).text);
+  assert.equal(cnt.unread, 1, "the changes note (PO-sent note cleared by the reply)");
+  let pg = (await req(base, 'GET', `/admin/orders/placement/${p.id}`, { cookie })).text;
+  assert.match(pg, /pl-ch/); assert.match(pg, /2\.25/); assert.match(pg, /pl-hist/);
+  assert.match((await req(base, 'GET', '/admin/orders/placement', { cookie })).text, /Needs your decision/);
+  assert.match((await req(base, 'GET', '/admin/orders', { cookie })).text, /nt-bell/);
+  // approve is blocked while changes are open
+  await req(base, 'POST', `/admin/orders/placement/${p.id}/approve`, { cookie, form: {} });
+  assert.equal(db.tables.po_placements[0].status, 'changes');
+  // 3) accept the price, keep our own date on LB-101 (untick 0:1) → version 2, then send it back with the PDF
+  assert.equal((await req(base, 'POST', `/admin/orders/placement/${p.id}/accept`, { cookie, form: new URLSearchParams([['pick', '0:0'], ['pick', '1:0']]) })).status, 303);
+  p = db.tables.po_placements[0];
+  assert.equal(p.version, 2); assert.equal(p.lines[0].unit_price, 2.25); assert.equal(p.lines[0].ready_date, '2027-01-20'); assert.equal(p.lines[1].ready_date, '2027-02-05');
+  await req(base, 'POST', `/admin/orders/placement/${p.id}/send`, { cookie, form: { to: 'amy@nbkean.com', cc: 'marsel@lulyboo.com', subject: 'RE: PO 900031 — updated PO', body: 'Hi Amy,\n\nUpdated PO attached.', attach_pdf: '1', status: 'awaiting' } });
+  assert.deepEqual(sent.at(-1).to, ['amy@nbkean.com']); assert.ok(sent.at(-1).attachments?.length, 'PO PDF attached'); assert.ok([].concat(sent.at(-1).reply_to).includes('po@lulyboo.com'));
+  assert.equal(db.tables.po_placements[0].status, 'awaiting');
+  // 4) they confirm with signed PO + PI
+  ai = { agrees: true, changes: [], docs: [{ file_name: 'PO900031 signed.pdf', type: 'signed_po' }, { file_name: 'PI-2231.pdf', type: 'pi' }], summary: 'Confirmed, signed PO and PI attached' };
+  const pdf = (name) => ({ name, type: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test') });
+  out = await PC.handleEmail({ db, config: {}, from: 'amy@nbkean.com', subject: 'RE: PO 900031', text: 'Confirmed', files: [pdf('PO900031 signed.pdf'), pdf('PI-2231.pdf')] });
+  p = db.tables.po_placements[0];
+  assert.equal(out.status, 'confirmed'); assert.ok(p.docs.signed_po); assert.ok(p.docs.pi);
+  // 5) approve → Purchase orders
+  assert.equal((await req(base, 'POST', `/admin/orders/placement/${p.id}/approve`, { cookie, form: {} })).status, 303);
+  assert.equal(db.tables.po_placements[0].status, 'approved');
+  const pos = db.tables.plan_orders.filter((o) => o.po === '900031');
+  assert.equal(pos.length, 2); assert.equal(pos.find((o) => o.sku === 'LB-101').unit_price, 2.25);
+  // the bell's "Needs your action" is empty for this PO now
+  assert.ok(db.tables.notifications.filter((n) => n.ref === p.id).every((n) => n.done_at));
+  pg = (await req(base, 'GET', '/admin/notifications', { cookie })).text;
+  assert.match(pg, /Nothing waiting for you/);
+});

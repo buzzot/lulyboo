@@ -287,6 +287,9 @@
     var hasFiles = function (e) { var t = e.dataTransfer && e.dataTransfer.types; return !!t && Array.prototype.indexOf.call(t, 'Files') >= 0; };
     zones.forEach(function (zone) {
       var input = zone.querySelector('input[type=file]'), list = zone.querySelector('[data-list]'), note = zone.querySelector('[data-note]'), main = zone.querySelector('[data-main]');
+      // a box without its own list / note line still shows what was added (they are optional in the markup)
+      if (!list) { list = document.createElement('ul'); list.className = 'dz-list'; list.setAttribute('data-list', ''); zone.appendChild(list); }
+      if (!note) { note = document.createElement('p'); note.className = 'dz-note'; note.setAttribute('data-note', ''); note.setAttribute('role', 'status'); zone.appendChild(note); }
       var box = zone.querySelector('.mdrop-box'), idle = main.innerHTML, dt = new DataTransfer();
       var MAXN = parseInt(zone.getAttribute('data-max'), 10) || 20;
       var allowed = (input.getAttribute('accept') || '').split(',').map(function (s) { return s.trim().toLowerCase(); }).filter(Boolean);
@@ -3279,3 +3282,16 @@
 
 // Print buttons (customs draft → Print / PDF)
 (function () { document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-print]'); if (b) { e.preventDefault(); window.print(); } }); })();
+
+// Notification bell: count of unread notifications (PO placement, …) from /admin/notifications/count.json
+(function () {
+  var bell = document.querySelector('[data-nt-bell]'); if (!bell || !window.fetch) return;
+  var n = bell.querySelector('[data-nt-n]');
+  var load = function () {
+    fetch('/admin/notifications/count.json', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j) return; var c = j.unread || 0; n.hidden = !c; n.textContent = c > 99 ? '99+' : String(c);
+      bell.classList.toggle('has', c > 0); bell.setAttribute('aria-label', c ? c + ' unread notifications' : 'Notifications');
+    }).catch(function () {});
+  };
+  load(); setInterval(load, 120000);
+})();
