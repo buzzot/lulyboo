@@ -152,7 +152,8 @@ async function customsRecipients(db, c) {
   }
   const groups = [{ key: 'broker', title: 'Customs broker', items: broker }];
   if (ship.length || fwd.forwarder) groups.push({ key: 'fwd', title: `Forwarder · ${mine?.company || fwd.forwarder}`, sub: 'this shipment', items: ship });
-  const other = []; for (const f of fws.filter((f) => f !== mine)) { const e = (String(f.email || '').match(EM) || [])[0]; if (e) take(other, e, f.contact_name, f.company); }
+  // other forwarders only when we don't know who carries this shipment yet
+  const other = []; if (!mine && !fwd.forwarder) for (const f of fws) { const e = (String(f.email || '').match(EM) || [])[0]; if (e) take(other, e, f.contact_name, f.company); }
   if (other.length) groups.push({ key: 'other', title: 'Other forwarders', items: other });
   return groups;
 }

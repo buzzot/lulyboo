@@ -3943,6 +3943,12 @@ test('payments: terms → installments, dates follow the shipment, mark paid, re
   r = await req(base, 'POST', `/admin/orders/shipments/${c.id}/broker`, { cookie, form: { to: 'annie.yang@lax.aftyusa.com, op@lax.aftyusa.com; mandy.yu@lax.aftyusa.com', cc: 'marsel@lulyboo.com', subject: 'Docs', body: 'Hi', doc: '0', go: 'send' } });
   assert.equal(r.status, 303);
   assert.deepEqual(mails.at(-1).to, ['annie.yang@lax.aftyusa.com', 'op@lax.aftyusa.com', 'mandy.yu@lax.aftyusa.com']); assert.deepEqual(mails.at(-1).cc, ['marsel@lulyboo.com']);
+  // the picker lists this shipment's forwarder only — not every forwarder
+  await db.insert('forwarders', { company: 'Topocean Consolidation', contact_name: 'Lily Chen', email: 'lily@topocean.com', active: true });
+  await db.insert('forwarders', { company: 'Flexport', contact_name: 'Mark Ruiz', email: 'ocean@flexport.com', active: true });
+  await db.update('plan_containers', { id: c.id }, { fwd: { ...(db.tables.plan_containers.find((x) => x.id === c.id).fwd || {}), forwarder: 'Topocean Consolidation' } });
+  const pk = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.match(pk, /Forwarder · Topocean Consolidation/); assert.match(pk, /lily@topocean\.com/); assert.doesNotMatch(pk, /ocean@flexport\.com/); assert.doesNotMatch(pk, /Other forwarders/);
   // long names are shortened (PO, document, date received), previews on hover, two-step delete
   await db.insert('plan_files', { supplier_id: s.id, name: 'BL-PO777777.pdf', kind: 'Bill of lading', path: 'x/bl7.pdf', content_type: 'application/pdf', pos: ['777777'], shipment_id: sc.id });
   const longF = await db.insert('plan_files', { supplier_id: s.id, name: 'Invoice - PI_MTY-MG-0919_PO_TBD (1)_20261008222136.pdf', kind: 'Invoice', path: 'x/pi.pdf', content_type: 'application/pdf', pos: ['800018', 'PO800018'], created_at: '2026-11-18T10:00:00Z' });
