@@ -4055,3 +4055,17 @@ div.wr-it{grid-template-columns:1fr auto}.wr-it.ok{border-color:#bfe0cb}.wr-it.o
 .wb-box{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px}.wb-bh{font-weight:700;font-size:13px;margin-bottom:8px;display:flex;justify-content:space-between;gap:6px}.wb-bh .sub{font-weight:400}
 .wb-phs{display:flex;flex-wrap:wrap;gap:6px}.wb-box dl{display:grid;grid-template-columns:62px 1fr;gap:4px 8px;margin:10px 0 0;font-size:13px}.wb-box dt{color:#8a8680}.wb-box dd{margin:0}
 .wr-g2{grid-template-columns:1fr 150px}
+/* receiving: phone fixes — nothing wider than the screen; big Back */
+.wr{overflow-x:hidden}
+.wr-card{grid-template-columns:92px minmax(0,1fr) auto}.wr-main{min-width:0}
+.wr-ttl b,.wr-ttl .sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wr-meta{min-width:0}.wr-docs{flex-wrap:wrap}
+.wr-back{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:8px 18px 8px 12px;margin:2px 0 12px;font-size:17px;font-weight:700;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.wr-back span{font-size:26px;line-height:1;margin-top:-3px}.wr-back:active{background:#f3efec}
+@media (max-width:600px){
+  .wr-card{grid-template-columns:minmax(0,1fr);gap:8px;padding:14px}
+  .wr-when{flex-direction:row;gap:8px;align-items:baseline}.wr-when b{font-size:15px}
+  .wr-go{grid-column:auto;text-align:center;padding:13px}
+  .wr-chead h1{font-size:22px;word-break:break-all}
+  .wr-it-t b{word-break:break-word}
+}

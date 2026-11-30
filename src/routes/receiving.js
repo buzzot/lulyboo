@@ -29,7 +29,7 @@ const flat = (v) => [].concat(v || []).flat().filter((f) => f && f.buffer && f.b
 module.exports = function receivingRoutes(router, { db, config }) {
   const G = (fn) => guard(config, fn);
   const wpage = (req, res, { title, body, back = '', wide = false }) => res.html(page({ title, req, nav: adminNav('wh'), flash: takeFlash(req, res), wide,
-    body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back ? html`<a class="wr-back" href="${back}">‹ Back</a>` : ''}${body}</div>` }));
+    body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back ? html`<a class="wr-back" href="${back}"><span aria-hidden="true">‹</span> Back</a>` : ''}${body}</div>` }));
   const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
   const expSeal = (c) => String(c.fwd?.seal_no || c.seal_no || '').trim();
 
@@ -55,7 +55,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
         <div class="wr-when"><b>${isToday ? 'Today' : x.d.date === PL.addDays(today, 1) ? 'Tomorrow' : wk(x.d.date)}</b>${!isToday && x.d.date !== PL.addDays(today, 1) ? html`<span>${sh(x.d.date)}</span>` : ''}${x.d.time ? html`<span>${x.d.time}</span>` : ''}</div>
         <div class="wr-main"><div class="wr-ttl"><b>${x.r.c.container_no || x.r.c.name || x.r.title}</b><span class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : ''].filter(Boolean).join(' · ')}</span></div>
           <div class="wr-meta"><span><b>${fmtN(x.r.cartons)}</b> ctns</span><span>${x.r.lines.length} item${x.r.lines.length === 1 ? '' : 's'}</span>${docChips(x)}</div>
-          ${s ? html`<div class="wr-prog"><span style="${`width:${Math.min(100, s.expected ? Math.round((s.got / s.expected) * 100) : 0)}%`}"></span></div><div class="wr-pt">${rc.status === 'unloading' ? `Unloading · ${fmtN(s.got)} of ${fmtN(s.expected)} cartons · ${s.pallets} pallets` : rc.status === 'submitted' ? 'Submitted — waiting for review' : 'Done'}</div>` : ''}</div>
+          ${s ? html`<div class="wr-prog"><span style="${`width:${Math.min(100, s.expected ? Math.round((s.got / s.expected) * 100) : 0)}%`}"></span></div><div class="wr-pt">${rc.status === 'unloading' ? `Unloading · ${fmtN(s.got)} of ${fmtN(s.expected)} cartons · ${s.pallets} pallet${s.pallets === 1 ? '' : 's'}` : rc.status === 'submitted' ? 'Submitted — waiting for review' : 'Done'}</div>` : ''}</div>
         <span class="wr-go">${rc?.status === 'unloading' ? 'Continue' : rc ? 'View' : 'Receive'}</span></a>`; };
     const wkEnd = PL.addDays(today, 6); const inWk = sched.filter((x) => x.d.date <= wkEnd);
     const kpi = (n, l, sub, cls = '') => html`<div class="wr-k ${cls}"><b>${n}</b><span>${l}</span>${sub ? html`<em>${sub}</em>` : ''}</div>`;
