@@ -467,7 +467,7 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const fwdDocs = new Set((f.docs || []).map((d) => d.type));
     const bl = [f.hbl_no ? `HBL ${f.hbl_no}` : '', f.mbl_no ? `MBL ${f.mbl_no}` : ''].filter(Boolean).join(' · ');
     const docs = [
-      ...(r.pd ? [] : [{ l: 'Commercial invoice', files: of(/invoice/i) }, { l: 'Packing list', files: of(/packing/i) }]),
+      ...(r.pd ? [] : [{ l: 'Commercial invoice', files: of(/^(?!proforma).*invoice/i) }, { l: 'Packing list', files: of(/packing/i) }]),
       ...(r.kind === 'lcl' ? [{ l: 'Warehouse receipt (FCR)', files: of(/warehouse/i) }] : []),
       { l: r.kind === 'courier' ? 'Courier waybill' : r.kind === 'lcl' ? 'House B/L' : 'Bill of lading', files: uniq([...of(/bill of lading|waybill/i), ...fwdFiles(/bill|bl/i)]), note: bl, okIf: !!(f.hbl_no || f.mbl_no) },
       ...(of(/loading photo/i).length ? [{ l: 'Loading photos', files: of(/loading photo/i), gallery: true }] : []),

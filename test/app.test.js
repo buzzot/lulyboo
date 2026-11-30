@@ -5993,3 +5993,20 @@ test('forwarders: several contacts with title and role; Main → email, Copy →
   const r = await req(base, 'POST', '/admin/logistics/forwarders', { cookie, form: { company: 'Panda', contact_name: 'Cindy', email: 'cindy@panda.cn' }, headers: { accept: 'application/json' } });
   const p = db.tables.forwarders.find((x) => x.company === 'Panda'); assert.ok(p, r.text); assert.equal(p.contacts[0].name, 'Cindy'); assert.equal(p.email, 'cindy@panda.cn');
 });
+
+test('document types: commercial / proforma invoice, sorted list in the portal dropdown, labels', async (t) => {
+  const PL = require('../src/planning');
+  assert.equal(PL.guessKind('PI-200014.pdf'), 'Proforma invoice'); assert.equal(PL.guessKind('Proforma 200014.pdf'), 'Proforma invoice');
+  assert.equal(PL.guessKind('CI-200014.pdf'), 'Invoice'); assert.equal(PL.guessKind('Commercial invoice 200014.pdf'), 'Invoice');
+  assert.deepEqual(PL.kindOptions().slice(0, 5).map((x) => x[1]), ['Detect from the file name', 'Commercial invoice', 'Proforma invoice', 'Packing list', 'Purchase order']);
+  assert.equal(require('../src/podocs').classify({ kind: 'Proforma invoice', name: 'x.pdf' }), 'PI');
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  const s = await db.insert('suppliers', { name: 'Benno' });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '200014', product: 'Bottle', qty: 10 });
+  await db.insert('plan_files', { supplier_id: s.id, name: 'CI-200014.pdf', kind: 'Invoice', path: 'c', pos: ['200014'], content_type: 'application/pdf' });
+  const pg = (await req(base, 'GET', `/admin/orders/view?supplier=${s.id}&po=200014`, { cookie })).text;
+  assert.match(pg, /dc-ksel/); assert.match(pg, /<input type="hidden" name="kind" value="PO">/); assert.match(pg, /dc-tg">Commercial invoice</); assert.doesNotMatch(pg, /<select name="kind">/);
+});

@@ -665,9 +665,14 @@ async function estimateCbm(db, supplierId, lines) {
 }
 
 // ── documents (POs, order reports, packing lists…) ──────────────────────────
-const DOC_KINDS = ['PO', 'Order report', 'Production status', 'Packing list', 'Invoice', 'Bill of lading', 'Warehouse receipt', 'Loading photos', 'Customs entry', 'Other'];
+const DOC_KINDS = ['Invoice', 'Proforma invoice', 'Packing list', 'PO', 'Bill of lading', 'Production status', 'Order report', 'Loading photos', 'Warehouse receipt', 'Customs entry', 'Other'];
+// stored value → what people read ('Invoice' stays the stored name for a commercial invoice)
+const KIND_LABEL = { Invoice: 'Commercial invoice', PO: 'Purchase order', PI: 'Proforma invoice' };
+const kindLabel = (k) => KIND_LABEL[k] || k || 'Document';
+/** Options for the "Type" dropdown: most used first, "Detect" on top. */
+const kindOptions = () => [['', 'Detect from the file name'], ...DOC_KINDS.map((k) => [k, kindLabel(k)])];
 const FILE_MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel', csv: 'text/csv', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', txt: 'text/plain', eml: 'message/rfc822', msg: 'application/vnd.ms-outlook' };
-const guessKind = (name, pos = []) => (/packing/i.test(name) ? 'Packing list' : /invoice|\bci\b|\bpi\b/i.test(name) ? 'Invoice' : /status/i.test(name) ? 'Production status' : pos.length === 1 && /po/i.test(name) ? 'PO' : 'Order report');
+const guessKind = (name, pos = []) => (/packing/i.test(name) ? 'Packing list' : /proforma|\bpi\b/i.test(name) ? 'Proforma invoice' : /invoice|\bci\b/i.test(name) ? 'Invoice' : /status/i.test(name) ? 'Production status' : pos.length === 1 && /po/i.test(name) ? 'PO' : 'Order report');
 /** Store files in the documents bucket and record them, linked to the POs they cover. */
 async function storeFiles(db, supplierId, files, { pos = [], kind = null, batch = null, by = null, shipmentId = null, signed = false, setKind = false } = {}) {
   const saved = []; const errors = []; const skipped = [];
@@ -690,4 +695,4 @@ async function storeFiles(db, supplierId, files, { pos = [], kind = null, batch 
   return { saved, errors, skipped };
 }
 
-module.exports = { combineRepeats, docChecks, saveChecks, poCheck, compareToCheck, amountOf, cleanPo, splitTerms, DOC_KINDS, storeFiles, guessKind, BOXES, LCL_MAX, suggest, today, isoDay, weekStart, isoWeek, weekLabel, short, addDays, state, STATE, readOrders, diff, save, estimateCbm, normPo, TOOL, FIELDS, PACK, PRICE, packingFromText, namesFromCatalog, fillVolumes, duplicateGroups, mergeDuplicates, addToCatalog, catalogMatch, cleanName, volumeFrom, mergePlaceholders, packingToCatalog };
+module.exports = { combineRepeats, docChecks, saveChecks, poCheck, compareToCheck, amountOf, cleanPo, splitTerms, DOC_KINDS, KIND_LABEL, kindLabel, kindOptions, storeFiles, guessKind, BOXES, LCL_MAX, suggest, today, isoDay, weekStart, isoWeek, weekLabel, short, addDays, state, STATE, readOrders, diff, save, estimateCbm, normPo, TOOL, FIELDS, PACK, PRICE, packingFromText, namesFromCatalog, fillVolumes, duplicateGroups, mergeDuplicates, addToCatalog, catalogMatch, cleanName, volumeFrom, mergePlaceholders, packingToCatalog };

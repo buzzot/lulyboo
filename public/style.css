@@ -3936,3 +3936,5 @@ dialog.rp-modal:not(.im-dlg)>.rp-top{padding:18px 22px 0}dialog.rp-modal>.im-pre
 .fw-pc-role{font-size:10.5px;font-weight:700;color:#2f6f4f}.fw-pc-role.cc{color:#6b6b6b}
 @media (max-width:760px){.fc-head{display:none}.fc-row{grid-template-columns:1fr 1fr;padding-bottom:8px;border-bottom:1px dashed var(--line)}.fw-top{grid-template-columns:1fr}}
 .fw-pc{gap:9px;min-width:300px}.fw-pc-1{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}.fw-pc-role{border-radius:5px;padding:0 5px;background:#e8f3ec;font-size:10.5px;line-height:16px}.fw-pc-role.cc{background:#eee}
+/* document type dropdown */
+.dc-k .dd-sel{text-transform:none;letter-spacing:0;font-weight:400;font-size:13px;color:var(--ink)}.dc-k .dd-menu{max-height:460px;overflow:auto}

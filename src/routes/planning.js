@@ -299,7 +299,7 @@ function planningRoutes(router, { db, config }) {
           <form method="post" action="${BASE}/files" enctype="multipart/form-data" data-busy>
             ${SAM.supplierPicker(SAM.pickableSuppliers(allSup, fSup), fSup)}
             <label>PO numbers <input name="pos" value="${fPo}" placeholder="e.g. PO200013, PO200014 (optional)"></label>
-            <label>Type <select name="kind"><option value="">Detect from the file name</option>${PL.DOC_KINDS.map((k) => html`<option>${k}</option>`)}</select></label>
+            <label>Type ${require('./logistics-costs').ddSel('kind', '', PL.kindOptions(), { cls: 'dc-ksel' })}</label>
             <div class="mdrop small" data-filebox><div class="mdrop-box"><input type="file" name="file" multiple required aria-label="Choose files"><span class="dz-main" data-main>Drag &amp; drop or choose files</span><span class="dz-hint">PDF, Excel, Word, images · up to 25 MB each</span></div><ul class="dz-list" data-list></ul><p class="dz-note" data-note role="status"></p></div>
             <label class="cp-chk"><input type="checkbox" name="read" value="1" checked> Read products, quantities and packing with AI (calculates the volume)</label>
             <button class="btn">Upload</button></form></section>
@@ -307,7 +307,7 @@ function planningRoutes(router, { db, config }) {
           ${shown.length ? html`<ul class="cp-filelist">${shown.map((f) => html`<li>
             <span class="cp-ficon ${icon(f).toLowerCase()}">${icon(f)}</span>
             <div class="cp-fmain"><a href="${BASE}/files/${f.id}?inline=1" ${/pdf|image/.test(f.content_type || '') ? raw(`data-preview="${BASE}/files/${f.id}?inline=1" data-type="${/image/.test(f.content_type) ? 'image' : 'doc'}" data-dl="${BASE}/files/${f.id}"`) : raw('target="_blank" rel="noopener"')}><b>${f.name}</b></a>
-              <div class="sub">${f.kind || 'Document'} · ${sups[f.supplier_id]?.name || ''} · ${fmt.date(f.created_at)}${f.size ? ` · ${Math.max(1, Math.round(f.size / 1024))} KB` : ''}</div>
+              <div class="sub">${PL.kindLabel(f.kind)} · ${sups[f.supplier_id]?.name || ''} · ${fmt.date(f.created_at)}${f.size ? ` · ${Math.max(1, Math.round(f.size / 1024))} KB` : ''}</div>
               ${(f.pos || []).length ? html`<div class="cp-pos">${f.pos.slice(0, 12).map((x) => html`<a href="${BASE}?view=docs&po=${encodeURIComponent(x)}">${x}</a>`)}${f.pos.length > 12 ? html`<span class="sub">+${f.pos.length - 12}</span>` : ''}</div>` : ''}</div>
             <div class="cp-facts"><a class="icon-btn" href="${BASE}/files/${f.id}" title="Download" aria-label="Download ${f.name}">⬇</a>
               ${require('../staff').can(require('../staff').current()?.role, 'delete') ? html`<span data-armbox><button type="button" class="bd-del" data-arm title="Delete" aria-label="Delete ${f.name}">×</button><button type="submit" class="bd-yes" form="cp-del-${f.id}">Delete</button><form id="cp-del-${f.id}" method="post" action="${BASE}/files/${f.id}/delete" hidden></form></span>` : ''}</div></li>`)}</ul>`
@@ -621,7 +621,7 @@ function planningRoutes(router, { db, config }) {
     const chk = await PL.poCheck(db, supplier.id, po);
     const files = (await db.list('plan_files', { filters: { supplier_id: supplier.id } }).catch(() => [])).filter((f) => (f.pos || []).some((x) => PL.normPo(x) === PL.normPo(po)) && /\.(pdf|png|jpe?g|webp|xlsx|xlsm|csv)$/i.test(f.name || ''));
     const byDate = (a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''));
-    const f = files.find((x) => chk && x.name === chk.file_name) || files.filter((x) => /^(PO|PI)$/i.test(x.kind || '') || /\bp\.?o\b|purchase|proforma|\bpi\b/i.test(x.name)).sort((a, b) => (b.signed ? 1 : 0) - (a.signed ? 1 : 0) || byDate(a, b))[0];
+    const f = files.find((x) => chk && x.name === chk.file_name) || files.filter((x) => /^(PO|PI|Proforma invoice)$/i.test(x.kind || '') || /\bp\.?o\b|purchase|proforma|\bpi\b/i.test(x.name)).sort((a, b) => (b.signed ? 1 : 0) - (a.signed ? 1 : 0) || byDate(a, b))[0];
     if (!f) return done('warn', `No PO file on ${po} to read — upload the PO in Documents`);
     const buffer = await db.docs.download(f.path);
     const r = await PL.readOrders({ name: f.name, buffer, defaultPo: po, hint: `This document is a purchase order from ${supplier.name}. It belongs to PO ${po}. Record one line per printed line with its quantity, cost and amount.` });
