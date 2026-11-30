@@ -3348,3 +3348,20 @@
     d.close();
   });
 })();
+
+// Forwarder contacts in the edit popup: + Add contact (from the <template>), × removes a row (keeps one)
+(function () {
+  document.addEventListener('click', function (e) {
+    var add = e.target.closest && e.target.closest('[data-fc-add]');
+    if (add) {
+      var f = add.closest('form'), tpl = f && f.querySelector('[data-fc-tpl]'), list = f && f.querySelector('[data-fc-list]'); if (!tpl || !list) return;
+      list.appendChild(tpl.content.cloneNode(true)); var rows = list.querySelectorAll('[data-fc-row]'); var r = rows[rows.length - 1]; if (r) r.querySelector('input').focus();
+      return;
+    }
+    var rm = e.target.closest && e.target.closest('[data-fc-rm]');
+    if (rm) {
+      var row = rm.closest('[data-fc-row]'), lst = row && row.parentNode; if (!row) return;
+      if (lst.querySelectorAll('[data-fc-row]').length > 1) row.remove(); else row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+    }
+  });
+})();

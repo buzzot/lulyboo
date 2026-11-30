@@ -3922,3 +3922,17 @@ dialog.rp-modal:not(.im-dlg)>.rp-top{padding:18px 22px 0}dialog.rp-modal>.im-pre
 /* load plan: ask the forwarder for a status update */
 .lp-askb .lp-asked{font-size:11px;color:var(--muted,#888);font-weight:500;margin-left:4px}
 .lp-ask{width:min(620px,calc(100vw - 32px))}
+/* forwarders: edit popup with contacts */
+.fw-dlg{width:min(860px,calc(100vw - 32px))}.fw-dlg form{padding:0 22px 18px}.fw-dlg .rp-top{display:flex;align-items:center;gap:10px;padding:16px 0 6px}.fw-dlg .rp-top h2{margin:0;flex:1}
+.fw-top{display:grid;grid-template-columns:1fr 1fr;gap:10px}.fw-top label{display:flex;flex-direction:column;gap:3px;font-size:12px}
+.fc-h{display:flex;align-items:baseline;gap:10px;margin:16px 0 6px;padding-top:12px;border-top:1px solid var(--line)}.fc-h .sub{font-size:12px}
+.fc-head,.fc-row{display:grid;grid-template-columns:1.1fr 1.1fr 1.5fr 1fr 118px 28px;gap:6px;align-items:center}
+.fc-head span{font-size:11px;color:var(--muted,#888);text-transform:uppercase;letter-spacing:.04em;padding:0 2px}
+.fc-list{display:flex;flex-direction:column;gap:6px;margin-top:4px}.fc-row input,.fc-row select{min-width:0;font-size:13px}
+.fc-add{margin-top:8px}.fw-act{margin-top:12px;font-size:13px}
+.fw-dlg .rp-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.fw-who{display:inline-flex;flex-direction:column;line-height:1.3}.fw-who .sub{font-size:11.5px}.fw-more{font-size:11.5px;color:var(--accent,#c0574b);font-weight:600}
+.fw-pc{display:flex;flex-direction:column;gap:8px;min-width:240px}.fw-pc-r{display:flex;flex-direction:column;line-height:1.35}.fw-pc-r .sub{font-size:11.5px}
+.fw-pc-role{font-size:10.5px;font-weight:700;color:#2f6f4f}.fw-pc-role.cc{color:#6b6b6b}
+@media (max-width:760px){.fc-head{display:none}.fc-row{grid-template-columns:1fr 1fr;padding-bottom:8px;border-bottom:1px dashed var(--line)}.fw-top{grid-template-columns:1fr}}
+.fw-pc{gap:9px;min-width:300px}.fw-pc-1{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}.fw-pc-role{border-radius:5px;padding:0 5px;background:#e8f3ec;font-size:10.5px;line-height:16px}.fw-pc-role.cc{background:#eee}

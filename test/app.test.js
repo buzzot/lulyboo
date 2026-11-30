@@ -5956,3 +5956,31 @@ test('ask the forwarder for a status update: draft to the forwarder + CC, sent w
   assert.equal((await db.get('plan_containers', c.id)).fwd.asked.length, 1);
   assert.equal(JSON.parse((await req(base, 'GET', `/admin/logistics/planning/containers/${c.id}/ask-update`, { cookie })).text).draft.asked.to, 'cindy@pandalogistics.cn, ops2@pandalogistics.cn');
 });
+
+test('forwarders: several contacts with title and role; Main → email, Copy → cc; old quick add still works; edit popup', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  const form = new URLSearchParams([['company', 'Affinity Shipping'], ['notes', ''], ['active', '1'],
+    ['c_name', 'Oscar Tsai'], ['c_title', 'Sales manager'], ['c_email', 'Oscar.Tsai@lax.aftyusa.com'], ['c_phone', '909-378-2888'], ['c_role', 'main'],
+    ['c_name', 'Annie Yang'], ['c_title', 'Import ops'], ['c_email', 'annie.yang@lax.aftyusa.com'], ['c_phone', ''], ['c_role', 'cc'],
+    ['c_name', 'Ops desk'], ['c_title', 'Trucking'], ['c_email', 'op@lax.aftyusa.com'], ['c_phone', ''], ['c_role', 'other'],
+    ['c_name', ''], ['c_title', ''], ['c_email', ''], ['c_phone', ''], ['c_role', 'other']]);
+  assert.equal((await req(base, 'POST', '/admin/logistics/forwarders', { cookie, form })).status, 303);
+  const f = db.tables.forwarders[0];
+  assert.equal(f.contacts.length, 3); assert.equal(f.email, 'oscar.tsai@lax.aftyusa.com'); assert.equal(f.cc, 'annie.yang@lax.aftyusa.com'); assert.equal(f.contact_name, 'Oscar Tsai'); assert.equal(f.phone, '909-378-2888');
+  const pg = (await req(base, 'GET', '/admin/logistics/forwarders', { cookie })).text;
+  assert.match(pg, new RegExp(`id="fw-ed-${f.id}"`)); assert.match(pg, /\+2 more/); assert.match(pg, /Import ops/); assert.match(pg, /data-open-dialog="fw-new"/);
+  // no Main picked → the first contact with an email becomes Main
+  const f2 = new URLSearchParams([['company', 'Affinity Shipping'], ['active', '1'], ['c_name', 'Annie'], ['c_title', ''], ['c_email', 'annie.yang@lax.aftyusa.com'], ['c_phone', ''], ['c_role', 'cc']]);
+  await req(base, 'POST', `/admin/logistics/forwarders/${f.id}`, { cookie, form: f2 });
+  assert.equal(db.tables.forwarders[0].email, 'annie.yang@lax.aftyusa.com'); assert.equal(db.tables.forwarders[0].contacts[0].role, 'main');
+  // bad email → not saved
+  const f3 = new URLSearchParams([['company', 'X'], ['c_name', 'A'], ['c_title', ''], ['c_email', 'nope@'], ['c_phone', ''], ['c_role', 'main']]);
+  await req(base, 'POST', `/admin/logistics/forwarders/${f.id}`, { cookie, form: f3 });
+  assert.equal(db.tables.forwarders[0].company, 'Affinity Shipping');
+  // quick add from the load plan (old single fields, JSON)
+  const r = await req(base, 'POST', '/admin/logistics/forwarders', { cookie, form: { company: 'Panda', contact_name: 'Cindy', email: 'cindy@panda.cn' }, headers: { accept: 'application/json' } });
+  const p = db.tables.forwarders.find((x) => x.company === 'Panda'); assert.ok(p, r.text); assert.equal(p.contacts[0].name, 'Cindy'); assert.equal(p.email, 'cindy@panda.cn');
+});

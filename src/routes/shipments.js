@@ -146,7 +146,7 @@ async function customsRecipients(db, c) {
   const fwd = c.fwd || {};
   const mine = fws.find((f) => f.id === fwd.forwarder_id) || (fwd.forwarder ? fws.find((f) => low(f.company) && (low(fwd.forwarder).includes(low(f.company).split(/[\s(,]/)[0]) || low(f.company).includes(low(fwd.forwarder).split(/[\s(,]/)[0]))) : null);
   const ship = [];
-  if (mine) { for (const e of String(mine.email || '').match(EM) || []) take(ship, e, mine.contact_name, 'main contact'); for (const e of String(mine.cc || '').match(EM) || []) take(ship, e, '', 'cc on file'); }
+  if (mine) for (const k of require('./forwarders').contactsOf(mine)) if (k.email) take(ship, k.email, k.name, [k.title, k.role === 'main' ? 'main contact' : k.role === 'cc' ? 'cc on file' : ''].filter(Boolean).join(' · '));
   for (const u of await db.list('fwd_updates', { filters: { container_id: c.id }, order: 'created_at.desc' }).catch(() => [])) {
     const m = String(u.from_email || ''); const e = (m.match(EM) || [])[0]; if (e) take(ship, e, m.replace(/<[^>]*>/, '').replace(/["']/g, '').replace(e, '').trim(), 'wrote about this shipment');
   }
