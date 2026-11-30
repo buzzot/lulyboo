@@ -96,7 +96,7 @@ module.exports = function customsDraftRoutes(router, { db, config }) {
           <td>${x.broker && x.ours && !x.same ? html`<form method="post" action="${`${BASE}/${r.id}/customs-draft/keep`}" class="cd-keep"><input type="hidden" name="product_id" value="${x.product_id}"><button class="link small" name="which" value="ours">Ours</button> · <button class="link small" name="which" value="broker">Broker's</button></form>` : x.same ? '✓' : ''}</td></tr>`)}</tbody></table>
         ${mail ? html`<div class="cd-mail"><p><b>${mail.n} line${mail.n === 1 ? '' : 's'} filed higher than our draft (${usd(mail.save)}).</b> If you agree with our codes, ask the broker to file a post-summary correction.</p><button type="button" class="btn small" data-open-dialog="cd-mail">Draft the email…</button></div>
           <dialog id="cd-mail" class="rp-modal" aria-labelledby="cd-mail-t"><form method="post" action="${`${BASE}/${r.id}/customs-draft/email`}" data-busy><div class="rp-top"><h2 id="cd-mail-t">Correction request to the broker</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
-            <label>To <input type="email" name="to" value="${brokerTo}" required placeholder="broker@…"></label><label>Subject <input name="subject" value="${mail.subject}"></label><label>Message <textarea name="body" rows="12" data-grow>${mail.body}</textarea></label>
+            <label>To <input name="to" value="${brokerTo}" required placeholder="broker@… — several: separate with commas"></label><label>CC <input name="cc" value="marsel@lulyboo.com"></label><label>Subject <input name="subject" value="${mail.subject}"></label><label>Message <textarea name="body" rows="12" data-grow>${mail.body}</textarea></label>
             <div class="rp-acts"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn" ${canSend ? '' : raw('disabled title="Email is not configured"')}>Send</button></div></form></dialog>` : ''}`
         : html`<p class="sub">When the broker's entry summary comes in (email to customs@ or + Forwarder update on the shipment), each product is compared here: our code and duty vs the broker's. You pick the code to keep per product, and where ours is lower and defensible the portal drafts a correction request to the broker.</p>`}</section>`;
     res.html(page({
@@ -183,9 +183,11 @@ module.exports = function customsDraftRoutes(router, { db, config }) {
 
   router.post(`${BASE}/:id/customs-draft/email`, G(async (req, res) => {
     const r = await shipment(req.params.id); const { fields } = await parseForm(req);
-    const to = String(fields.to || '').trim(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new HttpError(400, "Enter the broker's email");
+    const EM = /[^\s<>"',;]+@[^\s<>"',;]+\.[^\s<>"',;]+/g;
+    const toL = [...new Set(String(fields.to || '').toLowerCase().match(EM) || [])]; if (!toL.length) throw new HttpError(400, "Enter the broker's email");
+    const ccL = [...new Set(String(fields.cc || '').toLowerCase().match(EM) || [])].filter((e) => !toL.includes(e)); const to = toL.join(', ');
     const { sendEmail } = require('../email');
-    await sendEmail(config, { to, subject: String(fields.subject || 'Classification review').slice(0, 200), text: String(fields.body || '').slice(0, 10000) });
+    await sendEmail(config, { to: toL, cc: ccL, subject: String(fields.subject || 'Classification review').slice(0, 200), text: String(fields.body || '').slice(0, 10000) });
     const d = await getDraft(r); if (d) await db.update('customs_drafts', { id: d.id }, { correction_sent_at: now(), correction_to: to, updated_at: now() }).catch(() => null);
     flash(res, 'ok', `Sent to ${to}`); res.redirect(`${BASE}/${r.id}/customs-draft#cd-cmp`);
   }));

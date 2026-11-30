@@ -3933,12 +3933,16 @@ test('payments: terms → installments, dates follow the shipment, mark paid, re
   await db.insert('plan_files', { supplier_id: s.id, name: 'CI.pdf', kind: 'Invoice', path: 'x/ci.pdf', content_type: 'application/pdf', pos: ['800018'], shipment_id: sc.id });
   db.files.set('docs/x/ci.pdf', Buffer.from('%PDF ci'));
   const det = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
-  assert.match(det, /Docs to the customs broker/); assert.match(det, /send by/);
+  assert.match(det, /Customs documents<\/h2>/); assert.match(det, /send by/);
   r = await req(base, 'POST', `/admin/orders/shipments/${c.id}/broker`, { cookie, form: { to: 'ops@broker.com', subject: 'Docs', body: 'Hi', doc: '0', go: 'send' } });
   assert.equal(r.status, 303);
   assert.ok(db.tables.plan_containers.find((x) => x.id === c.id).broker_docs_sent_at);
   assert.ok(mails.some((x) => x.to.includes('ops@broker.com') && x.attachments?.[0]?.filename === 'CI.pdf'));
   assert.equal(db.tables.settings[0].broker_email, 'ops@broker.com');
+  // several recipients, comma separated, + CC
+  r = await req(base, 'POST', `/admin/orders/shipments/${c.id}/broker`, { cookie, form: { to: 'annie.yang@lax.aftyusa.com, op@lax.aftyusa.com; mandy.yu@lax.aftyusa.com', cc: 'marsel@lulyboo.com', subject: 'Docs', body: 'Hi', doc: '0', go: 'send' } });
+  assert.equal(r.status, 303);
+  assert.deepEqual(mails.at(-1).to, ['annie.yang@lax.aftyusa.com', 'op@lax.aftyusa.com', 'mandy.yu@lax.aftyusa.com']); assert.deepEqual(mails.at(-1).cc, ['marsel@lulyboo.com']);
   // long names are shortened (PO, document, date received), previews on hover, two-step delete
   await db.insert('plan_files', { supplier_id: s.id, name: 'BL-PO777777.pdf', kind: 'Bill of lading', path: 'x/bl7.pdf', content_type: 'application/pdf', pos: ['777777'], shipment_id: sc.id });
   const longF = await db.insert('plan_files', { supplier_id: s.id, name: 'Invoice - PI_MTY-MG-0919_PO_TBD (1)_20261008222136.pdf', kind: 'Invoice', path: 'x/pi.pdf', content_type: 'application/pdf', pos: ['800018', 'PO800018'], created_at: '2026-11-18T10:00:00Z' });

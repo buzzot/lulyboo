@@ -3295,3 +3295,26 @@
   };
   load(); setInterval(load, 120000);
 })();
+
+// Recipient picker: [data-rcpt-open] syncs the ticks with the To field; [data-rcpt-use] writes the ticked addresses back
+(function () {
+  var RE = /[^\s<>"',;]+@[^\s<>"',;]+\.[^\s<>"',;]+/g;
+  document.addEventListener('click', function (e) {
+    var op = e.target.closest && e.target.closest('[data-rcpt-open]');
+    if (op) {
+      var dlg = document.getElementById(op.getAttribute('data-rcpt-open')); var inp = document.getElementById(op.getAttribute('data-rcpt-for'));
+      if (dlg && inp) { var have = (inp.value.toLowerCase().match(RE) || []); dlg.querySelectorAll('[data-rcpt]').forEach(function (c) { c.checked = have.indexOf(c.value) >= 0; }); }
+      return;
+    }
+    var use = e.target.closest && e.target.closest('[data-rcpt-use]');
+    if (!use) return;
+    var d = use.closest('dialog'); var target = document.getElementById(use.getAttribute('data-rcpt-use')); if (!d || !target) return;
+    var picked = Array.prototype.filter.call(d.querySelectorAll('[data-rcpt]'), function (c) { return c.checked; });
+    var typed = (target.value.toLowerCase().match(RE) || []).filter(function (x) { return !d.querySelector('[data-rcpt][value="' + x + '"]'); });
+    target.value = typed.concat(picked.map(function (c) { return c.value; })).join(', ');
+    // greeting: "Hello Lily," when one named person is picked
+    var ta = document.querySelector('[data-greet="' + target.id + '"]');
+    if (ta) { var nm = picked.length === 1 && !typed.length ? (picked[0].getAttribute('data-name') || '').trim().split(/\s+/)[0] : ''; ta.value = ta.value.replace(/^(Hello|Hi|Dear)[^,\n]*,/, 'Hello' + (nm ? ' ' + nm : '') + ','); }
+    d.close();
+  });
+})();

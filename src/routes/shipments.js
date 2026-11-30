@@ -129,6 +129,34 @@ async function load(db) {
 }
 
 /** Progress along the voyage, 0–100. */
+// Who customs documents can go to: the customs broker(s), this shipment's forwarder, other forwarders.
+const EM = /[^\s<>"',;]+@[^\s<>"',;]+\.[^\s<>"',;]+/g;
+async function customsRecipients(db, c) {
+  const low = (x) => String(x || '').trim().toLowerCase();
+  const seen = new Set(); const take = (list, e, name, note) => { e = low(e); if (!e || /@lulyboo\.|@in\./.test(e) || seen.has(e)) return; seen.add(e); list.push({ email: e, name: name || '', note: note || '' }); };
+  const st = (await db.list('settings', { limit: 1 }).catch(() => []))[0] || {};
+  const broker = [];
+  for (const e of String(st.broker_email || '').match(EM) || []) take(broker, e, '', 'default broker');
+  for (const x of await db.list('customs_entries', { order: 'created_at.desc' }).catch(() => [])) {
+    const m = String(x.from_email || ''); const e = (m.match(EM) || [])[0]; if (!e) continue;
+    take(broker, e, m.replace(/<[^>]*>/, '').replace(/["']/g, '').trim().replace(e, '').trim(), x.entry_date ? `sent entry ${sh(x.entry_date)}` : 'sent a 7501');
+    if (broker.length >= 5) break;
+  }
+  const fws = (await db.list('forwarders', { order: 'company.asc' }).catch(() => [])).filter((f) => f.active !== false);
+  const fwd = c.fwd || {};
+  const mine = fws.find((f) => f.id === fwd.forwarder_id) || (fwd.forwarder ? fws.find((f) => low(f.company) && (low(fwd.forwarder).includes(low(f.company).split(/[\s(,]/)[0]) || low(f.company).includes(low(fwd.forwarder).split(/[\s(,]/)[0]))) : null);
+  const ship = [];
+  if (mine) { for (const e of String(mine.email || '').match(EM) || []) take(ship, e, mine.contact_name, 'main contact'); for (const e of String(mine.cc || '').match(EM) || []) take(ship, e, '', 'cc on file'); }
+  for (const u of await db.list('fwd_updates', { filters: { container_id: c.id }, order: 'created_at.desc' }).catch(() => [])) {
+    const m = String(u.from_email || ''); const e = (m.match(EM) || [])[0]; if (e) take(ship, e, m.replace(/<[^>]*>/, '').replace(/["']/g, '').replace(e, '').trim(), 'wrote about this shipment');
+  }
+  const groups = [{ key: 'broker', title: 'Customs broker', items: broker }];
+  if (ship.length || fwd.forwarder) groups.push({ key: 'fwd', title: `Forwarder · ${mine?.company || fwd.forwarder}`, sub: 'this shipment', items: ship });
+  const other = []; for (const f of fws.filter((f) => f !== mine)) { const e = (String(f.email || '').match(EM) || [])[0]; if (e) take(other, e, f.contact_name, f.company); }
+  if (other.length) groups.push({ key: 'other', title: 'Other forwarders', items: other });
+  return groups;
+}
+
 function progress(r, today) {
   if (r.stage === 'delivered' || r.stage === 'arrived' || r.stage === 'customs') return 100;
   if (r.stage === 'courier') return r.from ? 50 : 10;
@@ -585,21 +613,29 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const brokerDlg = r.c && r.kind !== 'courier' ? await (async () => {
                 const PM = require('../payments');
                 const bd = await PM.brokerDocs(db, r.c); const to = await PM.brokerEmail(db);
+                const groups = await customsRecipients(db, r.c); const toSet = new Set(String(to).toLowerCase().match(EM) || []);
+                const pick = html`<dialog id="bd-pick" class="rp-modal bp-dlg" aria-labelledby="bp-t"><div class="bd-in">
+                  <div class="rp-top"><h2 id="bp-t">Send to</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
+                  <p class="sub">The broker files the entry; pick the forwarder when they clear customs for this shipment.</p>
+                  ${groups.map((g) => html`<div class="bp-g"><div class="bp-h"><b>${g.title}</b>${g.sub ? html`<span class="sub">${g.sub}</span>` : ''}</div>
+                    ${g.items.length ? g.items.map((x) => html`<label class="bp-r"><input type="checkbox" value="${x.email}" data-rcpt data-name="${x.name}" ${toSet.has(x.email) ? raw('checked') : ''}><span class="bp-e"><b>${x.name || x.email}</b>${x.name ? html`<span class="sub">${x.email}</span>` : ''}</span>${x.note ? html`<span class="bp-n">${x.note}</span>` : ''}</label>`) : html`<p class="sub bp-none">${g.key === 'fwd' ? html`No email on file — add it under <a href="/admin/logistics/forwarders">Forwarders</a>` : 'None yet — type the address in To'}</p>`}</div>`)}
+                  <div class="rp-acts"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button type="button" class="btn" data-rcpt-use="bd-to">Use selected</button></div></div></dialog>`;
                 const sent = r.c.broker_docs_sent_at; const eta = day(f.eta);
                 const name = `${r.title}${f.container_no ? ` (${f.container_no})` : ''}`;
                 const body = [`Hello,`, '', `Please find attached the documents for our shipment ${name}${f.hbl_no ? `, house B/L ${f.hbl_no}` : ''}${f.mbl_no ? `, master B/L ${f.mbl_no}` : ''}${eta ? `, ETA ${eta}` : ''}${f.pod ? ` at ${f.pod}` : ''}.`, '', `POs: ${[...new Set(r.lines.map((l) => l.po))].join(', ')}`, '', 'Please let us know if anything else is needed for the customs entry.', '', 'Thank you,', 'Lulyboo'].join('\n');
                 return html`<dialog id="broker" class="rp-modal bd-dlg" aria-labelledby="bd-t"><div class="bd-in">
-                  <div class="rp-top"><h2 id="bd-t">Docs to the customs broker</h2>${sent ? html`<span class="shp-f grn">sent ${sh(sent)}</span>` : eta ? html`<span class="shp-f ${daysBetween(today, eta) <= 5 ? 'amb' : 'gry'}">send by ${sh(PL.addDays(eta, -5))}</span>` : ''}<button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
+                  <div class="rp-top"><h2 id="bd-t">Customs documents</h2>${sent ? html`<span class="shp-f grn">sent ${sh(sent)}</span>` : eta ? html`<span class="shp-f ${daysBetween(today, eta) <= 5 ? 'amb' : 'gry'}">send by ${sh(PL.addDays(eta, -5))}</span>` : ''}<button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
                   <form method="post" action="${BASE}/${r.id}/broker" class="shp-brk-f">
-                    <label>To <input type="email" name="to" value="${to}" required placeholder="broker@…"></label>
+                    <div class="bp-to"><label>To <input id="bd-to" name="to" value="${to}" required placeholder="broker@… or forwarder@…" autocomplete="off"></label><button type="button" class="btn ghost small" data-open-dialog="bd-pick" data-rcpt-open="bd-pick" data-rcpt-for="bd-to">Choose…</button></div>
+                    <label>CC <input name="cc" value="marsel@lulyboo.com"></label>
                     <label>Subject <input name="subject" value="${`Customs documents · ${name}${eta ? ` · ETA ${sh(eta)}` : ''}`}"></label>
                     <div class="shp-brk-docs" data-hp-host>${bd.length ? bd.map((x, i) => { const see = canSee(x.type); const u = `${x.url}?inline=1`;
                       return html`<div class="bd-r ${x.pi || x.away ? 'pi' : ''}" data-armbox><label class="bd-l"><input type="checkbox" name="doc" value="${i}" ${x.pi || x.away ? '' : raw('checked')}><span class="bd-po ${x.away ? 'away' : ''}" title="${x.away ? `PO ${x.po} is not in this container's plan — not sent unless you tick it` : x.po ? '' : 'No PO on this file (e.g. a forwarder document for the whole container)'}">${x.po ? `PO ${x.po}` : 'All POs'}</span><span class="bd-k" title="${x.pi ? 'Proforma — not sent by default' : ''}">${x.kind}</span></label>
                         ${see ? html`<a class="bd-f" href="${u}" data-preview="${u}" data-type="${/image/.test(x.type) ? 'image' : 'doc'}" data-dl="${x.url}" data-gallery="${`bd-${r.id}`}" data-hoverprev="${u}" title="${x.nice !== x.name ? `${x.name} — click to preview` : 'Click to preview'}">${x.nice}</a>` : html`<a class="bd-f" href="${x.url}" title="${`${x.name} — download (no preview for this file type)`}">${x.nice}</a>`}
                         <span class="bd-x"><button type="button" class="bd-del" data-arm aria-label="${`Delete ${x.name}`}" title="Delete this file">×</button><button class="bd-yes" form="${`bd-rm-${i}`}" title="${`Delete ${x.name} from the portal`}">✓ Delete</button></span></div>`; }) : html`<span class="sub">No CI / PL / B/L files yet.</span>`}</div>
-                    <label>Message <textarea name="body" rows="7">${body}</textarea></label>
+                    <label>Message <textarea name="body" rows="7" data-greet="bd-to">${body}</textarea></label>
                     <div class="shp-brk-a"><button class="btn small" name="go" value="send">Send email</button><button class="link small" name="go" value="mark">Already sent — mark it</button></div></form>
-                  ${bd.map((x, i) => html`<form id="${`bd-rm-${i}`}" method="post" action="${BASE}/${r.id}/doc/remove" hidden><input type="hidden" name="src" value="${x.src}"><input type="hidden" name="ref" value="${x.ref}"><input type="hidden" name="i" value="${x.i ?? ''}"><input type="hidden" name="back" value="broker"></form>`)}</div></dialog>`;
+                  ${bd.map((x, i) => html`<form id="${`bd-rm-${i}`}" method="post" action="${BASE}/${r.id}/doc/remove" hidden><input type="hidden" name="src" value="${x.src}"><input type="hidden" name="ref" value="${x.ref}"><input type="hidden" name="i" value="${x.i ?? ''}"><input type="hidden" name="back" value="broker"></form>`)}</div></dialog>${pick}`;
     })() : '';
 
     res.html(page({
@@ -865,15 +901,18 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const { r } = await one(req.params.id); const { fields: f } = await parseForm(req);
     if (!r.c) throw new HttpError(400, 'Only for containers and LCL shipments');
     if (f.go === 'mark') { await db.update('plan_containers', { id: r.c.id }, { broker_docs_sent_at: now() }); flash(res, 'ok', 'Marked as sent to the broker'); return res.redirect(`${BASE}/${r.id}#docs`); }
-    const to = String(f.to || '').trim(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new HttpError(400, 'Enter the broker\'s email');
+    const toL = [...new Set(String(f.to || '').toLowerCase().match(EM) || [])]; if (!toL.length) throw new HttpError(400, 'Enter who it goes to — the broker or the forwarder');
+    const ccL = [...new Set(String(f.cc || '').toLowerCase().match(EM) || [])].filter((e) => !toL.includes(e)); const to = toL.join(', ');
     const PM = require('../payments'); const docs = await PM.brokerDocs(db, r.c);
     const pick = [].concat(f.doc || []).map(Number).filter((i) => docs[i]);
     const attachments = [];
     for (const i of pick) { try { const buf = await db.docs.download(docs[i].path); if (buf?.length) attachments.push({ filename: docs[i].nice || docs[i].name, content: buf }); } catch { /* skip */ } }
     const { sendEmail } = require('../email');
-    await sendEmail(config, { to, subject: String(f.subject || 'Customs documents').slice(0, 200), text: String(f.body || '').slice(0, 10000), attachments });
+    await sendEmail(config, { to: toL, cc: ccL, subject: String(f.subject || 'Customs documents').slice(0, 200), text: String(f.body || '').slice(0, 10000), attachments });
     await db.update('plan_containers', { id: r.c.id }, { broker_docs_sent_at: now() });
-    const st = (await db.list('settings', { limit: 1 }).catch(() => []))[0]; if (st && !st.broker_email) await db.update('settings', { id: st.id ?? 1 }, { broker_email: to }).catch(() => null);
+    // remember the broker only when it wasn't a forwarder address
+    const fwdMail = new Set((await db.list('forwarders').catch(() => [])).flatMap((x) => `${x.email || ''} ${x.cc || ''}`.toLowerCase().match(EM) || []));
+    const st = (await db.list('settings', { limit: 1 }).catch(() => []))[0]; if (st && !st.broker_email && !toL.some((e) => fwdMail.has(e))) await db.update('settings', { id: st.id ?? 1 }, { broker_email: toL[0] }).catch(() => null);
     flash(res, 'ok', `Sent to ${to} with ${attachments.length} file${attachments.length === 1 ? '' : 's'}`); res.redirect(`${BASE}/${r.id}#docs`);
   }));
 
