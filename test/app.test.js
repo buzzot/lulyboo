@@ -6066,7 +6066,7 @@ test('warehouse receiving: warehouse role only sees Receiving; arrival photos �
   // 4) admin
   assert.match((await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text, /Review count/);
   const rv = (await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text;
-  assert.match(rv, /4 cartons missing/); assert.match(rv, /Unloaded .* – .*submitted by Jess Ruiz/); assert.match(rv, /5 pallet records/); assert.match(rv, /Removed pallet 3 \(99 ctns\)/);
+  assert.match(rv, /4 cartons missing/); assert.match(rv, /unloaded .* – .* · by Jess Ruiz/); assert.match(rv, /1 item different from the packing list/); assert.match(rv, /4 to go|−4|-4/); assert.match(rv, /5 pallet records/); assert.match(rv, /Removed pallet 3 \(99 ctns\)/);
   assert.ok(rv.indexOf('Submitted —') < rv.indexOf('pallet records') && rv.indexOf('pallet records') < rv.indexOf('Arrived'), 'pallet block between Submitted and Arrived');
   assert.equal((await req(base, 'POST', `/admin/warehouse/receipts/${rc.id}/delivered`, { cookie: owner, form: {} })).status, 303);
   assert.equal(db.tables.wh_receipts[0].status, 'reviewed');

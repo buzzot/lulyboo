@@ -219,20 +219,50 @@ module.exports = function receivingRoutes(router, { db, config }) {
   router.get(`${A}/:rid`, G(async (req, res) => {
     const rc = await db.get('wh_receipts', req.params.rid).catch(() => null); if (!rc) throw new HttpError(404, 'Receiving not found');
     const x = await rowOf(rc.container_id); const s = RV.summary(rc); const r = x.r;
-    const ph = (list) => (list || []).map((f) => photo(rc.id, f));
-    res.html(page({ title: `Receiving · ${rc.title || ''}`, req, nav: adminNav('warehouse'), flash: takeFlash(req, res), body: html`
-      <p class="crumbs"><a href="/admin/warehouse">Warehouse</a> · <a href="${req.staff?.role === 'whmanager' ? `/admin/whm/${r.c.id}` : `/admin/orders/shipments/${r.c.id}`}">${r.title}</a></p>
-      <div class="head-row"><div><h1>Receiving · ${r.c.container_no || r.title}</h1><p class="muted">${rc.status === 'unloading' ? `Unloading since ${sh(rc.started_at)} ${tm(rc.started_at)} — ${rc.started_by || ''}` : `Unloaded ${sh(rc.started_at)} ${tm(rc.started_at)} – ${tm(rc.submitted_at)} (${dur(rc.started_at, rc.submitted_at)}) · submitted by ${rc.submitted_by || ''}`}${rc.arrival?.time ? ` · arrived ${rc.arrival.time}` : ''}${rc.seal_no ? ` · seal ${rc.seal_no}` : ''}${rc.seal_off ? html` <span class="cp-tag bad">seal should be ${expSeal(r.c)}</span>` : ''}</p></div>
-        <div class="cp-acts">${rc.status === 'submitted' ? html`<form method="post" action="${`${A}/${rc.id}/reopen`}" data-confirm="Send it back to the warehouse for a recount?"><button class="btn ghost small">Send back for recount</button></form>
-          ${req.staff?.role === 'whmanager' ? '' : html`<form method="post" action="${`${A}/${rc.id}/delivered`}"><button class="btn small">Mark delivered</button></form>`}` : rc.status === 'reviewed' ? html`<span class="cp-tag ok">Delivered ${sh(rc.reviewed_at)}</span>` : ''}</div></div>
-      <div class="rv-k">${[[fmtN(s.got), `of ${fmtN(s.expected)} cartons`], [s.pallets, 'pallets'], [s.diffs.length || '✓', s.diffs.length ? 'items different' : 'all items match']].map(([a, b], i) => html`<div class="${i === 2 && s.diffs.length ? 'bad' : ''}"><b>${a}</b><span>${b}</span></div>`)}</div>
-      ${s.diffs.length ? html`<section class="card"><h2 class="sec">Differences</h2>${s.diffs.map((l) => html`<div class="rv-diff"><div><b>${l.sku || l.name}</b> ${l.sku ? l.name : ''} <span class="sub">PO ${l.po}</span></div><div class="rv-dn"><span>list ${fmtN(l.expected)}</span><span>counted <b>${fmtN(l.got)}</b></span><b class="${l.diff > 0 ? 'wr-over' : 'wr-short'}">${l.diff > 0 ? '+' : ''}${l.diff}</b></div>${l.note ? html`<p class="rv-note">${l.note}</p>` : ''}<div class="rv-phs">${ph(l.photos)}</div></div>`)}${rc.report?.note ? html`<p class="rv-note"><b>Note:</b> ${rc.report.note}</p>` : ''}</section>` : ''}
-      <section class="card"><h2 class="sec">Arrival</h2><div class="rv-arr"><div><span class="sub">Container</span><div class="rv-phs">${ph(rc.arrival?.container)}</div></div><div><span class="sub">Driver's papers — filed as Proof of delivery</span><div class="rv-phs">${ph(rc.arrival?.papers)}</div></div></div></section>
-      <section class="card"><h2 class="sec">Count by item</h2><div class="ss-wrap"><table class="ss-t"><thead><tr><th>PO</th><th>Item</th><th class="r">Packing list</th><th class="r">Counted</th><th class="r">Diff</th><th>Pallets</th></tr></thead><tbody>
-        ${s.lines.map((l) => html`<tr><td>${l.po}</td><td><b>${l.sku}</b> ${l.name}</td><td class="r">${fmtN(l.expected)}</td><td class="r"><b>${fmtN(l.got)}</b></td><td class="r ${l.diff ? (l.diff > 0 ? 'wr-over' : 'wr-short') : ''}">${l.diff ? `${l.diff > 0 ? '+' : ''}${l.diff}` : '—'}</td>
-          <td class="rv-pl">${(l.pallets || []).map((p) => html`<span class="rv-p">${p.loose ? 'loose' : `P${p.n}`} ${p.ctns}${p.photo ? html` <a href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" target="_blank" rel="noopener">📷</a>` : ''}</span>`)}</td></tr>`)}
-      </tbody></table></div></section>
-      ${history(rc)}` }));
+    const live = rc.status === 'unloading'; const wm = req.staff?.role === 'whmanager';
+    const pct = s.expected ? Math.min(100, Math.round((s.got / s.expected) * 100)) : 0;
+    const match = s.lines.filter((l) => l.got && !l.diff).length;
+    const short = s.diffs.filter((l) => l.diff < 0).reduce((a, l) => a + l.diff, 0); const over = s.diffs.filter((l) => l.diff > 0).reduce((a, l) => a + l.diff, 0);
+    const st = live ? ['Unloading', 'amb'] : rc.status === 'reviewed' ? ['Delivered', 'ok'] : ['Submitted — to review', 'info'];
+    const ph = (list) => (list || []).map((f) => photo(rc.id, f, 'rv'));
+    const sign = (n) => `${n > 0 ? '+' : ''}${fmtN(n)}`;
+    const es = expSeal(r.c);
+    const kpi = (big, label, sub, cls = '') => html`<div class="rv-kp ${cls}"><b>${big}</b><span>${label}</span>${sub ? html`<em>${sub}</em>` : ''}</div>`;
+    res.html(page({ title: `Receiving · ${rc.title || ''}`, req, nav: adminNav('warehouse'), flash: takeFlash(req, res), wide: true, body: html`
+      <p class="crumbs"><a href="/admin/warehouse">Warehouse</a> · <a href="${wm ? `/admin/whm/${r.c.id}` : `/admin/orders/shipments/${r.c.id}`}">${r.title}</a></p>
+      <div class="rv-head"><div><div class="rv-ttl"><h1>${r.c.container_no || r.title}</h1><span class="rv-st ${st[1]}">${st[0]}</span></div>
+        <p class="muted">${[r.c.name, r.c.box, live ? `unloading since ${tm(rc.started_at)} (${dur(rc.started_at)})` : `unloaded ${sh(rc.started_at)} ${tm(rc.started_at)} – ${tm(rc.submitted_at)} · ${dur(rc.started_at, rc.submitted_at)}`, `by ${rc.submitted_by || rc.started_by || ''}`].filter(Boolean).join(' · ')}</p></div>
+        <div class="rv-acts">${rc.status === 'submitted' ? html`<form method="post" action="${`${A}/${rc.id}/reopen`}" data-confirm="Send it back to the warehouse for a recount?"><button class="btn ghost">Send back for recount</button></form>
+          ${wm ? '' : html`<form method="post" action="${`${A}/${rc.id}/delivered`}" data-confirm="${`Mark ${r.c.container_no || r.title} delivered with these counts? ${s.diffs.length ? `${s.diffs.length} item(s) different — shortages are noted on the supplier.` : 'All items match.'}`}"><button class="btn">Mark delivered</button></form>`}` : rc.status === 'reviewed' ? html`<span class="cp-tag ok">Delivered ${sh(rc.reviewed_at)} · ${rc.reviewed_by || ''}</span>` : html`<span class="sub">Updates as the warehouse adds pallets</span>`}</div></div>
+      <div class="rv-kpis">
+        <div class="rv-kp rv-main"><div class="rv-ring" style="${`--p:${pct}`}"><span>${pct}%</span></div><div><b>${fmtN(s.got)}</b><span>of ${fmtN(s.expected)} cartons counted</span><em>${s.pallets} pallet${s.pallets === 1 ? '' : 's'}${s.lines.some((l) => (l.pallets || []).some((p) => p.loose)) ? ' + loose' : ''}</em></div></div>
+        ${kpi(`${match}/${s.lines.length}`, 'items match', live ? `${s.started} started` : '', match === s.lines.length ? 'ok' : '')}
+        ${live ? kpi(fmtN(s.lines.reduce((a, l) => a + Math.max(0, l.expected - l.got), 0)), 'cartons to go', `${s.lines.length - s.started} item${s.lines.length - s.started === 1 ? '' : 's'} not started`) : kpi(short ? sign(short) : '0', 'short', short ? `${s.diffs.filter((l) => l.diff < 0).length} item(s)` : 'nothing missing', short ? 'bad' : 'ok')}
+        ${live ? kpi(rc.arrival?.time || tm(rc.started_at), 'arrived', rc.seal_no ? `seal ${rc.seal_no}` : '') : kpi(over ? sign(over) : '0', 'over', over ? `${s.diffs.filter((l) => l.diff > 0).length} item(s)` : 'no extras', over ? 'warn' : 'ok')}
+      </div>
+      ${!live && s.diffs.length ? html`<div class="rv-alert"><b>${s.diffs.length} item${s.diffs.length > 1 ? 's' : ''} different from the packing list.</b> Check the notes and photos below before you mark it delivered — shortages are noted on the supplier's record.</div>` : ''}
+      ${rc.seal_off ? html`<div class="rv-alert bad"><b>Seal number doesn't match.</b> The warehouse read ${rc.seal_no}, the shipping documents say ${es}. Check the container photos.</div>` : ''}
+      <div class="rv-grid"><div class="rv-maincol">
+        <section class="card rv-items"><div class="rv-sh"><h2 class="sec">Count by item</h2><span class="sub">${s.lines.length} item${s.lines.length === 1 ? '' : 's'} · ${fmtN(s.expected)} cartons on the packing list</span></div>
+          ${s.lines.map((l) => { const lp = l.expected ? Math.min(100, Math.round((l.got / l.expected) * 100)) : 0; const state = !l.got ? (live ? 'todo' : 'short') : !l.diff ? 'ok' : l.diff > 0 ? 'over' : live ? 'part' : 'short';
+            return html`<div class="rv-it ${state}"><div class="rv-it-h">
+              <div class="rv-it-t"><b>${l.sku || l.name}</b><span>${l.sku ? l.name : ''}</span><span class="sub">PO ${l.po}</span></div>
+              <div class="rv-it-bar"><span class="wr-prog ${state === 'ok' ? 'ok' : state === 'over' || state === 'short' ? 'over' : ''}"><span style="${`width:${lp}%`}"></span></span><span class="sub">${fmtN(l.got)} / ${fmtN(l.expected)}</span></div>
+              <div class="rv-it-d">${state === 'ok' ? html`<span class="rv-pill ok">✓ match</span>` : state === 'todo' ? html`<span class="rv-pill">not started</span>` : live && l.diff < 0 ? html`<span class="rv-pill">${fmtN(-l.diff)} to go</span>` : html`<span class="rv-pill ${l.diff > 0 ? 'warn' : 'bad'}">${sign(l.diff)}</span>`}</div></div>
+              ${(l.pallets || []).length ? html`<div class="rv-pals">${(l.pallets || []).map((p) => html`<span class="rv-pal ${p.loose ? 'loose' : ''}" title="${`${tm(p.at)}${p.by ? ` · ${p.by}` : ''}`}"><i>${p.loose ? 'L' : `#${p.n}`}</i>${p.ctns}${p.photo ? html`<a href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" target="_blank" rel="noopener" aria-label="Pallet photo">📷</a>` : ''}</span>`)}</div>` : ''}
+              ${l.note || (l.photos || []).length ? html`<div class="rv-why">${l.note ? html`<p>${l.note}</p>` : ''}${(l.photos || []).length ? html`<div class="rv-phs">${ph(l.photos)}</div>` : ''}</div>` : ''}</div>`; })}
+          ${rc.report?.note ? html`<p class="rv-note"><b>Note from the warehouse:</b> ${rc.report.note}</p>` : ''}
+        </section>
+        ${history(rc)}
+      </div>
+      <aside class="rv-side">
+        <section class="card"><h2 class="sec">Arrival</h2>
+          <dl class="rv-dl"><dt>Arrived</dt><dd>${rc.arrival?.time || tm(rc.arrival?.at || rc.started_at)} · ${sh(rc.started_at)}</dd><dt>Seal</dt><dd>${rc.seal_no || '—'}${es ? html` ${rc.seal_off ? html`<span class="cp-tag bad">≠ ${es}</span>` : rc.seal_no ? html`<span class="cp-tag ok">matches</span>` : html`<span class="sub">expected ${es}</span>`}` : ''}</dd><dt>Received by</dt><dd>${rc.started_by || '—'}</dd></dl>
+          <div class="rv-ph-h">Container</div><div class="rv-phs">${ph(rc.arrival?.container)}</div>
+          <div class="rv-ph-h">Driver's papers <span class="sub">filed as POD</span></div><div class="rv-phs">${ph(rc.arrival?.papers)}</div></section>
+        <section class="card"><h2 class="sec">Documents</h2><div class="rv-docs">${WH.DOCS.map(([k, sh2]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}">${x.docs[k].length ? '✓ ' : ''}${sh2}</span>`)}</div>
+          ${x.docs['Warehouse receipt'].length ? html`<p class="sub rv-rep">Receiving report: <a href="${wm ? `/admin/whm/${r.c.id}/f/del/x/${x.docs['Warehouse receipt'].slice(-1)[0].i}` : `/admin/orders/shipments/${r.id}/file/${x.docs['Warehouse receipt'].slice(-1)[0].i}?inline=1`}" target="_blank" rel="noopener">${x.docs['Warehouse receipt'].slice(-1)[0].name}</a></p>` : html`<p class="sub rv-rep">The receiving report is filed as the warehouse receipt when the count is submitted.</p>`}</section>
+      </aside></div>` }));
   }));
   function dur(a, b) { const m = Math.max(0, Math.round((Date.parse(b || new Date().toISOString()) - Date.parse(a)) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; }
   // History: the main steps; every pallet record (and removal) in a closed sub-block, newest first
