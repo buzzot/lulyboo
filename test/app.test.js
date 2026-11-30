@@ -6030,16 +6030,19 @@ test('warehouse receiving: warehouse role only sees Receiving; arrival photos â†
   const a = await db.insert('plan_orders', { supplier_id: s.id, po: '600014', sku: 'LB-SB-01', product: 'Silicone bib', qty: 4800, cartons: 240, cbm: 20, container_id: c.id, shipped: true });
   const b = await db.insert('plan_orders', { supplier_id: s.id, po: '600014', sku: 'LB-SB-02', product: 'Silicone bib blush', qty: 4400, cartons: 220, cbm: 18, container_id: c.id, shipped: true });
   let pg = (await req(base, 'GET', '/admin/wh', { cookie: jess })).text;
-  assert.match(pg, /TCLU9707538/); assert.match(pg, /Receive</); assert.doesNotMatch(pg, /qk-btn/);
+  assert.match(pg, /TCLU9707538/); assert.match(pg, /Receive</); assert.doesNotMatch(pg, /qk-btn/); assert.doesNotMatch(pg, /Ningbo Coooko/, 'no supplier names for the warehouse');
   // 1) arrival: both photo sets are required
   const send = async (path, parts) => { const fd = new FormData(); for (const [k, v, n] of parts) { if (n) fd.append(k, new Blob([v], { type: 'image/jpeg' }), n); else fd.append(k, v); } const r = await fetch(base + path, { method: 'POST', headers: { cookie: jess }, body: fd, redirect: 'manual' }); return r.status; };
   assert.equal(await send(`/admin/wh/${c.id}/start`, [['container', 'img', 'door.jpg'], ['seal', 'YM1']]), 303);
   assert.equal((db.tables.wh_receipts || []).length, 0, 'papers photo missing â†’ not started');
   assert.equal(await send(`/admin/wh/${c.id}/start`, [['container', 'img', 'door.jpg'], ['papers', 'img', 'pod.jpg'], ['seal', 'YM1']]), 303);
   let rc = db.tables.wh_receipts[0]; assert.equal(rc.status, 'unloading'); assert.equal(rc.lines.length, 2); assert.equal(rc.seal_no, 'YM1');
+  assert.equal(rc.seal_off, false);
+  pg = (await req(base, 'GET', `/admin/wh/${c.id}`, { cookie: jess })).text;
+  assert.match(pg, /wb-add/); assert.doesNotMatch(pg, /Ningbo Coooko/);
   assert.ok((await db.get('plan_containers', c.id)).delivery_files.some((f) => f.kind === 'Proof of delivery'));
   // 2) pallets
-  for (const q of [120, 120]) assert.equal(await send(`/admin/wh/${c.id}/item/${a.id}/pallet`, [['ctns', String(q)]]), 303);
+  for (const q of [120, 120]) assert.equal(await send(`/admin/wh/${c.id}/item/${a.id}/pallet${q === 120 ? '?back=board' : ''}`, [['ctns', String(q)]]), 303);
   for (const q of [100, 100, 99]) await send(`/admin/wh/${c.id}/item/${b.id}/pallet`, [['ctns', String(q)], ['photo', 'img', 'pal.jpg']]);
   await send(`/admin/wh/${c.id}/item/${b.id}/pallet/2/remove`, []);   // wrong entry
   await send(`/admin/wh/${c.id}/item/${b.id}/pallet`, [['ctns', '16'], ['loose', '1']]);
@@ -6068,4 +6071,19 @@ test('warehouse receiving: warehouse role only sees Receiving; arrival photos â†
   assert.equal((await db.get('plan_orders', b.id)).received_qty, 216); assert.equal((await db.get('plan_orders', a.id)).received_qty, 240);
   assert.ok((await db.get('plan_containers', c.id)).delivered_at);
   assert.ok(db.tables.supplier_activities.some((x) => /Shortage/.test(x.summary)));
+});
+
+test('warehouse receiving: seal number different from the shipping documents â†’ flagged + notified; report PDF', async () => {
+  const db = seedDb(); const RV = require('../src/receiving');
+  const c = await db.insert('plan_containers', { name: 'NB0030', box: '40HQ', container_no: 'TIIU8761720', fwd: { seal_no: 'HLK5526695' } });
+  const l = await db.insert('plan_orders', { po: '600020', sku: 'IBSS', product: 'Bib', cartons: 28, qty: 280, container_id: c.id });
+  const img = { name: 'a.jpg', type: 'image/jpeg', buffer: Buffer.from('x') };
+  let rc = await RV.start(db, { r: { c, title: 'NB0030', lines: [l] }, container: [img], papers: [img], seal: 'hlk-552 6695', arrived: '9:10', expectedSeal: 'HLK5526695', by: 'Jess' });
+  assert.equal(rc.seal_off, false, 'same number, other spacing'); assert.equal(rc.arrival.time, '9:10');
+  await db.update('wh_receipts', { id: rc.id }, { status: 'x' });
+  const c2 = await db.insert('plan_containers', { name: 'NB0031', box: '40HQ', container_no: 'TIIU0000001' });
+  rc = await RV.start(db, { r: { c: c2, title: 'NB0031', lines: [l] }, container: [img], papers: [img], seal: 'HLK5526696', expectedSeal: 'HLK5526695', by: 'Jess' });
+  assert.equal(rc.seal_off, true); assert.ok(db.tables.notifications.some((n) => /seal number doesn't match/.test(n.title)));
+  rc = await RV.addPallet(db, rc, l.id, { ctns: 24 }); rc = await RV.addPallet(db, rc, l.id, { ctns: 4 });
+  const pdf = await RV.reportPdf(db, rc); assert.equal(pdf.slice(0, 4).toString(), '%PDF');
 });

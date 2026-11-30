@@ -3382,3 +3382,10 @@
     var f = c.closest('form'); var n = f && f.querySelector('[data-wr-num]'); if (n) { n.value = c.getAttribute('data-wr-set'); n.focus(); }
   });
 })();
+
+// Receiving tally board: after adding a pallet, the same row's box is ready for the next number
+(function () {
+  var m = /[?&]l=([^&#]+)/.exec(location.search); if (!m) return;
+  var row = document.getElementById('l-' + decodeURIComponent(m[1])); var inp = row && row.querySelector('[data-wb-in]');
+  if (inp && window.matchMedia('(min-width: 900px)').matches) { inp.focus(); }
+})();

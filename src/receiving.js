@@ -45,14 +45,18 @@ function linesFrom(r) {
 }
 
 /** Step 1: arrival photos → a receipt in "unloading". Driver papers are also filed on the container as Proof of delivery. */
-async function start(db, { r, container = [], papers = [], seal = '', by = '' }) {
+async function start(db, { r, container = [], papers = [], seal = '', arrived = '', expectedSeal = '', by = '' }) {
   const c = r.c; if (!c) throw new Error('No container');
   if (!container.length) throw new Error('Take at least one photo of the container (number / seal)');
   if (!papers.length) throw new Error("Take a photo of the driver's papers (delivery order / POD)");
   const have = await forContainer(db, c.id); if (have && have.status !== 'reopened_new') return have;
   const cp = await store(db, c.id, container, 'container'); const pp = await store(db, c.id, papers, 'papers');
-  const rc = await db.insert('wh_receipts', { container_id: c.id, status: 'unloading', title: r.title || c.container_no || '', seal_no: String(seal || '').trim().slice(0, 40) || null,
-    arrival: { container: cp, papers: pp, at: now(), by }, lines: linesFrom(r), started_at: now(), started_by: by, log: [{ at: now(), by, text: 'Arrived — photos taken, unloading started' }], created_at: now(), updated_at: now() });
+  const norm = (v) => String(v || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const sealOff = !!(norm(seal) && norm(expectedSeal) && norm(seal) !== norm(expectedSeal));
+  const rc = await db.insert('wh_receipts', { container_id: c.id, status: 'unloading', title: r.title || c.container_no || '', seal_no: String(seal || '').trim().slice(0, 40) || null, seal_off: sealOff,
+    arrival: { container: cp, papers: pp, at: now(), by, time: /^\d{1,2}:\d{2}$/.test(String(arrived || '')) ? String(arrived) : null }, lines: linesFrom(r), started_at: now(), started_by: by,
+    log: [{ at: now(), by, text: `Arrived${/^\d{1,2}:\d{2}$/.test(String(arrived || '')) ? ` ${arrived}` : ''} — photos taken, unloading started` }, ...(sealOff ? [{ at: now(), by, text: `Seal ${String(seal).trim()} — should be ${expectedSeal}` }] : [])], created_at: now(), updated_at: now() });
+  if (sealOff) await require('./placement').notify(db, { kind: 'receiving', ref: rc.id, link: `/admin/warehouse/receipts/${rc.id}`, title: `${r.title || c.container_no || 'Container'}: seal number doesn't match`, body: `The warehouse read ${String(seal).trim()}, the shipping documents say ${expectedSeal}. Check the seal photo.` });
   // the driver's papers count as the proof of delivery
   const fresh = await db.get('plan_containers', c.id).catch(() => c);
   await db.update('plan_containers', { id: c.id }, { delivery_files: [...(fresh.delivery_files || []), ...pp.map((f) => ({ ...f, kind: 'Proof of delivery', by, note: 'Photo at unloading' }))], updated_at: now() }).catch(() => null);
@@ -121,19 +125,34 @@ async function reviewed(db, rc, by = '') {
 }
 
 async function reportPdf(db, rc) {
+  // laid out like the warehouse's paper tally sheet: item, a box per pallet (CS), total — plus packing list and difference
   const PDF = require('./pdf'); const d = PDF.doc(); const s = summary(rc);
-  d.text(40, 50, 'RECEIVING REPORT', { size: 18, bold: true });
-  d.text(40, 76, `${rc.title || ''}${rc.seal_no ? `  ·  seal ${rc.seal_no}` : ''}  ·  ${PL.short(String(rc.report?.at || now()).slice(0, 10))}  ·  counted by ${rc.report?.by || rc.started_by || ''}`, { size: 10, color: '#666666' });
-  d.text(40, 96, `${s.got} of ${s.expected} cartons  ·  ${s.pallets} pallets  ·  ${s.diffs.length ? `${s.diffs.length} item(s) different` : 'all items match the packing list'}`, { size: 11 });
-  let y = 130; const cols = [[40, 'PO', 60], [100, 'SKU', 90], [190, 'Item', 210], [405, 'Packing list', 60], [470, 'Counted', 50], [525, 'Diff', 40]];
-  d.rect(36, y - 4, 540, 18, { fill: '#f3efec' }); for (const [x, h] of cols) d.text(x, y, h, { size: 9, bold: true }); y += 20;
+  const c = await db.get('plan_containers', rc.container_id).catch(() => null);
+  const t = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
+  d.text(40, 46, 'RECEIVING REPORT', { size: 18, bold: true });
+  d.text(40, 72, `Container ${c?.container_no || rc.title || ''}${rc.seal_no ? `    Seal ${rc.seal_no}` : ''}`, { size: 11, bold: true });
+  d.text(40, 88, `Date ${PL.short(String(rc.report?.at || now()).slice(0, 10))}    Arrived ${rc.arrival?.time || t(rc.arrival?.at)}    Finished ${t(rc.report?.at || now())}`, { size: 10, color: '#555555' });
+  d.text(40, 104, `${s.got} of ${s.expected} cartons  ·  ${s.pallets} pallets  ·  ${s.diffs.length ? `${s.diffs.length} item(s) different` : 'all items match the packing list'}`, { size: 10 });
+  const per = 10; let y = 132; const X = { item: 40, ps: 150, tot: 455, list: 495, diff: 540 }; const w = (X.tot - X.ps - 6) / per;
+  const head = () => { d.rect(36, y - 4, 540, 18, { fill: '#f3efec' }); d.text(X.item, y, 'ITEM', { size: 8, bold: true }); for (let k = 0; k < per; k++) d.text(X.ps + k * w + 4, y, 'CS', { size: 8, bold: true }); d.text(X.tot, y, 'TOTAL', { size: 8, bold: true }); d.text(X.list, y, 'LIST', { size: 8, bold: true }); d.text(X.diff, y, 'DIFF', { size: 8, bold: true }); y += 20; };
+  head();
   for (const l of s.lines) {
-    d.text(40, y, String(l.po), { size: 9 }); d.text(100, y, PDF.fit(l.sku, 88, 9), { size: 9 }); d.text(190, y, PDF.fit(l.name, 210, 9), { size: 9 });
-    d.text(405, y, String(l.expected), { size: 9 }); d.text(470, y, String(l.got), { size: 9 }); d.text(525, y, l.diff ? `${l.diff > 0 ? '+' : ''}${l.diff}` : '-', { size: 9, bold: !!l.diff });
-    if (l.note) { y += 13; d.text(190, y, PDF.fit(`Note: ${l.note}`, 380, 8), { size: 8, color: '#8a4b14' }); }
-    d.line(36, y + 14, 576, y + 14); y += 18; if (y > 720) { d.page(); y = 50; }
+    const ps = l.pallets || []; const rows = Math.max(1, Math.ceil(ps.length / per));
+    for (let r = 0; r < rows; r++) {
+      if (r === 0) { d.text(X.item, y, PDF.fit(l.sku || l.name, 104, 9), { size: 9, bold: true }); d.text(X.item, y + 11, PDF.fit(`PO ${l.po}`, 104, 7), { size: 7, color: '#777777' }); }
+      ps.slice(r * per, r * per + per).forEach((p, k) => d.text(X.ps + k * w + 4, y, `${p.ctns}${p.loose ? 'L' : ''}`, { size: 9 }));
+      for (let k = 0; k <= per; k++) d.line(X.ps + k * w, y - 5, X.ps + k * w, y + 19);
+      if (r === 0) { d.text(X.tot, y, String(l.got), { size: 10, bold: true }); d.text(X.list, y, String(l.expected), { size: 9 }); d.text(X.diff, y, l.diff ? `${l.diff > 0 ? '+' : ''}${l.diff}` : 'OK', { size: 9, bold: !!l.diff }); }
+      d.line(36, y + 19, 576, y + 19); y += 25; if (y > 700) { d.page(); y = 50; head(); }
+    }
+    if (l.note) { d.text(X.ps, y - 4, PDF.fit(`Note: ${l.note}`, 420, 8), { size: 8, color: '#8a4b14' }); y += 10; }
   }
-  if (rc.report?.note) d.text(40, y + 10, PDF.fit(`Note: ${rc.report.note}`, 530, 9), { size: 9 });
+  d.text(X.item, y + 4, 'TOTAL', { size: 9, bold: true }); d.text(X.tot, y + 4, String(s.got), { size: 10, bold: true }); d.text(X.list, y + 4, String(s.expected), { size: 9 });
+  if (rc.report?.note) { y += 24; d.text(40, y, PDF.fit(`Note: ${rc.report.note}`, 530, 9), { size: 9 }); }
+  y = Math.max(y + 50, 640); if (y > 740) { d.page(); y = 80; }
+  d.text(40, y, `NAME:  ${rc.report?.by || rc.started_by || ''}`, { size: 10 }); d.line(80, y + 12, 280, y + 12);
+  d.text(320, y, 'SIGNATURE:', { size: 10 }); d.line(390, y + 12, 570, y + 12);
+  d.text(40, y + 26, 'L = loose cartons (not on a pallet). Counted on the Lulyboo portal; photos of the container, the driver\'s papers and any differences are on file.', { size: 7, color: '#777777' });
   return d.end();
 }
 

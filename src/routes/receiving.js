@@ -28,8 +28,10 @@ const flat = (v) => [].concat(v || []).flat().filter((f) => f && f.buffer && f.b
 
 module.exports = function receivingRoutes(router, { db, config }) {
   const G = (fn) => guard(config, fn);
-  const wpage = (req, res, { title, body, back = '' }) => res.html(page({ title, req, nav: adminNav('wh'), flash: takeFlash(req, res),
-    body: html`<div class="wr">${back ? html`<a class="wr-back" href="${back}">‹ Back</a>` : ''}${body}</div>` }));
+  const wpage = (req, res, { title, body, back = '', wide = false }) => res.html(page({ title, req, nav: adminNav('wh'), flash: takeFlash(req, res), wide,
+    body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back ? html`<a class="wr-back" href="${back}">‹ Back</a>` : ''}${body}</div>` }));
+  const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
+  const expSeal = (c) => String(c.fwd?.seal_no || c.seal_no || '').trim();
 
   async function rowOf(cid) {
     const rows = await WH.board(db); const x = rows.find((y) => y.r.c.id === cid);
@@ -52,31 +54,42 @@ module.exports = function receivingRoutes(router, { db, config }) {
       return html`<a class="wr-card ${isToday ? 'today' : ''} ${rc?.status || ''}" href="${`${B}/${x.r.c.id}`}">
         <div class="wr-when"><b>${isToday ? 'Today' : x.d.date === PL.addDays(today, 1) ? 'Tomorrow' : wk(x.d.date)}</b>${!isToday && x.d.date !== PL.addDays(today, 1) ? html`<span>${sh(x.d.date)}</span>` : ''}${x.d.time ? html`<span>${x.d.time}</span>` : ''}</div>
         <div class="wr-main"><div class="wr-ttl"><b>${x.r.c.container_no || x.r.c.name || x.r.title}</b><span class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : ''].filter(Boolean).join(' · ')}</span></div>
-          <div class="wr-sub">${x.r.suppliers.slice(0, 2).join(', ')}</div>
           <div class="wr-meta"><span><b>${fmtN(x.r.cartons)}</b> ctns</span><span>${x.r.lines.length} item${x.r.lines.length === 1 ? '' : 's'}</span>${docChips(x)}</div>
           ${s ? html`<div class="wr-prog"><span style="${`width:${Math.min(100, s.expected ? Math.round((s.got / s.expected) * 100) : 0)}%`}"></span></div><div class="wr-pt">${rc.status === 'unloading' ? `Unloading · ${fmtN(s.got)} of ${fmtN(s.expected)} cartons · ${s.pallets} pallets` : rc.status === 'submitted' ? 'Submitted — waiting for review' : 'Done'}</div>` : ''}</div>
         <span class="wr-go">${rc?.status === 'unloading' ? 'Continue' : rc ? 'View' : 'Receive'}</span></a>`; };
-    wpage(req, res, { title: 'Receiving', body: html`
+    const wkEnd = PL.addDays(today, 6); const inWk = sched.filter((x) => x.d.date <= wkEnd);
+    const kpi = (n, l, sub, cls = '') => html`<div class="wr-k ${cls}"><b>${n}</b><span>${l}</span>${sub ? html`<em>${sub}</em>` : ''}</div>`;
+    const tdy = sched.filter((x) => x.d.date === today); const tmr = sched.filter((x) => x.d.date === PL.addDays(today, 1));
+    wpage(req, res, { title: 'Receiving', wide: true, body: html`
       <div class="wr-head"><h1>Receiving</h1><span class="sub">${wk(today)} ${sh(today)}</span></div>
-      ${busy.length ? html`<h2 class="wr-sec">Unloading now</h2>${busy.map(card)}` : ''}
+      <div class="wr-kpis">${kpi(busy.length, 'Unloading now', busy.length ? `${fmtN(busy.reduce((a, x) => a + RV.summary(rcOf(x)).got, 0))} ctns counted` : '', busy.length ? 'amb' : '')}${kpi(tdy.length, 'Today', tdy.map((x) => x.d.time).filter(Boolean).join(' · ') || (tdy.length ? '' : 'no delivery'), tdy.length ? 'red' : '')}${kpi(tmr.length, 'Tomorrow', tmr.map((x) => x.d.time).filter(Boolean).join(' · '))}${kpi(inWk.length, 'Next 7 days', `${fmtN(inWk.reduce((a, x) => a + x.r.cartons, 0))} cartons`)}</div>
+      ${busy.length ? html`<h2 class="wr-sec">Unloading now</h2><div class="wr-cards">${busy.map(card)}</div>` : ''}
       <h2 class="wr-sec">Deliveries</h2>
-      ${sched.length ? sched.map(card) : html`<p class="wr-empty">No deliveries booked yet.</p>`}
-      ${sent.length ? html`<h2 class="wr-sec">Sent for review</h2>${sent.map(card)}` : ''}` });
+      ${sched.length ? html`<div class="wr-cards">${sched.map(card)}</div>` : html`<p class="wr-empty">No deliveries booked yet.</p>`}
+      ${sent.length ? html`<h2 class="wr-sec">Sent for review</h2><div class="wr-cards">${sent.map(card)}</div>` : ''}` });
   }));
 
   // ── one container ─────────────────────────────────────────────────────────
   router.get(`${B}/:cid`, G(async (req, res) => {
     const x = await rowOf(req.params.cid); const rc = await RV.forContainer(db, x.r.c.id);
-    const head = html`<div class="wr-chead"><div><h1>${x.r.c.container_no || x.r.c.name || x.r.title}</h1><div class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : '', x.d.date ? `${wk(x.d.date)} ${sh(x.d.date)}${x.d.time ? ` ${x.d.time}` : ''}` : ''].filter(Boolean).join(' · ')}</div><div class="wr-sub">${x.r.suppliers.join(', ')}</div></div>${docChips(x)}</div>`;
+    const head = html`<div class="wr-chead"><div><h1>${x.r.c.container_no || x.r.c.name || x.r.title}</h1><div class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : '', x.d.date ? `${wk(x.d.date)} ${sh(x.d.date)}${x.d.time ? ` ${x.d.time}` : ''}` : ''].filter(Boolean).join(' · ')}</div></div>${docChips(x)}</div>`;
     if (!rc) {
-      return wpage(req, res, { title: 'Receive', back: B, body: html`${head}
+      const es = expSeal(x.r.c); const nowT = new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit' });
+      return wpage(req, res, { title: 'Receive', back: B, wide: true, body: html`${head}
         <ol class="wr-steps"><li class="on">Arrival photos</li><li>Unload &amp; count</li><li>Check &amp; submit</li></ol>
-        <form method="post" action="${`${B}/${x.r.c.id}/start`}" enctype="multipart/form-data" class="wr-form" data-busy>
-          ${snap('container', 'Container', 'Doors closed: number + seal. Then doors open.')}
-          ${snap('papers', "Driver's papers", 'Delivery order / POD — every page')}
-          <label class="wr-fld">Seal number <span class="sub">optional</span><input name="seal" autocomplete="off" inputmode="text" placeholder="e.g. YM1234567"></label>
-          <div class="wr-expect"><b>${fmtN(x.r.cartons)} cartons</b> on the packing list · ${x.r.lines.length} item${x.r.lines.length === 1 ? '' : 's'}</div>
-          <button class="btn wr-big">Start unloading</button></form>` });
+        <form method="post" action="${`${B}/${x.r.c.id}/start`}" enctype="multipart/form-data" class="wr-form wr-arr" data-busy>
+          <div class="wr-arr-ph">${snap('container', 'Container', 'Doors closed: number + seal. Then doors open.')}
+          ${snap('papers', "Driver's papers", 'Delivery receipt / DO — every page')}</div>
+          <div class="wr-arr-side">
+            <div class="wr-check"><b>Before you sign the driver's receipt</b><ul>
+              <li>Container number is <b>${x.r.c.container_no || '—'}</b></li>
+              <li>Seal is intact${es ? html` and reads <b>${es}</b>` : ''}</li>
+              <li>No damage to the doors or cargo you can see — photograph anything</li>
+              <li>Write the arrival time on their receipt</li></ul></div>
+            <div class="wr-g2"><label class="wr-fld">Seal number <span class="sub">${es ? `should be ${es}` : 'optional'}</span><input name="seal" autocomplete="off" placeholder="${es || 'e.g. HLK5526695'}"></label>
+            <label class="wr-fld">Arrived at<input name="arrived" type="time" value="${nowT}"></label></div>
+            <div class="wr-expect"><b>${fmtN(x.r.cartons)} cartons</b> on the packing list · ${x.r.lines.length} item${x.r.lines.length === 1 ? '' : 's'}</div>
+            <button class="btn wr-big">Start unloading</button></div></form>` });
     }
     const s = RV.summary(rc);
     if (rc.status !== 'unloading') {
@@ -84,11 +97,13 @@ module.exports = function receivingRoutes(router, { db, config }) {
         <div class="wr-done ${s.diffs.length ? 'diff' : ''}"><b>${rc.status === 'reviewed' ? 'Done — reviewed' : 'Submitted'}</b><span>${fmtN(s.got)} of ${fmtN(s.expected)} cartons · ${s.pallets} pallets${s.diffs.length ? ` · ${s.diffs.length} item${s.diffs.length > 1 ? 's' : ''} different` : ' · all match'}</span><span class="sub">${sh(rc.submitted_at)} by ${rc.submitted_by || ''}</span></div>
         ${lineList(rc, s, x.r.c.id, false)}` });
     }
-    wpage(req, res, { title: 'Unloading', back: B, body: html`${head}
+    wpage(req, res, { title: 'Unloading', back: B, wide: true, body: html`${head}
       <ol class="wr-steps"><li class="ok">Arrival photos</li><li class="on">Unload &amp; count</li><li>Check &amp; submit</li></ol>
-      <div class="wr-tot"><div><b>${fmtN(s.got)}</b><span>of ${fmtN(s.expected)} cartons</span></div><div><b>${s.pallets}</b><span>pallets</span></div><div><b>${s.started}/${s.lines.length}</b><span>items started</span></div></div>
-      ${lineList(rc, s, x.r.c.id, true)}
-      <div class="wr-sticky"><a class="btn wr-big" href="${`${B}/${x.r.c.id}/check`}">Finished unloading — check</a></div>` });
+      <div class="wr-mob">
+        <div class="wr-tot"><div><b>${fmtN(s.got)}</b><span>of ${fmtN(s.expected)} cartons</span></div><div><b>${s.pallets}</b><span>pallets</span></div><div><b>${s.started}/${s.lines.length}</b><span>items started</span></div></div>
+        ${lineList(rc, s, x.r.c.id, true)}
+        <div class="wr-sticky"><a class="btn wr-big" href="${`${B}/${x.r.c.id}/check`}">Finished unloading — check</a></div></div>
+      ${board(rc, s, x)}` });
   }));
   function lineList(rc, s, cid, live) {
     return html`<div class="wr-items">${s.lines.map((l) => {
@@ -100,10 +115,34 @@ module.exports = function receivingRoutes(router, { db, config }) {
     })}</div>`;
   }
 
+  // Desktop / tablet: the tally sheet — one row per item, a box per pallet, total; type a number + Enter to add a pallet
+  function board(rc, s, x) {
+    const cid = x.r.c.id; const pct = s.expected ? Math.min(100, Math.round((s.got / s.expected) * 100)) : 0;
+    return html`<div class="wr-desk"><div class="wb-main"><div class="wb-t" role="table" aria-label="Tally sheet">
+      <div class="wb-r wb-hd" role="row"><span>Item</span><span>Pallets <span class="sub">— type the cartons, Enter</span></span><span class="r">Counted</span><span class="r">List</span><span class="r">Diff</span></div>
+      ${s.lines.map((l, k) => { const st = !l.got ? '' : l.diff === 0 ? 'ok' : l.diff > 0 ? 'over' : 'part'; const lp = l.expected ? Math.min(100, Math.round((l.got / l.expected) * 100)) : 0;
+        const last = [...(l.pallets || [])].reverse().find((p) => !p.loose)?.ctns || '';
+        return html`<div class="wb-r ${st}" role="row" id="${`l-${l.id}`}">
+        <a class="wb-it" href="${`${B}/${cid}/item/${l.id}`}"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="sub">PO ${l.po}</span></a>
+        <div class="wb-ps">${(l.pallets || []).map((p, i) => html`<form method="post" action="${`${B}/${cid}/item/${l.id}/pallet/${i}/remove?back=board`}" class="wb-p ${p.loose ? 'loose' : ''}" data-confirm="${`Remove ${p.loose ? 'the loose cartons' : `pallet ${p.n}`} (${p.ctns})?`}"><span class="wb-pn">${p.loose ? 'L' : p.n}</span><b>${p.ctns}</b>${p.photo ? html`<span class="wb-cam" title="photo">●</span>` : ''}<button aria-label="${`Remove ${p.loose ? 'loose' : `pallet ${p.n}`}`}" title="Remove">×</button></form>`)}
+          <form method="post" action="${`${B}/${cid}/item/${l.id}/pallet?back=board`}" class="wb-add" enctype="multipart/form-data"><input name="ctns" type="number" inputmode="numeric" min="1" max="9999" placeholder="${last ? String(last) : 'ctns'}" aria-label="${`Cartons on pallet ${(l.pallets || []).filter((p) => !p.loose).length + 1} of ${l.sku || l.name}`}" data-wb-in="${k}" ${k === 0 && !s.got ? raw('autofocus') : ''}><label class="wb-loose" title="Loose cartons, not on a pallet"><input type="checkbox" name="loose" value="1">loose</label><button class="btn small">+ Pallet ${(l.pallets || []).filter((p) => !p.loose).length + 1}</button></form></div>
+        <span class="r wb-n"><b>${fmtN(l.got)}</b><span class="wr-prog sm ${st}"><span style="${`width:${lp}%`}"></span></span></span><span class="r wb-l">${fmtN(l.expected)}</span><span class="r wb-d ${l.diff > 0 ? 'wr-over' : l.diff < 0 && l.got ? 'wr-short' : ''}">${!l.got ? '—' : l.diff === 0 ? '✓' : `${l.diff > 0 ? '+' : ''}${l.diff}`}</span></div>`; })}
+      <div class="wb-r wb-ft" role="row"><span>Total</span><span class="sub">${s.pallets} pallet${s.pallets === 1 ? '' : 's'}</span><span class="r"><b>${fmtN(s.got)}</b></span><span class="r">${fmtN(s.expected)}</span><span class="r ${s.got - s.expected ? 'wr-short' : ''}">${s.got - s.expected ? `${s.got - s.expected > 0 ? '+' : ''}${s.got - s.expected}` : '✓'}</span></div>
+      </div><p class="sub wb-tip">Tip: type the cartons on a full pallet and press <kbd>Enter</kbd>. Click an item to add a pallet photo. Click × on a box to remove a wrong entry.</p></div>
+      <aside class="wb-side">
+        <div class="wb-ring" style="${`--p:${pct}`}"><div><b>${pct}%</b><span>${fmtN(s.got)} of ${fmtN(s.expected)}</span></div></div>
+        <div class="wb-stats"><div><b>${s.pallets}</b><span>pallets</span></div><div><b>${s.started}/${s.lines.length}</b><span>items started</span></div><div><b>${s.lines.filter((l) => l.got && !l.diff).length}</b><span>match</span></div></div>
+        <a class="btn wr-big" href="${`${B}/${cid}/check`}">Finished — check &amp; submit</a>
+        <div class="wb-box"><div class="wb-bh">Arrival <span class="sub">${tm(rc.arrival?.at)}${rc.arrival?.time ? ` (arrived ${rc.arrival.time})` : ''}</span></div>
+          <div class="wb-phs">${[...(rc.arrival?.container || []), ...(rc.arrival?.papers || [])].slice(0, 6).map((f) => photo(rc.id, f, 'sm'))}</div>
+          <dl><dt>Seal</dt><dd>${rc.seal_no || '—'}${expSeal(x.r.c) && rc.seal_no && expSeal(x.r.c).replace(/\W/g, '').toUpperCase() !== String(rc.seal_no).replace(/\W/g, '').toUpperCase() ? html` <span class="cp-tag bad">should be ${expSeal(x.r.c)}</span>` : ''}</dd><dt>Started</dt><dd>${tm(rc.started_at)} · ${rc.started_by || ''}</dd></dl></div>
+      </aside></div>`;
+  }
+
   router.post(`${B}/:cid/start`, G(async (req, res) => {
     const x = await rowOf(req.params.cid);
     const { fields: f, files } = await parseForm(req, { limitBytes: 80 * 1024 * 1024 });
-    try { await RV.start(db, { r: x.r, container: flat(files?.container), papers: flat(files?.papers), seal: f.seal, by: by(req) }); }
+    try { await RV.start(db, { r: x.r, container: flat(files?.container), papers: flat(files?.papers), seal: f.seal, arrived: f.arrived, expectedSeal: expSeal(x.r.c), by: by(req) }); }
     catch (e) { if (RV.isMissing(e)) throw new HttpError(400, 'Run supabase/warehouse-receiving.sql in Supabase first'); flash(res, 'warn', e.message); return res.redirect(`${B}/${x.r.c.id}`); }
     flash(res, 'ok', 'Photos saved — start unloading'); res.redirect(`${B}/${x.r.c.id}`);
   }));
@@ -133,14 +172,14 @@ module.exports = function receivingRoutes(router, { db, config }) {
   router.post(`${B}/:cid/item/:line/pallet`, G(async (req, res) => {
     const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
     const { fields: f, files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 });
-    try { await RV.addPallet(db, rc, req.params.line, { ctns: f.ctns, loose: f.loose === '1', photo: flat(files?.photo), by: by(req) }); flash(res, 'ok', f.loose === '1' ? `${f.ctns} loose cartons added` : `Pallet saved — ${f.ctns} cartons`); }
+    try { await RV.addPallet(db, rc, req.params.line, { ctns: f.ctns, loose: f.loose === '1', photo: flat(files?.photo), by: by(req) }); if (req.query?.back !== 'board') flash(res, 'ok', f.loose === '1' ? `${f.ctns} loose cartons added` : `Pallet saved — ${f.ctns} cartons`); }
     catch (e) { flash(res, 'warn', e.message); }
-    res.redirect(`${B}/${x.r.c.id}/item/${req.params.line}`);
+    res.redirect(req.query?.back === 'board' ? `${B}/${x.r.c.id}?l=${req.params.line}#l-${req.params.line}` : `${B}/${x.r.c.id}/item/${req.params.line}`);
   }));
   router.post(`${B}/:cid/item/:line/pallet/:i/remove`, G(async (req, res) => {
     const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
     try { await RV.removePallet(db, rc, req.params.line, req.params.i); flash(res, 'ok', 'Removed'); } catch (e) { flash(res, 'warn', e.message); }
-    res.redirect(`${B}/${x.r.c.id}/item/${req.params.line}`);
+    res.redirect(req.query?.back === 'board' ? `${B}/${x.r.c.id}?l=${req.params.line}#l-${req.params.line}` : `${B}/${x.r.c.id}/item/${req.params.line}`);
   }));
 
   // ── check & submit ────────────────────────────────────────────────────────
@@ -183,7 +222,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const ph = (list) => (list || []).map((f) => photo(rc.id, f));
     res.html(page({ title: `Receiving · ${rc.title || ''}`, req, nav: adminNav('warehouse'), flash: takeFlash(req, res), body: html`
       <p class="crumbs"><a href="/admin/warehouse">Warehouse</a> · <a href="${`/admin/orders/shipments/${r.c.id}`}">${r.title}</a></p>
-      <div class="head-row"><div><h1>Receiving · ${r.c.container_no || r.title}</h1><p class="muted">${rc.status === 'unloading' ? `Unloading since ${sh(rc.started_at)} — ${rc.started_by || ''}` : `Submitted ${sh(rc.submitted_at)} by ${rc.submitted_by || ''}`}${rc.seal_no ? ` · seal ${rc.seal_no}` : ''}</p></div>
+      <div class="head-row"><div><h1>Receiving · ${r.c.container_no || r.title}</h1><p class="muted">${rc.status === 'unloading' ? `Unloading since ${sh(rc.started_at)} — ${rc.started_by || ''}` : `Submitted ${sh(rc.submitted_at)} by ${rc.submitted_by || ''}`}${rc.arrival?.time ? ` · arrived ${rc.arrival.time}` : ''}${rc.seal_no ? ` · seal ${rc.seal_no}` : ''}${rc.seal_off ? html` <span class="cp-tag bad">seal should be ${expSeal(r.c)}</span>` : ''}</p></div>
         <div class="cp-acts">${rc.status === 'submitted' ? html`<form method="post" action="${`${A}/${rc.id}/reopen`}" data-confirm="Send it back to the warehouse for a recount?"><button class="btn ghost small">Send back for recount</button></form>
           <form method="post" action="${`${A}/${rc.id}/delivered`}"><button class="btn small">Mark delivered</button></form>` : rc.status === 'reviewed' ? html`<span class="cp-tag ok">Delivered ${sh(rc.reviewed_at)}</span>` : ''}</div></div>
       <div class="rv-k">${[[fmtN(s.got), `of ${fmtN(s.expected)} cartons`], [s.pallets, 'pallets'], [s.diffs.length || '✓', s.diffs.length ? 'items different' : 'all items match']].map(([a, b], i) => html`<div class="${i === 2 && s.diffs.length ? 'bad' : ''}"><b>${a}</b><span>${b}</span></div>`)}</div>
