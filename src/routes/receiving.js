@@ -178,7 +178,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
   }));
   router.post(`${B}/:cid/item/:line/pallet/:i/remove`, G(async (req, res) => {
     const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
-    try { await RV.removePallet(db, rc, req.params.line, req.params.i); flash(res, 'ok', 'Removed'); } catch (e) { flash(res, 'warn', e.message); }
+    try { await RV.removePallet(db, rc, req.params.line, req.params.i, by(req)); flash(res, 'ok', 'Removed'); } catch (e) { flash(res, 'warn', e.message); }
     res.redirect(req.query?.back === 'board' ? `${B}/${x.r.c.id}?l=${req.params.line}#l-${req.params.line}` : `${B}/${x.r.c.id}/item/${req.params.line}`);
   }));
 
@@ -222,7 +222,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const ph = (list) => (list || []).map((f) => photo(rc.id, f));
     res.html(page({ title: `Receiving · ${rc.title || ''}`, req, nav: adminNav('warehouse'), flash: takeFlash(req, res), body: html`
       <p class="crumbs"><a href="/admin/warehouse">Warehouse</a> · <a href="${`/admin/orders/shipments/${r.c.id}`}">${r.title}</a></p>
-      <div class="head-row"><div><h1>Receiving · ${r.c.container_no || r.title}</h1><p class="muted">${rc.status === 'unloading' ? `Unloading since ${sh(rc.started_at)} — ${rc.started_by || ''}` : `Submitted ${sh(rc.submitted_at)} by ${rc.submitted_by || ''}`}${rc.arrival?.time ? ` · arrived ${rc.arrival.time}` : ''}${rc.seal_no ? ` · seal ${rc.seal_no}` : ''}${rc.seal_off ? html` <span class="cp-tag bad">seal should be ${expSeal(r.c)}</span>` : ''}</p></div>
+      <div class="head-row"><div><h1>Receiving · ${r.c.container_no || r.title}</h1><p class="muted">${rc.status === 'unloading' ? `Unloading since ${sh(rc.started_at)} ${tm(rc.started_at)} — ${rc.started_by || ''}` : `Unloaded ${sh(rc.started_at)} ${tm(rc.started_at)} – ${tm(rc.submitted_at)} (${dur(rc.started_at, rc.submitted_at)}) · submitted by ${rc.submitted_by || ''}`}${rc.arrival?.time ? ` · arrived ${rc.arrival.time}` : ''}${rc.seal_no ? ` · seal ${rc.seal_no}` : ''}${rc.seal_off ? html` <span class="cp-tag bad">seal should be ${expSeal(r.c)}</span>` : ''}</p></div>
         <div class="cp-acts">${rc.status === 'submitted' ? html`<form method="post" action="${`${A}/${rc.id}/reopen`}" data-confirm="Send it back to the warehouse for a recount?"><button class="btn ghost small">Send back for recount</button></form>
           <form method="post" action="${`${A}/${rc.id}/delivered`}"><button class="btn small">Mark delivered</button></form>` : rc.status === 'reviewed' ? html`<span class="cp-tag ok">Delivered ${sh(rc.reviewed_at)}</span>` : ''}</div></div>
       <div class="rv-k">${[[fmtN(s.got), `of ${fmtN(s.expected)} cartons`], [s.pallets, 'pallets'], [s.diffs.length || '✓', s.diffs.length ? 'items different' : 'all items match']].map(([a, b], i) => html`<div class="${i === 2 && s.diffs.length ? 'bad' : ''}"><b>${a}</b><span>${b}</span></div>`)}</div>
@@ -232,8 +232,24 @@ module.exports = function receivingRoutes(router, { db, config }) {
         ${s.lines.map((l) => html`<tr><td>${l.po}</td><td><b>${l.sku}</b> ${l.name}</td><td class="r">${fmtN(l.expected)}</td><td class="r"><b>${fmtN(l.got)}</b></td><td class="r ${l.diff ? (l.diff > 0 ? 'wr-over' : 'wr-short') : ''}">${l.diff ? `${l.diff > 0 ? '+' : ''}${l.diff}` : '—'}</td>
           <td class="rv-pl">${(l.pallets || []).map((p) => html`<span class="rv-p">${p.loose ? 'loose' : `P${p.n}`} ${p.ctns}${p.photo ? html` <a href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" target="_blank" rel="noopener">📷</a>` : ''}</span>`)}</td></tr>`)}
       </tbody></table></div></section>
-      <section class="card"><h2 class="sec">History</h2><ul class="plain small">${[...(rc.log || [])].reverse().map((g) => html` <li>${sh(g.at)} ${g.at ? new Date(g.at).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : ''} · ${g.text}${g.by ? ` — ${g.by}` : ''}</li>`)}</ul></section>` }));
+      ${history(rc)}` }));
   }));
+  function dur(a, b) { const m = Math.max(0, Math.round((Date.parse(b || new Date().toISOString()) - Date.parse(a)) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; }
+  // History: the main steps; every pallet record (and removal) in a closed sub-block, newest first
+  function history(rc) {
+    const s = RV.summary(rc);
+    const recs = [...s.lines.flatMap((l) => (l.pallets || []).map((p) => ({ at: p.at, by: p.by, add: true, l, p }))), ...(rc.log || []).filter((g) => g.type === 'pallet').map((g) => ({ at: g.at, by: g.by, text: g.text }))]
+      .filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const main = (rc.log || []).filter((g) => g.type !== 'pallet');
+    const first = recs.length ? recs[recs.length - 1].at : null; const last = recs.length ? recs[0].at : null;
+    const li = (g) => html`<li><span class="rv-t">${sh(g.at)} ${tm(g.at)}</span>${g.text}${g.by ? html` <span class="sub">— ${g.by}</span>` : ''}</li>`;
+    return html`<section class="card"><h2 class="sec">History</h2><ul class="plain small rv-hist">
+      ${[...main].reverse().slice(0, -1).map(li)}
+      ${recs.length ? html`<li class="rv-sub"><details><summary><span class="rv-t">${tm(first)} – ${tm(last)}</span><b>${recs.filter((x) => x.add).length} pallet record${recs.filter((x) => x.add).length === 1 ? '' : 's'}</b> <span class="sub">${fmtN(s.got)} cartons · ${dur(first, last)}${recs.some((x) => !x.add) ? ` · ${recs.filter((x) => !x.add).length} removed` : ''}</span></summary>
+        <table class="rv-pt"><tbody>${recs.map((x) => html`<tr class="${x.add ? '' : 'rm'}"><td class="rv-t">${tm(x.at)}</td>${x.add ? html`<td><b>${x.l.sku || x.l.name}</b></td><td>${x.p.loose ? 'Loose' : `P${x.p.n}`}</td><td class="r"><b>${x.p.ctns}</b> ctns</td><td>${x.p.photo ? html`<a href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(x.p.photo.path)}`}" target="_blank" rel="noopener">photo</a>` : ''}</td>` : html`<td colspan="4">${x.text}</td>`}<td class="sub">${x.by || ''}</td></tr>`)}</tbody></table></details></li>` : ''}
+      ${[...main].slice(0, 1).map(li)}</ul></section>`;
+  }
+
   router.post(`${A}/:rid/reopen`, G(async (req, res) => {
     const rc = await db.get('wh_receipts', req.params.rid); await RV.reopen(db, rc, by(req)); flash(res, 'ok', 'Sent back — the warehouse can recount'); res.redirect(`${A}/${rc.id}`);
   }));

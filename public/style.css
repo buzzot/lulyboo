@@ -4069,3 +4069,7 @@ div.wr-it{grid-template-columns:1fr auto}.wr-it.ok{border-color:#bfe0cb}.wr-it.o
   .wr-chead h1{font-size:22px;word-break:break-all}
   .wr-it-t b{word-break:break-word}
 }
+.rv-hist li{display:flex;gap:10px;align-items:baseline;padding:5px 0}.rv-t{color:#8a8680;min-width:112px;font-variant-numeric:tabular-nums}
+.rv-hist li.rv-sub{display:block;padding:2px 0}.rv-sub summary{cursor:pointer;display:flex;gap:10px;align-items:baseline;padding:6px 8px;margin:0 -8px;border-radius:8px;list-style:none}
+.rv-sub summary::-webkit-details-marker{display:none}.rv-sub summary::before{content:'▸';color:#8a8680;width:10px}.rv-sub details[open] summary::before{content:'▾'}.rv-sub summary:hover{background:#f7f4f0}
+.rv-pt{width:calc(100% - 20px);margin:4px 0 8px 20px;border-collapse:collapse;font-size:12.5px;max-width:720px}.rv-pt td{padding:4px 10px 4px 0;border-top:1px solid #f0ece7}.rv-pt td.r{text-align:right}.rv-pt tr.rm td{color:#a5432f}

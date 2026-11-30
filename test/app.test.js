@@ -6065,7 +6065,9 @@ test('warehouse receiving: warehouse role only sees Receiving; arrival photos �
   assert.equal((await req(base, 'GET', `/admin/wh/photo/${rc.id}?path=${encodeURIComponent(rc.arrival.container[0].path)}`, { cookie: jess })).status, 200);
   // 4) admin
   assert.match((await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text, /Review count/);
-  assert.match((await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text, /4 cartons missing/);
+  const rv = (await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text;
+  assert.match(rv, /4 cartons missing/); assert.match(rv, /Unloaded .* – .*submitted by Jess Ruiz/); assert.match(rv, /5 pallet records/); assert.match(rv, /Removed pallet 3 \(99 ctns\)/);
+  assert.ok(rv.indexOf('Submitted —') < rv.indexOf('pallet records') && rv.indexOf('pallet records') < rv.indexOf('Arrived'), 'pallet block between Submitted and Arrived');
   assert.equal((await req(base, 'POST', `/admin/warehouse/receipts/${rc.id}/delivered`, { cookie: owner, form: {} })).status, 303);
   assert.equal(db.tables.wh_receipts[0].status, 'reviewed');
   assert.equal((await db.get('plan_orders', b.id)).received_qty, 216); assert.equal((await db.get('plan_orders', a.id)).received_qty, 240);

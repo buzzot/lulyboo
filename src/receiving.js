@@ -77,13 +77,16 @@ async function addPallet(db, rc, lineId, { ctns, loose = false, photo = [], by =
   await db.update('wh_receipts', { id: rc.id }, { lines, updated_at: now() });
   return { ...rc, lines };
 }
-async function removePallet(db, rc, lineId, idx) {
+async function removePallet(db, rc, lineId, idx, by = '') {
   if (rc.status !== 'unloading') throw new Error('This receiving is already submitted');
+  const l0 = lineOf(rc, lineId); const p0 = (l0.pallets || [])[Number(idx)];
   const lines = rc.lines.map((l) => {
     if (String(l.id) !== String(lineId)) return l;
     let k = 0; return { ...l, pallets: (l.pallets || []).filter((_, i) => i !== Number(idx)).map((p) => (p.loose ? p : { ...p, n: ++k })) };
   });
-  await db.update('wh_receipts', { id: rc.id }, { lines, updated_at: now() });
+  // removals are kept in the pallet log (not the main history)
+  const log = p0 ? [...(rc.log || []), { at: now(), by, type: 'pallet', line: l0.id, text: `Removed ${p0.loose ? 'loose cartons' : `pallet ${p0.n}`} (${p0.ctns} ctns) — ${l0.sku || l0.name}` }] : rc.log;
+  await db.update('wh_receipts', { id: rc.id }, { lines, log, updated_at: now() });
 }
 
 /** Step 3: submit. Lines that are different need a note; photos optional. Files a receiving report as the Warehouse receipt. */
