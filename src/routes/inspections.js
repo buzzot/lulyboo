@@ -134,7 +134,7 @@ module.exports = function inspectionRoutes(router, { db, config }) {
           <aside class="in-side" aria-label="Attachments">
             <h3 class="in-h">Attachments <span class="sub">sent with the request</span></h3>
             <div class="in-att">
-              <div class="in-att-h"><b>Testing requirements</b>${last ? html`<span class="cp-tag">v${last.version}</span>` : html`<span class="cp-tag warn">Required</span>`}</div>
+              <div class="in-att-h"><b>Testing requirements</b>${last ? html`<span class="cp-tag">v${last.version}</span>` : html`<span class="cp-tag warn" title="Needed to send the request — you can save without it">Required to send</span>`}</div>
               ${last ? html`<ul class="in-att-l">${last.files.map((lf) => html`<li><span class="in-ic">${(String(lf.name).match(/\.([a-z0-9]+)$/i) || [, 'FILE'])[1].toUpperCase().slice(0, 4)}</span><span class="in-att-n">${fileA(lf, lf.name)}</span></li>`)}</ul><p class="sub in-hist">${last.files.length} file${last.files.length === 1 ? '' : 's'} · ${last.used.length ? `used ${PL.short(String(last.used[0].at).slice(0, 10))} · ${last.used[0].ref}` : `added ${PL.short(String(last.file.created_at).slice(0, 10))}`}</p>
                 <label class="cp-chk in-ok"><input type="checkbox" name="req_ok" value="1"> Still correct, send v${last.version} again${last.files.length > 1 ? ` (${last.files.length} files)` : ''}</label>` : html`<p class="sub">No file for ${sup.name} yet.</p>`}
             <div class="mdrop small in-drop" data-filebox data-max="10"><div class="mdrop-box"><input type="file" name="req_file" multiple accept=".pdf,.doc,.docx,.xlsx,.xls,.png,.jpg,.jpeg" aria-label="Updated testing requirements"><span class="dz-main" data-main>${last ? html`Drop updated files <span class="sub">→ v${last.version + 1}</span>` : html`Drop the files or <u>choose</u>`}</span><span class="dz-hint">PDF, Word, Excel or image · paste works too</span></div><ul class="dz-list" data-list></ul><p class="dz-note" data-note role="status"></p></div>
@@ -188,21 +188,22 @@ module.exports = function inspectionRoutes(router, { db, config }) {
     const { rows } = await IN.loadAll(db);
     const versions = await IN.reqVersions(db, sid);
     const uploads = [].concat(files.req_file || []).filter((x) => x?.buffer?.length).slice(0, 10); const upload = uploads[0];
-    if (!upload && !(f.req_ok && versions.length)) return redo(versions.length ? `Attach the updated requirements file, or tick that v${versions[0].version} is still correct` : 'Attach the testing requirements file');
+    if (f.send && !upload && !(f.req_ok && versions.length)) return redo(versions.length ? `Attach the updated requirements file, or tick that v${versions[0].version} is still correct` : 'Attach the testing requirements file');
     let i = f.id ? rows.find((x) => x.id === f.id) : null;
     const base = { supplier_id: sid, pos, company_id: String(f.company_id), type: f.type, container_id: f.container_id || null, inspection_date: date, aql: String(f.aql || '').slice(0, 40) || null, confirm_days: Math.max(1, Math.min(30, Number(f.confirm_days) || 7)), fee_quoted: IN.num(f.fee_quoted), updated_at: now() };
     if (i) { await db.update('inspections', { id: i.id }, base); i = { ...i, ...base }; }
     else { const want = IN.REF_RE.test(String(f.ref || '')) && !rows.some((x) => x.ref === f.ref) ? String(f.ref) : IN.newRef(); i = await db.insert('inspections', { ...base, ref: want, status: 'todo', log: [{ at: now(), text: 'Created', by: by(req) }], created_at: now() }); }
     // other "to request" rows for the POs now covered: this request replaces them
     for (const x of rows.filter((x) => x.id !== i.id && x.status === 'todo' && x.supplier_id === sid && IN.posOf(x).every((p) => pos.some((q) => PL.normPo(q) === PL.normPo(p))))) await db.update('inspections', { id: x.id }, { status: 'cancelled', log: IN.withLog(x, `Replaced by ${i.ref}`, by(req)), updated_at: now() });
-    let reqFile = versions[0]?.file; let ver = versions[0]?.version;
+    // saved without sending: the requirements file can come later (it's needed to send)
+    let reqFile = upload || f.req_ok ? versions[0]?.file : null; let ver = reqFile ? versions[0]?.version : null;
     if (upload) { const batch = `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`; const saved = []; for (const u of uploads) saved.push(await IN.storeFile(db, i, { ...u, name: u.name }, IN.REQ_KIND, by(req), batch)); reqFile = saved[0]; ver = (versions[0]?.version || 0) + 1; }
-    const p2 = { req_file_id: reqFile.id, req_version: ver, status: i.status === 'todo' ? (f.send ? 'requested' : 'scheduled') : i.status, log: IN.withLog(i, `${f.send ? 'Request prepared' : 'Saved without sending'} · requirements v${ver}${uploads.length > 1 ? ` (${uploads.length} files)` : ''}${date ? ` · ${PL.short(date)}` : ''}`, by(req)) };
+    const p2 = { req_file_id: reqFile?.id ?? i.req_file_id ?? null, req_version: ver ?? i.req_version ?? null, status: i.status === 'todo' ? (f.send ? 'requested' : 'scheduled') : i.status, log: IN.withLog(i, `${f.send ? 'Request prepared' : 'Saved without sending'} · ${reqFile ? `requirements v${ver}${uploads.length > 1 ? ` (${uploads.length} files)` : ''}` : 'requirements not attached yet'}${date ? ` · ${PL.short(date)}` : ''}`, by(req)) };
     await db.update('inspections', { id: i.id }, p2); i = { ...i, ...p2 };
     if (f.send) {
       try { await IN.sendRequest(db, config, i, { edits: { to: emails(f.to), cc: emails(f.cc), intro: String(f.intro || '').trim() }, by: by(req) }); flash(res, 'ok', `${i.ref} sent to the inspection company`); }
       catch (e) { flash(res, 'warn', `${i.ref} saved, but the email didn't go out: ${e.message}`); }
-    } else flash(res, 'ok', `${i.ref} saved — status Scheduled`);
+    } else flash(res, 'ok', `${i.ref} saved — status Scheduled${p2.req_file_id ? '' : ' · attach the testing requirements before you send the request'}`);
     res.redirect(`${BASE}/${i.id}`);
   }));
 

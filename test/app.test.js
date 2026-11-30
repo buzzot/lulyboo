@@ -5041,6 +5041,15 @@ test('Inspections: new PO alert → request with requirements file → confirmat
   }
   await post(fields);
   assert.equal(db.tables.inspections.find((i) => i.id === todo.id).status, 'todo');   // refused: no requirements
+  { // saved without sending: no requirements file needed yet
+    const nIns = db.tables.inspections.length; const n0 = sent.length;
+    const rs = await post([['supplier_id', k.id], ['pos', '900099'], ['company_id', co.id], ['type', 'psi'], ['inspection_date', D(25)], ['aql', 'II · 2.5 / 4.0'], ['confirm_days', '7'], ['send', '']]);
+    assert.equal(rs.status, 303); assert.equal(db.tables.inspections.length, nIns + 1); assert.equal(sent.length, n0);
+    const saved = db.tables.inspections.at(-1); assert.equal(saved.status, 'scheduled'); assert.equal(saved.req_file_id, null); assert.match(saved.log.at(-1).text, /requirements not attached yet/);
+    assert.equal((await req(base, 'GET', `/admin/orders/inspections/${saved.id}`, { cookie })).status, 200);
+    assert.equal((await req(base, 'GET', `/admin/orders/inspections/new?id=${saved.id}`, { cookie })).status, 200);
+    assert.equal((await req(base, 'GET', '/admin/orders/inspections', { cookie })).status, 200);
+  }
   const r1 = await post(fields, ['Kean_testing_req.pdf', 'Kean_spec_sheet.pdf']);
   assert.equal(r1.status, 303);
   let i = db.tables.inspections.find((x) => x.id === todo.id);
