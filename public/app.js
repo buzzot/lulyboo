@@ -1549,7 +1549,11 @@
       stats + '<div class="lp-lock">🔒 <span><b>Locked — cargo confirmed with the forwarder' + (k.at ? ' (' + esc(short(String(k.at).slice(0, 10))) + ')' : '') + '.</b> Its POs show <b>Booked</b> on Purchase orders and leave the to-do list. It moves to shipped when the forwarder sends the B/L or departure date, or with Mark shipped.</span></div>' +
       chipsHTML(items) + voyHTML(c) +
       '<div class="lp-foot"><span class="sub"><b>' + groupBy(items).length + ' PO' + (groupBy(items).length > 1 ? 's' : '') + '</b> · ' + int(items.reduce(function (a, o) { return a + o.qty; }, 0)) + ' pcs</span>' +
-        '<div class="lp-acts"><button type="button" class="btn ghost small" data-lp-fwd="' + c.id + '">＋ Forwarder update</button><button type="button" class="btn ghost small" data-lp-book="' + c.id + '">Edit booking</button><button type="button" class="btn small" data-lp-ship="' + c.id + '">Mark shipped</button></div></div></section>';
+        '<div class="lp-acts">' + askBtn(c) + '<button type="button" class="btn ghost small" data-lp-fwd="' + c.id + '">＋ Forwarder update</button><button type="button" class="btn ghost small" data-lp-book="' + c.id + '">Edit booking</button><button type="button" class="btn small" data-lp-ship="' + c.id + '">Mark shipped</button></div></div></section>';
+  }
+  function askBtn(c) {
+    var a = c.fwd && c.fwd.asked && c.fwd.asked.length ? c.fwd.asked[c.fwd.asked.length - 1] : null;
+    return '<button type="button" class="btn ghost small lp-askb" data-lp-ask="' + c.id + '" title="' + (a ? 'Last asked ' + esc(short(String(a.at).slice(0, 10))) + ' — ' + esc(a.to) : 'Email the forwarder for a status update') + '">✉ Ask for update' + (a ? ' <span class="lp-asked">' + esc(short(String(a.at).slice(0, 10))) + '</span>' : '') + '</button>';
   }
   function statusTag(c) { return c.status === 'booked' ? ' <span class="cp-tag ok">Booked</span>' + (c.fwd && c.fwd.booking ? ' <span class="lp-bk">' + esc(c.fwd.booking) + '</span>' : '') : c.status === 'requested' ? ' <span class="cp-tag wait">Quotes requested</span>' : ''; }
   // LCL: no box to fill — a carton pile per PO, totals and the chargeable freight tons (W/M).
@@ -2053,6 +2057,32 @@
       post(D.base + '/containers/' + rqId + '/request', { forwarders: ids.join(','), cc: f.cc.value, subject: f.subject.value, body: f.body.value }).then(function (j) {
         rq.close(); toast('Sent to ' + j.sent.join(', ') + (j.failed.length ? ' — not sent: ' + j.failed.join('; ') : ''));
         setTimeout(function () { location.reload(); }, j.failed.length ? 3500 : 1200);
+      }).catch(function (x) { btn.disabled = false; note.textContent = x.message; });
+    });
+  }
+
+  // Ask the forwarder for a status update: draft from the server, edit, send
+  var ak = document.querySelector('[data-lp-askdlg]'), akForm = ak && ak.querySelector('[data-lp-ask-form]'), akId = null;
+  if (ak) {
+    root.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-lp-ask]'); if (!b) return;
+      akId = b.getAttribute('data-lp-ask'); akForm.reset(); ak.querySelector('[data-lp-ask-note]').textContent = '';
+      ak.querySelector('[data-lp-ask-loading]').hidden = false; ak.querySelector('[data-lp-ask-fields]').hidden = true;
+      if (ak.showModal) ak.showModal();
+      fetch(D.base + '/containers/' + akId + '/ask-update', { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
+        if (!j.ok) throw new Error(j.error || 'Could not prepare the email');
+        var d = j.draft, f = akForm.elements; f.to.value = d.to; f.cc.value = d.cc; f.subject.value = d.subject; f.body.value = d.body;
+        ak.querySelector('[data-lp-ask-sub]').textContent = (d.forwarder ? d.forwarder + ' · ' : '') + (d.asked ? 'last asked ' + short(String(d.asked.at).slice(0, 10)) + ' (' + d.asked.to + ')' : 'not asked yet');
+        ak.querySelector('[data-lp-ask-loading]').hidden = true; ak.querySelector('[data-lp-ask-fields]').hidden = false;
+        if (!d.to) f.to.focus();
+      }).catch(function (x) { ak.close(); toast(x.message); });
+    });
+    ak.addEventListener('click', function (e) { if (e.target.closest('[data-lp-ask-close]') || e.target === ak) ak.close(); });
+    akForm.addEventListener('submit', function (e) {
+      e.preventDefault(); var f = akForm.elements, btn = ak.querySelector('[data-lp-ask-send]'), note = ak.querySelector('[data-lp-ask-note]');
+      btn.disabled = true; note.textContent = 'Sending…';
+      post(D.base + '/containers/' + akId + '/ask-update', { to: f.to.value, cc: f.cc.value, subject: f.subject.value, body: f.body.value }).then(function (j) {
+        btn.disabled = false; ak.close(); toast('Sent to ' + j.sent.join(', ')); setTimeout(function () { location.reload(); }, 1200);
       }).catch(function (x) { btn.disabled = false; note.textContent = x.message; });
     });
   }

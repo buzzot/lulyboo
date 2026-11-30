@@ -3919,3 +3919,6 @@ dialog.rp-modal:not(.im-dlg)>.rp-top{padding:18px 22px 0}dialog.rp-modal>.im-pre
 .bp-r input{margin:0;flex:none}.bp-e{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.3}.bp-e b{font-weight:600}.bp-e .sub{font-size:11.5px;overflow:hidden;text-overflow:ellipsis}
 .bp-n{font-size:11px;color:var(--muted,#888);white-space:nowrap}.bp-none{font-size:12px;margin:2px 6px 4px}
 .bp-dlg .rp-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+/* load plan: ask the forwarder for a status update */
+.lp-askb .lp-asked{font-size:11px;color:var(--muted,#888);font-weight:500;margin-left:4px}
+.lp-ask{width:min(620px,calc(100vw - 32px))}

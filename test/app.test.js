@@ -5933,3 +5933,26 @@ test('PO placement: PO sent from po@ waits; supplier proposes changes (highlight
   pg = (await req(base, 'GET', '/admin/notifications', { cookie })).text;
   assert.match(pg, /Nothing waiting for you/);
 });
+
+test('ask the forwarder for a status update: draft to the forwarder + CC, sent with reply-to shipments@, date kept on the container', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  process.env.RESEND_API_KEY = 're_test';
+  const realFetch = global.fetch; const sent = [];
+  global.fetch = async (url, opts) => { if (String(url).startsWith('https://api.resend.com/emails')) { sent.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ id: 'em' }), { status: 200 }); } return realFetch(url, opts); };
+  t.after(() => { global.fetch = realFetch; delete process.env.RESEND_API_KEY; });
+  const fw = await db.insert('forwarders', { company: 'Panda', contact_name: 'Cindy Liu', email: 'cindy@pandalogistics.cn', cc: 'ops@pandalogistics.cn', active: true });
+  const s = await db.insert('suppliers', { name: 'Kean' });
+  const c = await db.insert('plan_containers', { port: 'CNYTN', box: 'LCL', status: 'booked', fwd: { forwarder: 'Panda', forwarder_id: fw.id, booking: 'YN0014', etd: '2026-12-02', pol: 'Yantian' } });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '800019', product: 'Bib', qty: 10, container_id: c.id });
+  const j = JSON.parse((await req(base, 'GET', `/admin/logistics/planning/containers/${c.id}/ask-update`, { cookie })).text);
+  assert.equal(j.ok, true); assert.equal(j.draft.to, 'cindy@pandalogistics.cn'); assert.equal(j.draft.cc, 'ops@pandalogistics.cn, marsel@lulyboo.com');
+  assert.match(j.draft.subject, /Booking YN0014 · PO 800019/); assert.match(j.draft.body, /^Dear Cindy Liu,/); assert.match(j.draft.body, /received at the CFS/);
+  const r = JSON.parse((await req(base, 'POST', `/admin/logistics/planning/containers/${c.id}/ask-update`, { cookie, form: { to: 'cindy@pandalogistics.cn, ops2@pandalogistics.cn', cc: j.draft.cc, subject: j.draft.subject, body: j.draft.body } })).text);
+  assert.equal(r.ok, true);
+  assert.deepEqual(sent.at(-1).to, ['cindy@pandalogistics.cn', 'ops2@pandalogistics.cn']); assert.ok([].concat(sent.at(-1).reply_to).some((x) => /^shipments@/.test(x)));
+  assert.equal((await db.get('plan_containers', c.id)).fwd.asked.length, 1);
+  assert.equal(JSON.parse((await req(base, 'GET', `/admin/logistics/planning/containers/${c.id}/ask-update`, { cookie })).text).draft.asked.to, 'cindy@pandalogistics.cn, ops2@pandalogistics.cn');
+});

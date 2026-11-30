@@ -176,6 +176,17 @@ function loadPlanRoutes(router, { db, config }) {
             <label>Message <textarea name="body" rows="18" required></textarea><span class="sub lp-hint">{contact} becomes each forwarder's contact name.</span></label>
             <div class="rp-actions"><button class="btn" data-lp-req-send>Send requests</button><button type="button" class="btn ghost" data-lp-req-close>Cancel</button><span class="sub" data-lp-req-note></span></div>
           </div></form></dialog>
+        <dialog class="rp-modal lp-ask" data-lp-askdlg aria-labelledby="lp-ask-t"><form data-lp-ask-form>
+          <div class="rp-top"><h2 id="lp-ask-t">Ask for a status update</h2><button type="button" class="icon-btn" data-lp-ask-close aria-label="Close">×</button></div>
+          <p class="sub rp-ctx" data-lp-ask-sub></p>
+          <div class="rp-loading" data-lp-ask-loading>Preparing the email…</div>
+          <div class="rp-fields" data-lp-ask-fields hidden>
+            <label>To <input name="to" required placeholder="forwarder@… — several: separate with commas" autocomplete="off"></label>
+            <label>CC <input name="cc" autocomplete="off"></label>
+            <label>Subject <input name="subject" required></label>
+            <label>Message <textarea name="body" rows="14" required></textarea><span class="sub lp-hint">Their reply goes to shipments@ — AI reads it into this shipment.</span></label>
+            <div class="rp-actions"><button class="btn" data-lp-ask-send>Send</button><button type="button" class="btn ghost" data-lp-ask-close>Cancel</button><span class="sub" data-lp-ask-note></span></div>
+          </div></form></dialog>
         <dialog class="rp-modal lp-qdlg" data-lp-q aria-labelledby="lp-q-t"><form data-lp-q-form>
           <div class="rp-top"><h2 id="lp-q-t">Quote</h2><button type="button" class="icon-btn" data-lp-q-close aria-label="Close">×</button></div>
           <p class="sub rp-ctx" data-lp-q-sub></p>
@@ -361,6 +372,44 @@ function loadPlanRoutes(router, { db, config }) {
     if (sent.length) await db.update('plan_containers', { id: c.id }, { status: c.status === 'booked' ? 'booked' : 'requested', request_to: sent.join(', '), request_cc: cc.join(', '), requested_at: now(), updated_at: now() });
     if (!sent.length) throw new HttpError(502, failed.join('; ') || 'Nothing was sent');
     return { sent, failed };
+  }));
+
+  // ── ask the forwarder for a status update (booked or on the water) ─────────
+  async function askDraft(c, by = '') {
+    const fwd = c.fwd || {}; const low = (x) => String(x || '').trim().toLowerCase();
+    const all = await fwList();
+    const chosen = (await db.list('plan_quotes', { filters: { container_id: c.id } }).catch(() => [])).find((q) => q.status === 'chosen');
+    const fw = all.find((x) => x.id === (fwd.forwarder_id || chosen?.forwarder_id)) || (fwd.forwarder ? all.find((x) => low(x.company) && (low(fwd.forwarder).includes(low(x.company).split(/[\s(,]/)[0]) || low(x.company).includes(low(fwd.forwarder).split(/[\s(,]/)[0]))) : null);
+    const to = emails(fw?.email || chosen?.to_email).filter((e) => EMAIL_RE.test(e));
+    const cc = [...new Set([...emails(fw?.cc), 'marsel@lulyboo.com'])].filter((e) => EMAIL_RE.test(e) && !to.includes(e));
+    const name = require('../shipname').shipName(c); const booking = fwd.booking_no || fwd.booking || '';
+    const sailed = !!(fwd.atd || c.status === 'shipped');
+    const pos = [...new Set((await db.list('plan_orders', { filters: { container_id: c.id } }).catch(() => [])).map((o) => o.po).filter(Boolean))];
+    const ref = chosen?.code ? ` [${chosen.code}]` : '';
+    const what = `${c.box === 'LCL' ? 'LCL shipment' : `${c.box || ''} container`.trim()}${fwd.pol || SC.PORT[c.port]?.name ? ` from ${fwd.pol || SC.PORT[c.port].name}` : ''}`;
+    const subject = `Status update request · ${booking ? `Booking ${booking}` : name}${pos.length ? ` · PO ${pos.join(', ')}` : ''}${ref}`;
+    const known = [fwd.hbl_no && `House B/L: ${fwd.hbl_no}`, (fwd.container_no || c.container_no) && `Container: ${fwd.container_no || c.container_no}`, pos.length && `POs: ${pos.join(', ')}`,
+      fwd.etd && `ETD: ${Q.longDate ? Q.longDate(fwd.etd) : fwd.etd}`, fwd.eta && `ETA: ${Q.longDate ? Q.longDate(fwd.eta) : fwd.eta}`].filter(Boolean);
+    const asks = sailed
+      ? ['Current ETA at the destination port, and any change or delay', 'Vessel / voyage, and any transshipment', 'When we can expect the arrival notice and the final B/L', 'Any charges or documents you need from us']
+      : ['Has all cargo been received at the CFS / loaded? Carton count and CBM received', 'Confirmed vessel / voyage and ETD', 'Draft B/L for our check', 'Any issue, missing cargo or document from the suppliers'];
+    const body = [`Dear ${Q.greetName(fw || { company: fwd.forwarder })},`, '', `Could you please send us a status update for our ${what}${booking ? ` (booking ${booking})` : ''}?`, '',
+      ...known, ...(known.length ? [''] : []), 'Please let us know:', ...asks.map((x) => `- ${x}`), '', 'Thank you,', ...(by ? [by] : []), 'Lulyboo'].join('\n');
+    return { to: to.join(', '), cc: cc.join(', '), subject, body, forwarder: fw?.company || fwd.forwarder || '', asked: (fwd.asked || []).slice(-1)[0] || null };
+  }
+  router.get(`${BASE}/containers/:id/ask-update`, json(async (req) => ({ draft: await askDraft(await getContainer(req.params.id), req.staff?.name || '') })));
+  router.post(`${BASE}/containers/:id/ask-update`, json(async (req) => {
+    const c = await getContainer(req.params.id); const { fields: f } = await parseForm(req, { limitBytes: 200000 });
+    const to = [...new Set(emails(f.to).map((e) => e.toLowerCase()))]; const cc = [...new Set(emails(f.cc).map((e) => e.toLowerCase()))].filter((e) => !to.includes(e));
+    const bad = [...to, ...cc].find((e) => !EMAIL_RE.test(e)); if (bad) throw new HttpError(400, `Check this email address: ${bad}`);
+    if (!to.length) throw new HttpError(400, "Add the forwarder's email");
+    const subject = String(f.subject || '').trim().slice(0, 300); const body = String(f.body || '').trim().slice(0, 10000);
+    if (!subject || !body) throw new HttpError(400, 'Subject and message are required');
+    // replies go to shipments@ — AI reads them into this shipment (+ Forwarder update)
+    await sendEmail(config, { to, cc, subject, text: body, replyTo: [require('../forwarding').shipmentsAddress()] });
+    const asked = [...((c.fwd || {}).asked || []), { at: now(), to: to.join(', '), by: req.staff?.name || null }].slice(-20);
+    await db.update('plan_containers', { id: c.id }, { fwd: { ...(c.fwd || {}), asked }, updated_at: now() });
+    return { sent: to };
   }));
 
   // ── quotes ────────────────────────────────────────────────────────────────
