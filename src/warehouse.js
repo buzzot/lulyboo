@@ -271,6 +271,7 @@ async function runWarehouse({ db, config, at = new Date() }) {
       try { await requestDocs(db, config, x.r.c, x.r.title, { by: 'automatic' }); out.docs++; } catch (e) { console.error('Warehouse docs request:', e.message); }
     }
   }
+  try { out.receiving = await require('./receiving').remind(db, la); } catch (e) { console.error('Receiving reminders failed:', e.message); }
   return out;
 }
 

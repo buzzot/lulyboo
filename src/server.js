@@ -75,6 +75,7 @@ function createApp({ db, config }) {
   require('./routes/orders')(router, { db, config });
   require('./routes/readychecks')(router, { db, config });
   require('./routes/warehouse')(router, { db, config });
+  require('./routes/receiving')(router, { db, config });
   require('./routes/placement')(router, { db, config });
   require('./routes/crm')(router, { db, config });
   require('./routes/holidays')(router, { db, config });

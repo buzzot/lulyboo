@@ -7,11 +7,12 @@
 //   development new products: edits Development (projects) and Samples; reads Products. Suppliers / RFQs only as
 //              shown inside a project or sample (their own pages are closed).
 //              No orders, logistics, pricing, payments, bank details; no deleting.
+//   warehouse  Receiving only (/admin/wh): deliveries, arrival photos, pallet counts, submit. Never changes order records.
 // The ADMIN_PASSWORD "owner" login always works as an emergency Admin, even before the staff table exists.
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { sign, unsign } = require('./lib/http');
 
-const ROLES = { admin: 'Admin', director: 'Director', manager: 'Manager', accountant: 'Accountant', development: 'Development' };
+const ROLES = { admin: 'Admin', director: 'Director', manager: 'Manager', accountant: 'Accountant', development: 'Development', warehouse: 'Warehouse' };
 const SESSION_DAYS = 14;
 const als = new AsyncLocalStorage();
 const current = () => als.getStore()?.staff || null;
@@ -24,10 +25,11 @@ const CAN = {
   manager: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: true },
   accountant: { users: false, settings: false, delete: false, audit: false, costs: false, bank: true, orders: false },
   development: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
+  warehouse: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
 };
 const can = (role, what) => !!(CAN[role] && CAN[role][what]);
 /** Landed cost, margins, wholesale: everyone on the admin side except Development (they see the factory price only). */
-const seesLanded = (role) => role !== 'development';
+const seesLanded = (role) => role !== 'development' && role !== 'warehouse';
 
 /** Returns a reason string when this role may not make this request, else null. */
 function deny(role, method, path) {
@@ -39,6 +41,10 @@ function deny(role, method, path) {
     // the documents and slips they verify (read only)
     if (get && (/^\/admin\/logistics\/planning\/files\/[^/]+$/.test(path) || /^\/admin\/orders\/shipping\/fwd\/[^/]+\/files\/\d+$/.test(path))) return null;
     return 'The accountant account can open the Finance pages only.';
+  }
+  if (role === 'warehouse') {
+    if (/^\/admin\/(wh|profile|logout)(\/|\.|$)/.test(path)) return null;
+    return 'The warehouse account can open Receiving only.';
   }
   if (role === 'development') {
     if (/^\/admin\/(profile|logout)(\/|\.|$)/.test(path)) return null;
@@ -61,7 +67,7 @@ function deny(role, method, path) {
 
 // ── "View as": an Admin sees the portal with another role's menu and limits (testing / troubleshooting).
 //    Actions still count as the Admin, recorded as "Name (as Role)". Only a real Admin can switch; it ends on sign-out.
-const VIEW_ROLES = ['director', 'manager', 'accountant', 'development'];
+const VIEW_ROLES = ['director', 'manager', 'accountant', 'development', 'warehouse'];
 function viewAs(config, req, staff) {
   if (!staff || staff.role !== 'admin') return staff;
   const v = unsign(req.cookies.lb_viewas, config.sessionSecret);

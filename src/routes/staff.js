@@ -60,7 +60,8 @@ module.exports = function staffRoutes(router, { db, config }) {
         <h3>What each role can do</h3>
         <ul class="plain small"><li>${rolePill('admin')} everything, including users, settings and deleting</li>
         <li>${rolePill('director')} everything except users, settings and deleting; can read the audit log</li>
-        <li>${rolePill('manager')} day-to-day work; pricing and logistics are view-only; no deleting (archive instead)</li></ul>
+        <li>${rolePill('manager')} day-to-day work; pricing and logistics are view-only; no deleting (archive instead)</li>
+        <li>${rolePill('warehouse')} Receiving only, on a phone or tablet: deliveries, arrival photos, pallet counts, submit the count. Can't see or change orders, prices or payments</li></ul>
       </section>`,
     }));
   }));

@@ -3365,3 +3365,20 @@
     }
   });
 })();
+
+// Receiving: photo tiles show thumbnails of what was taken; quick carton chips fill the number
+(function () {
+  document.addEventListener('change', function (e) {
+    var inp = e.target; if (!inp.closest) return; var tile = inp.closest('[data-snap]'); if (!tile || inp.type !== 'file') return;
+    var box = tile.querySelector('[data-snap-thumbs]'); if (!box) return; box.innerHTML = '';
+    Array.prototype.slice.call(inp.files || [], 0, 8).forEach(function (f) {
+      if (!/^image\//.test(f.type)) return; var img = document.createElement('img'); img.alt = f.name; img.src = URL.createObjectURL(f); box.appendChild(img);
+    });
+    tile.classList.toggle('has', !!(inp.files && inp.files.length));
+    var b = tile.querySelector('b'); if (b && inp.files && inp.files.length) { if (!b.getAttribute('data-l')) b.setAttribute('data-l', b.textContent); b.textContent = b.getAttribute('data-l') + ' · ' + inp.files.length + ' photo' + (inp.files.length > 1 ? 's' : ''); }
+  });
+  document.addEventListener('click', function (e) {
+    var c = e.target.closest && e.target.closest('[data-wr-set]'); if (!c) return;
+    var f = c.closest('form'); var n = f && f.querySelector('[data-wr-num]'); if (n) { n.value = c.getAttribute('data-wr-set'); n.focus(); }
+  });
+})();

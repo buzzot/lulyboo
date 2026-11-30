@@ -6010,3 +6010,62 @@ test('document types: commercial / proforma invoice, sorted list in the portal d
   const pg = (await req(base, 'GET', `/admin/orders/view?supplier=${s.id}&po=200014`, { cookie })).text;
   assert.match(pg, /dc-ksel/); assert.match(pg, /<input type="hidden" name="kind" value="PO">/); assert.match(pg, /dc-tg">Commercial invoice</); assert.doesNotMatch(pg, /<select name="kind">/);
 });
+
+test('warehouse receiving: warehouse role only sees Receiving; arrival photos → pallets → submit with differences → admin marks delivered', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const ck = (r) => r.cookies.map((c) => c.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jess Ruiz', username: 'jess', email: 'jess@lulyboo.com', role: 'warehouse', password: 'temp-pass-1234' } });
+  assert.equal(db.tables.staff_users.find((u) => u.username === 'jess').role, 'warehouse');
+  const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'jess', password: 'temp-pass-1234' } }));
+  const jess = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'jess-pass-5678', confirm: 'jess-pass-5678' } }));
+  assert.equal((await req(base, 'GET', '/admin', { cookie: jess })).location, '/admin/wh');
+  for (const p of ['/admin/orders', '/admin/warehouse', '/admin/suppliers', '/admin/logistics/planning', '/admin/notifications']) assert.equal((await req(base, 'GET', p, { cookie: jess })).status, 403, p);
+
+  const WH = require('../src/warehouse'); const PL = require('../src/planning'); const T = WH.laNow().day;
+  const s = await db.insert('suppliers', { name: 'Ningbo Coooko' });
+  const c = await db.insert('plan_containers', { name: 'NB0025', port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'TCLU9707538', fwd: { forwarder: 'AFTY', eta: PL.addDays(T, -5), ata: PL.addDays(T, -5), arrived: true }, delivery: { date: T, time: '8:30am', status: 'confirmed' } });
+  const a = await db.insert('plan_orders', { supplier_id: s.id, po: '600014', sku: 'LB-SB-01', product: 'Silicone bib', qty: 4800, cartons: 240, cbm: 20, container_id: c.id, shipped: true });
+  const b = await db.insert('plan_orders', { supplier_id: s.id, po: '600014', sku: 'LB-SB-02', product: 'Silicone bib blush', qty: 4400, cartons: 220, cbm: 18, container_id: c.id, shipped: true });
+  let pg = (await req(base, 'GET', '/admin/wh', { cookie: jess })).text;
+  assert.match(pg, /TCLU9707538/); assert.match(pg, /Receive</); assert.doesNotMatch(pg, /qk-btn/);
+  // 1) arrival: both photo sets are required
+  const send = async (path, parts) => { const fd = new FormData(); for (const [k, v, n] of parts) { if (n) fd.append(k, new Blob([v], { type: 'image/jpeg' }), n); else fd.append(k, v); } const r = await fetch(base + path, { method: 'POST', headers: { cookie: jess }, body: fd, redirect: 'manual' }); return r.status; };
+  assert.equal(await send(`/admin/wh/${c.id}/start`, [['container', 'img', 'door.jpg'], ['seal', 'YM1']]), 303);
+  assert.equal((db.tables.wh_receipts || []).length, 0, 'papers photo missing → not started');
+  assert.equal(await send(`/admin/wh/${c.id}/start`, [['container', 'img', 'door.jpg'], ['papers', 'img', 'pod.jpg'], ['seal', 'YM1']]), 303);
+  let rc = db.tables.wh_receipts[0]; assert.equal(rc.status, 'unloading'); assert.equal(rc.lines.length, 2); assert.equal(rc.seal_no, 'YM1');
+  assert.ok((await db.get('plan_containers', c.id)).delivery_files.some((f) => f.kind === 'Proof of delivery'));
+  // 2) pallets
+  for (const q of [120, 120]) assert.equal(await send(`/admin/wh/${c.id}/item/${a.id}/pallet`, [['ctns', String(q)]]), 303);
+  for (const q of [100, 100, 99]) await send(`/admin/wh/${c.id}/item/${b.id}/pallet`, [['ctns', String(q)], ['photo', 'img', 'pal.jpg']]);
+  await send(`/admin/wh/${c.id}/item/${b.id}/pallet/2/remove`, []);   // wrong entry
+  await send(`/admin/wh/${c.id}/item/${b.id}/pallet`, [['ctns', '16'], ['loose', '1']]);
+  rc = db.tables.wh_receipts[0];
+  const RV = require('../src/receiving'); const sm = RV.summary(rc);
+  assert.equal(sm.got, 456); assert.equal(sm.pallets, 4); assert.equal(sm.diffs.length, 1); assert.equal(sm.diffs[0].diff, -4);
+  assert.match((await req(base, 'GET', `/admin/wh/${c.id}/item/${b.id}`, { cookie: jess })).text, /\+ Pallet 3/);
+  assert.match((await req(base, 'GET', `/admin/wh/${c.id}/check`, { cookie: jess })).text, /1 item different/);
+  // 3) submit: a note is required on the line that's different
+  await send(`/admin/wh/${c.id}/submit`, [['note', '']]);
+  assert.equal(db.tables.wh_receipts[0].status, 'unloading');
+  await send(`/admin/wh/${c.id}/submit`, [[`note_${b.id}`, '4 cartons missing'], [`photo_${b.id}`, 'img', 'gap.jpg']]);
+  rc = db.tables.wh_receipts[0]; assert.equal(rc.status, 'submitted'); assert.equal(rc.report.diffs[0].note, '4 cartons missing'); assert.equal(rc.report.diffs[0].photos.length, 1);
+  assert.ok((await db.get('plan_containers', c.id)).delivery_files.some((f) => f.kind === 'Warehouse receipt'), 'receiving report filed');
+  assert.ok(db.tables.notifications.some((n) => n.kind === 'receiving' && /1 item different/.test(n.title)));
+  assert.equal(await send(`/admin/wh/${c.id}/item/${a.id}/pallet`, [['ctns', '5']]), 303);
+  assert.equal(RV.summary(db.tables.wh_receipts[0]).got, 456, 'no changes after submit');
+  // warehouse can't review / mark delivered
+  assert.equal((await req(base, 'POST', `/admin/warehouse/receipts/${rc.id}/delivered`, { cookie: jess, form: {} })).status, 403);
+  assert.equal((await req(base, 'GET', `/admin/wh/photo/${rc.id}?path=${encodeURIComponent(rc.arrival.container[0].path)}`, { cookie: jess })).status, 200);
+  // 4) admin
+  assert.match((await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text, /Review count/);
+  assert.match((await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text, /4 cartons missing/);
+  assert.equal((await req(base, 'POST', `/admin/warehouse/receipts/${rc.id}/delivered`, { cookie: owner, form: {} })).status, 303);
+  assert.equal(db.tables.wh_receipts[0].status, 'reviewed');
+  assert.equal((await db.get('plan_orders', b.id)).received_qty, 216); assert.equal((await db.get('plan_orders', a.id)).received_qty, 240);
+  assert.ok((await db.get('plan_containers', c.id)).delivered_at);
+  assert.ok(db.tables.supplier_activities.some((x) => /Shortage/.test(x.summary)));
+});

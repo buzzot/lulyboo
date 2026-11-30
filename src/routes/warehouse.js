@@ -28,6 +28,11 @@ module.exports = function warehouseRoutes(router, { db, config }) {
   router.get(BASE, G(async (req, res) => {
     const today = WH.laNow().day; const tmr = PL.addDays(today, 1); const wkEnd = PL.addDays(today, 7);
     const rows = await WH.board(db, today);
+    const RV = require('../receiving'); const rcs = await RV.all(db); const rcOf = (x) => rcs.find((r) => r.container_id === x.r.c.id) || null;
+    const rcCell = (x) => { const rc = rcOf(x); if (!rc) return html`<a class="link small" href="${`${SHP}/${x.r.id}`}" title="Mark received with the counts on the shipment page">Receive →</a>`;
+      const sm = RV.summary(rc);
+      return rc.status === 'submitted' ? html`<a class="btn small wh-rv" href="${`/admin/warehouse/receipts/${rc.id}`}">Review count${sm.diffs.length ? html` <span class="wh-rvn">${sm.diffs.length}</span>` : ''}</a>`
+        : rc.status === 'unloading' ? html`<a class="link small" href="${`/admin/warehouse/receipts/${rc.id}`}">Unloading ${sm.got}/${sm.expected}</a>` : html`<a class="link small" href="${`/admin/warehouse/receipts/${rc.id}`}">Count ✓</a>`; };
     const open = rows.filter((x) => !x.r.delivered);
     const kTod = open.filter((x) => x.d.date === today); const kTmr = open.filter((x) => x.d.date === tmr);
     const kWeek = open.filter((x) => x.d.date && x.d.date <= wkEnd && x.d.date >= today);
@@ -59,7 +64,7 @@ module.exports = function warehouseRoutes(router, { db, config }) {
         <td><span class="cp-tag ${x.risk && x.state === 'unplanned' ? 'bad' : s[1]}">${x.risk && x.state === 'unplanned' ? 'Book now' : s[0]}</span>${x.d.trucker ? html`<div class="sub">${x.d.trucker}</div>` : ''}${upd(x)}</td>
         <td>${docTiles(x)}</td>
         <td class="sub">${x.d.resp_name || x.d.resp_email || '—'}</td>
-        <td class="r wh-act">${x.state === 'to_confirm' ? html`<button type="button" class="btn small" data-open-dialog="${`wh-conf-${x.r.id}`}">Confirm…</button>` : ''}<button type="button" class="d-btn" data-open-dialog="${`wh-plan-${x.r.id}`}">${x.d.date ? 'Edit' : 'Plan'}</button><a class="link small" href="${`${SHP}/${x.r.id}`}" title="Mark received with the counts on the shipment page">Receive →</a></td></tr>`; };
+        <td class="r wh-act">${x.state === 'to_confirm' ? html`<button type="button" class="btn small" data-open-dialog="${`wh-conf-${x.r.id}`}">Confirm…</button>` : ''}<button type="button" class="d-btn" data-open-dialog="${`wh-plan-${x.r.id}`}">${x.d.date ? 'Edit' : 'Plan'}</button>${rcCell(x)}</td></tr>`; };
     const docRow = (x) => { const asked = x.d.docs_asked || [];
       return html`<div class="wh-dr" id="${`c-${x.r.c.id}`}"><div><a href="${`${SHP}/${x.r.id}`}"><b>${x.r.title.split('·')[0].trim()}</b></a> <span class="sub">delivered ${sh(x.r.delivered)} · ${x.r.suppliers.slice(0, 2).join(', ')}</span><div>${x.missing.map((k) => html`<span class="wh-doc miss">${k} missing</span> `)}<span class="sub">${asked.length ? `asked ${asked.map(sh).join(', ')}${x.d.resp_email ? ` · ${x.d.resp_email}` : ''}` : 'not asked yet'}</span></div></div>
         <form method="post" action="${`${BASE}/${x.r.c.id}/files`}" enctype="multipart/form-data" data-busy class="wh-up"><div class="mdrop small" data-filebox><div class="mdrop-box"><input type="file" name="file" multiple aria-label="${`Documents for ${x.r.title}`}"><span class="dz-main" data-main>Drop or paste POD / receipt</span></div><ul class="dz-list" data-list></ul></div>${ddSel('kind', '', [['', 'Detect'], ...WH.DOCS.map(([k]) => [k, k])])}<button class="btn small ghost">Add</button></form>

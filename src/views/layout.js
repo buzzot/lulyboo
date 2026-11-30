@@ -72,11 +72,11 @@ function page({ title, body, nav = null, flash = null, wide = false, req = null,
 ${isAdmin && STAFF.current()?.viewing ? html`<div class="va-bar"><span>Viewing as <b>${STAFF.ROLES[STAFF.current().viewing]}</b> — you see their menu and limits; what you do is recorded as you.</span><form method="post" action="/admin/view-as"><button name="role" value="">Back to Admin</button></form></div>` : ''}
 <header class="top"><div class="top-in ${wide ? 'wide' : ''}">
   <a class="brand" href="${nav?.home || '/'}"><span class="sb-logo">L</span> Lulyboo ${nav?.admin ? '' : html`<span>${nav?.label || t('Supplier Portal', '供应商平台')}</span>`}</a>
-  ${nav?.groups ? adminMainNav(nav) : nav ? html`<nav>${nav.items.map((i) => html`<a href="${i.href}" class="${i.active ? 'on' : ''}">${i.label}</a>`)}</nav>` : ''}
+  ${nav?.groups && !nav.wh ? adminMainNav(nav) : nav ? html`<nav>${nav.items.map((i) => html`<a href="${i.href}" class="${i.active ? 'on' : ''}">${i.label}</a>`)}</nav>` : ''}
   ${sw}
-  ${isAdmin ? html`<div class="top-right">${nav?.groups && !nav.finance ? html`<button type="button" class="qk-btn" data-qk-open aria-label="Quick jump (⌘K)">${icon('search', 15)}<span>Jump to…</span><kbd data-qk-key>⌘K</kbd></button>` : ''}${nav?.groups && !nav.finance ? html`<a class="nt-bell" href="/admin/notifications" data-nt-bell aria-label="Notifications" title="Notifications">${icon('bell', 18)}<span class="nt-n" data-nt-n hidden></span></a>` : ''}${nav?.settings ? html`<a class="settings-link ${nav.settings.active ? 'on' : ''}" href="${nav.settings.href}" title="Settings">${icon('settings', 16)}<span>Settings</span></a>` : ''}${userMenu()}</div>` : ''}
-</div>${isAdmin && nav?.groups ? subNav(nav, wide) : ''}</header>
-${isAdmin && nav?.groups ? quickJump(nav) : ''}
+  ${isAdmin ? html`<div class="top-right">${nav?.groups && !nav.finance && !nav.wh ? html`<button type="button" class="qk-btn" data-qk-open aria-label="Quick jump (⌘K)">${icon('search', 15)}<span>Jump to…</span><kbd data-qk-key>⌘K</kbd></button>` : ''}${nav?.groups && !nav.finance && !nav.wh ? html`<a class="nt-bell" href="/admin/notifications" data-nt-bell aria-label="Notifications" title="Notifications">${icon('bell', 18)}<span class="nt-n" data-nt-n hidden></span></a>` : ''}${nav?.settings ? html`<a class="settings-link ${nav.settings.active ? 'on' : ''}" href="${nav.settings.href}" title="Settings">${icon('settings', 16)}<span>Settings</span></a>` : ''}${userMenu()}</div>` : ''}
+</div>${isAdmin && nav?.groups && !nav.wh ? subNav(nav, wide) : ''}</header>
+${isAdmin && nav?.groups && !nav.wh ? quickJump(nav) : ''}
 <main class="${wide ? 'wide' : ''}" ${isAdmin && STAFF.current()?.role === 'development' && !/^\/admin\/(projects|samples|dev-files|sample-files|profile)(\/|\?|$)/.test(String(STAFF.current()?.path || req?.url || '')) ? raw('data-ro') : ''}>
 ${flashHtml}
 ${isAdmin && STAFF.current()?.role === 'development' ? raw(unlinkFor(String(body))) : body}
@@ -136,6 +136,10 @@ function adminNav(active) {
   if (staff?.role === 'accountant') {
     const groups = [['finance', '/admin/finance', 'Payments'], ['finance-paid', '/admin/finance?tab=paid', 'Paid'], ['finance-docs', '/admin/finance/docs', 'Documents'], ['finance-insp', '/admin/finance/inspections', 'Inspections'], ['finance-reports', '/admin/finance/reports', 'Reports']].map(([k, href, label]) => ({ label, href, active: on(k) }));
     return { home: '/admin/finance', label: 'Finance', groups, settings: null, items: groups, admin: true, finance: true };
+  }
+  if (staff?.role === 'warehouse') {
+    const groups = [{ label: 'Receiving', href: '/admin/wh', active: on('wh') }];
+    return { home: '/admin/wh', label: 'Receiving', groups, settings: null, items: groups, admin: true, wh: true };
   }
   if (staff?.role === 'development') {
     const g = (label, items) => ({ label, href: items[0][1], items: items.map(([k, href, l, d]) => ({ href, label: l, desc: d, active: on(k) })), active: items.some(([k]) => on(k)) });
