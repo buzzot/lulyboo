@@ -61,6 +61,7 @@ module.exports = function staffRoutes(router, { db, config }) {
         <ul class="plain small"><li>${rolePill('admin')} everything, including users, settings and deleting</li>
         <li>${rolePill('director')} everything except users, settings and deleting; can read the audit log</li>
         <li>${rolePill('manager')} day-to-day work; pricing and logistics are view-only; no deleting (archive instead)</li>
+        <li>${rolePill('whmanager')} the Warehouse page (every shipment heading to the warehouse, delivery plans, LFD), Receiving, and each shipment's dates, cargo and documents without prices; adds documents, can't delete them</li>
         <li>${rolePill('warehouse')} Receiving only, on a phone or tablet: deliveries, arrival photos, pallet counts, submit the count. Can't see or change orders, prices or payments</li></ul>
       </section>`,
     }));

@@ -6049,7 +6049,7 @@ test('warehouse receiving: warehouse role only sees Receiving; arrival photos â†
   rc = db.tables.wh_receipts[0];
   const RV = require('../src/receiving'); const sm = RV.summary(rc);
   assert.equal(sm.got, 456); assert.equal(sm.pallets, 4); assert.equal(sm.diffs.length, 1); assert.equal(sm.diffs[0].diff, -4);
-  assert.match((await req(base, 'GET', `/admin/wh/${c.id}/item/${b.id}`, { cookie: jess })).text, /\+ Pallet 3/);
+  assert.match((await req(base, 'GET', `/admin/wh/${c.id}/item/${b.id}`, { cookie: jess })).text, /\+ Pallet #3/);
   assert.match((await req(base, 'GET', `/admin/wh/${c.id}/check`, { cookie: jess })).text, /1 item different/);
   // 3) submit: a note is required on the line that's different
   await send(`/admin/wh/${c.id}/submit`, [['note', '']]);
@@ -6088,4 +6088,44 @@ test('warehouse receiving: seal number different from the shipping documents â†’
   assert.equal(rc.seal_off, true); assert.ok(db.tables.notifications.some((n) => /seal number doesn't match/.test(n.title)));
   rc = await RV.addPallet(db, rc, l.id, { ctns: 24 }); rc = await RV.addPallet(db, rc, l.id, { ctns: 4 });
   const pdf = await RV.reportPdf(db, rc); assert.equal(pdf.slice(0, 4).toString(), '%PDF');
+});
+
+test('warehouse manager: Warehouse + Receiving + price-free shipment view; adds documents, no deleting, no marking delivered', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const ck = (r) => r.cookies.map((c) => c.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Sam Lee', username: 'sam', email: 'sam@lulyboo.com', role: 'whmanager', password: 'temp-pass-1234' } });
+  assert.equal(db.tables.staff_users.find((u) => u.username === 'sam').role, 'whmanager');
+  const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'sam', password: 'temp-pass-1234' } }));
+  const sam = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'sam-pass-5678', confirm: 'sam-pass-5678' } }));
+  assert.equal((await req(base, 'GET', '/admin', { cookie: sam })).location, '/admin/warehouse');
+  const PL = require('../src/planning'); const T = PL.today();
+  const s = await db.insert('suppliers', { name: 'Ningbo Coooko' });
+  const c = await db.insert('plan_containers', { name: 'YN0010', port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'MSKU7730012', fwd: { forwarder: 'AFTY', carrier: 'ONE', eta: PL.addDays(T, -2), ata: PL.addDays(T, -2), arrived: true, mbl_no: 'ONEY123' } });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '600030', sku: 'IBSS', product: 'Bath support', qty: 1000, cartons: 100, cbm: 8, unit_price: 3.25, container_id: c.id, shipped: true });
+  await db.insert('plan_files', { supplier_id: s.id, name: 'CI-600030.pdf', kind: 'Invoice', path: 'ci', pos: ['600030'], content_type: 'application/pdf' });
+  await db.insert('plan_files', { supplier_id: s.id, name: 'PL-600030.pdf', kind: 'Packing list', path: 'pl', pos: ['600030'], content_type: 'application/pdf' });
+  // the whole Warehouse page, incl. not booked yet; links go to the price-free view
+  const wp = (await req(base, 'GET', '/admin/warehouse', { cookie: sam })).text;
+  assert.match(wp, /MSKU7730012|YN0010/); assert.match(wp, new RegExp(`/admin/whm/${c.id}`)); assert.doesNotMatch(wp, /\/admin\/orders\/shipments\//); assert.doesNotMatch(wp, /qk-btn/);
+  for (const p of ['/admin/orders', `/admin/orders/shipments/${c.id}`, '/admin/suppliers', '/admin/logistics/planning', '/admin/finance', '/admin/pricing', '/admin/notifications']) assert.equal((await req(base, 'GET', p, { cookie: sam })).status, 403, p);
+  const pg = (await req(base, 'GET', `/admin/whm/${c.id}`, { cookie: sam })).text;
+  assert.match(pg, /PL-600030\.pdf/); assert.doesNotMatch(pg, /CI-600030/, 'no invoice'); assert.doesNotMatch(pg, /3\.25|\$/, 'no prices'); assert.match(pg, /ONEY123/); assert.match(pg, /Bath support/);
+  const plId = db.tables.plan_files.find((f) => f.name === 'PL-600030.pdf').id; const ciId = db.tables.plan_files.find((f) => f.name === 'CI-600030.pdf').id;
+  assert.equal((await req(base, 'GET', `/admin/whm/${c.id}/f/plan/${ciId}`, { cookie: sam })).status, 404, 'invoice not served');
+  // add documents: a POD to the delivery, a B/L to the POs
+  const fd = new FormData(); fd.append('kind', ''); fd.append('file', new Blob(['%PDF pod'], { type: 'application/pdf' }), 'POD signed.pdf'); fd.append('file', new Blob(['%PDF bl'], { type: 'application/pdf' }), 'HBL ONEY123.pdf');
+  assert.equal((await fetch(`${base}/admin/whm/${c.id}/files`, { method: 'POST', headers: { cookie: sam }, body: fd, redirect: 'manual' })).status, 303);
+  assert.ok((await db.get('plan_containers', c.id)).delivery_files.some((f) => f.name === 'POD signed.pdf'));
+  assert.ok(db.tables.plan_files.some((f) => f.name === 'HBL ONEY123.pdf' && f.kind === 'Bill of lading'));
+  assert.equal((await req(base, 'GET', `/admin/whm/${c.id}/f/del/x/0`, { cookie: sam })).status, 200);
+  // no deleting, no invoices, no marking delivered
+  assert.equal((await req(base, 'POST', `/admin/orders/shipments/${c.id}/doc/remove`, { cookie: sam, form: { src: 'delivery', i: '0' } })).status, 403);
+  assert.equal((await db.get('plan_containers', c.id)).delivery_files.length, 1);
+  const rc = await db.insert('wh_receipts', { container_id: c.id, status: 'submitted', lines: [], arrival: {}, log: [] });
+  assert.doesNotMatch((await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: sam })).text, /Mark delivered/);
+  assert.equal((await req(base, 'POST', `/admin/warehouse/receipts/${rc.id}/delivered`, { cookie: sam, form: {} })).status, 403);
+  assert.equal((await req(base, 'GET', '/admin/wh', { cookie: sam })).status, 200);
 });

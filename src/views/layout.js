@@ -74,9 +74,9 @@ ${isAdmin && STAFF.current()?.viewing ? html`<div class="va-bar"><span>Viewing a
   <a class="brand" href="${nav?.home || '/'}"><span class="sb-logo">L</span> Lulyboo ${nav?.admin ? '' : html`<span>${nav?.label || t('Supplier Portal', '供应商平台')}</span>`}</a>
   ${nav?.groups && !nav.wh ? adminMainNav(nav) : nav ? html`<nav>${nav.items.map((i) => html`<a href="${i.href}" class="${i.active ? 'on' : ''}">${i.label}</a>`)}</nav>` : ''}
   ${sw}
-  ${isAdmin ? html`<div class="top-right">${nav?.groups && !nav.finance && !nav.wh ? html`<button type="button" class="qk-btn" data-qk-open aria-label="Quick jump (⌘K)">${icon('search', 15)}<span>Jump to…</span><kbd data-qk-key>⌘K</kbd></button>` : ''}${nav?.groups && !nav.finance && !nav.wh ? html`<a class="nt-bell" href="/admin/notifications" data-nt-bell aria-label="Notifications" title="Notifications">${icon('bell', 18)}<span class="nt-n" data-nt-n hidden></span></a>` : ''}${nav?.settings ? html`<a class="settings-link ${nav.settings.active ? 'on' : ''}" href="${nav.settings.href}" title="Settings">${icon('settings', 16)}<span>Settings</span></a>` : ''}${userMenu()}</div>` : ''}
+  ${isAdmin ? html`<div class="top-right">${nav?.groups && !nav.finance && !nav.lite ? html`<button type="button" class="qk-btn" data-qk-open aria-label="Quick jump (⌘K)">${icon('search', 15)}<span>Jump to…</span><kbd data-qk-key>⌘K</kbd></button>` : ''}${nav?.groups && !nav.finance && !nav.lite ? html`<a class="nt-bell" href="/admin/notifications" data-nt-bell aria-label="Notifications" title="Notifications">${icon('bell', 18)}<span class="nt-n" data-nt-n hidden></span></a>` : ''}${nav?.settings ? html`<a class="settings-link ${nav.settings.active ? 'on' : ''}" href="${nav.settings.href}" title="Settings">${icon('settings', 16)}<span>Settings</span></a>` : ''}${userMenu()}</div>` : ''}
 </div>${isAdmin && nav?.groups && !nav.wh ? subNav(nav, wide) : ''}</header>
-${isAdmin && nav?.groups && !nav.wh ? quickJump(nav) : ''}
+${isAdmin && nav?.groups && !nav.lite ? quickJump(nav) : ''}
 <main class="${wide ? 'wide' : ''}" ${isAdmin && STAFF.current()?.role === 'development' && !/^\/admin\/(projects|samples|dev-files|sample-files|profile)(\/|\?|$)/.test(String(STAFF.current()?.path || req?.url || '')) ? raw('data-ro') : ''}>
 ${flashHtml}
 ${isAdmin && STAFF.current()?.role === 'development' ? raw(unlinkFor(String(body))) : body}
@@ -139,7 +139,11 @@ function adminNav(active) {
   }
   if (staff?.role === 'warehouse') {
     const groups = [{ label: 'Receiving', href: '/admin/wh', active: on('wh') }];
-    return { home: '/admin/wh', label: 'Receiving', groups, settings: null, items: groups, admin: true, wh: true };
+    return { home: '/admin/wh', label: 'Receiving', groups, settings: null, items: groups, admin: true, wh: true, lite: true };
+  }
+  if (staff?.role === 'whmanager') {
+    const groups = [{ label: 'Warehouse', href: '/admin/warehouse', active: on('warehouse') }, { label: 'Receiving', href: '/admin/wh', active: on('wh') }];
+    return { home: '/admin/warehouse', label: 'Warehouse', groups, settings: null, items: groups, admin: true, lite: true };
   }
   if (staff?.role === 'development') {
     const g = (label, items) => ({ label, href: items[0][1], items: items.map(([k, href, l, d]) => ({ href, label: l, desc: d, active: on(k) })), active: items.some(([k]) => on(k)) });
