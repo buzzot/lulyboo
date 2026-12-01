@@ -14,6 +14,12 @@ const { sendEmail, layout, esc } = require('./email');
 
 const DOCS = [['Delivery order', 'DO'], ['Proof of delivery', 'POD'], ['Warehouse receipt', 'Receipt']];
 const REQUIRED = ['Proof of delivery', 'Warehouse receipt'];   // the delivery order is nice to have
+// What each document is — shown on hover of the DO / POD / Receipt chips
+const DOC_INFO = {
+  'Delivery order': "The trucker's order to pick the container up at the port and bring it to our warehouse. Comes from the forwarder or trucker before delivery.",
+  'Proof of delivery': 'The delivery receipt the driver has signed at our warehouse — shows the container arrived (time, seal, condition). Filed automatically from the warehouse\'s photo of the driver\'s papers.',
+  'Warehouse receipt': "Our count of what arrived: cartons per item vs the packing list. Made automatically when the warehouse submits the receiving count.",
+};
 const now = () => new Date().toISOString();
 const day = (v) => (v ? String(v).slice(0, 10) : null);
 const iso = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
@@ -276,4 +282,4 @@ async function runWarehouse({ db, config, at = new Date() }) {
   return out;
 }
 
-module.exports = { inbox, handleEmail, assign, dismiss, DOCS, REQUIRED, laNow, docsOf, missingDocs, kindOf, read, match, ingest, setPlan, confirm, confirmDraft, requestDocs, board, runWarehouse, isMissing };
+module.exports = { inbox, handleEmail, assign, dismiss, DOCS, DOC_INFO, REQUIRED, laNow, docsOf, missingDocs, kindOf, read, match, ingest, setPlan, confirm, confirmDraft, requestDocs, board, runWarehouse, isMissing };

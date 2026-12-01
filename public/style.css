@@ -4138,3 +4138,8 @@ div.wr-it{grid-template-columns:1fr auto}.wr-it.ok{border-color:#bfe0cb}.wr-it.o
 .mq-pl li{display:grid;grid-template-columns:minmax(160px,1fr) 2fr auto auto;gap:14px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}.mq-pl li:first-child{border-top:0}
 .wh-rst{display:inline-block;margin:0 0 0 6px;vertical-align:middle}.wh-rst .icon-btn{width:26px;height:26px;font-size:14px;line-height:1;color:#b3412f}
 .wh-cno{margin-top:2px;font-size:12.5px}.wh-cno .cu-mono{letter-spacing:.02em;color:#4a463f}
+/* warehouse: what each document chip means */
+.wh-doc[data-popcard]{cursor:help;outline:none}.wh-doc[data-popcard]:focus-visible{box-shadow:0 0 0 2px #e9c9c2}
+.wh-dpc{display:none}.pop-card .wh-dpc,.wh-dpc{flex-direction:column;gap:5px;line-height:1.45}
+.wh-dpc b{font-size:13px}.wh-dpc-st{font-size:12px;font-weight:600;color:#6b665f;border-top:1px solid var(--line);padding-top:5px;margin-top:2px}
+.wh-dpc-st.ok{color:#2c6a42}.wh-dpc-st.miss{color:#b3412f}

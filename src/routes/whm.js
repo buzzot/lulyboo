@@ -66,7 +66,7 @@ module.exports = function whmRoutes(router, { db, config }) {
         <section class="card"><h2 class="sec">Delivery</h2><div class="wm-fs">
           ${fact('Day', d.date ? `${sh(d.date)}${d.time ? ` · ${d.time}` : ''}` : 'Not booked')}${fact('Trucker', d.trucker)}${fact('Warehouse', d.warehouse)}${fact('Port appointment', d.port_appt ? sh(d.port_appt) : '')}${fact('Receives it', d.resp_name)}
           ${fact('Status', d.status === 'confirmed' ? 'Confirmed' : d.status === 'to_confirm' ? 'To confirm' : d.date ? 'Planned' : '')}</div>
-          <div class="wm-docs">${WH.DOCS.map(([k, s]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}">${x.docs[k].length ? '✓ ' : ''}${s}</span>`)}</div></section>
+          <div class="wm-docs">${WH.DOCS.map(([k, s]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}" title="${`${k}: ${WH.DOC_INFO[k]}`}">${x.docs[k].length ? '✓ ' : ''}${s}</span>`)}</div></section>
       </div>
       <section class="card"><h2 class="sec">Cargo <span class="sub">${fmtN(r.cartons)} cartons · ${(Number(r.cbm) || 0).toFixed(1)} m³</span></h2><div class="ss-wrap"><table class="ss-t"><thead><tr><th>PO</th><th>Supplier</th><th>SKU</th><th>Product</th><th class="r">Cartons</th><th class="r">Pieces</th><th class="r">m³</th></tr></thead><tbody>
         ${r.lines.map((l) => html`<tr><td>${l.po}</td><td class="sub">${sups[l.supplier_id] || ''}</td><td><b>${l.sku || ''}</b></td><td>${l.product || ''}</td><td class="r">${fmtN(l.cartons)}</td><td class="r">${fmtN(l.qty)}</td><td class="r">${l.cbm != null ? Number(l.cbm).toFixed(1) : ''}</td></tr>`)}

@@ -39,7 +39,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     if (!x) throw new HttpError(404, 'Container not found');
     return x;
   }
-  const docChips = (x) => html`<span class="wr-docs">${WH.DOCS.map(([k, s]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}">${x.docs[k].length ? '✓ ' : ''}${s}</span>`)}</span>`;
+  const docChips = (x) => html`<span class="wr-docs">${WH.DOCS.map(([k, s]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}" title="${`${k}: ${WH.DOC_INFO[k]}`}">${x.docs[k].length ? '✓ ' : ''}${s}</span>`)}</span>`;
   const snap = (name, label, sub, multiple = true) => html`<label class="wr-snap" data-snap><input type="file" name="${name}" accept="image/*" capture="environment" ${multiple ? raw('multiple') : ''}><span class="wr-cam" aria-hidden="true">📷</span><b>${label}</b><span class="sub">${sub}</span><span class="wr-thumbs" data-snap-thumbs></span></label>`;
   const photo = (rid, f, cls = '') => (f ? html`<a class="wr-ph ${cls}" href="${`${B}/photo/${rid}?path=${encodeURIComponent(f.path)}`}" target="_blank" rel="noopener"><img src="${`${B}/photo/${rid}?path=${encodeURIComponent(f.path)}`}" alt="${f.name}" loading="lazy"></a>` : '');
 
@@ -261,7 +261,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
           <dl class="rv-dl"><dt>Arrived</dt><dd>${rc.arrival?.time || tm(rc.arrival?.at || rc.started_at)} · ${sh(rc.started_at)}</dd><dt>Seal</dt><dd>${rc.seal_no || '—'}${es ? html` ${rc.seal_off ? html`<span class="cp-tag bad">≠ ${es}</span>` : rc.seal_no ? html`<span class="cp-tag ok">matches</span>` : html`<span class="sub">expected ${es}</span>`}` : ''}</dd><dt>Received by</dt><dd>${rc.started_by || '—'}</dd></dl>
           <div class="rv-ph-h">Container</div><div class="rv-phs">${ph(rc.arrival?.container)}</div>
           <div class="rv-ph-h">Driver's papers <span class="sub">filed as POD</span></div><div class="rv-phs">${ph(rc.arrival?.papers)}</div></section>
-        <section class="card"><h2 class="sec">Documents</h2><div class="rv-docs">${WH.DOCS.map(([k, sh2]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}">${x.docs[k].length ? '✓ ' : ''}${sh2}</span>`)}</div>
+        <section class="card"><h2 class="sec">Documents</h2><div class="rv-docs">${WH.DOCS.map(([k, sh2]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}" title="${`${k}: ${WH.DOC_INFO[k]}`}">${x.docs[k].length ? '✓ ' : ''}${sh2}</span>`)}</div>
           ${x.docs['Warehouse receipt'].length ? html`<p class="sub rv-rep">Receiving report: <a href="${wm ? `/admin/whm/${r.c.id}/f/del/x/${x.docs['Warehouse receipt'].slice(-1)[0].i}` : `/admin/orders/shipments/${r.id}/file/${x.docs['Warehouse receipt'].slice(-1)[0].i}?inline=1`}" target="_blank" rel="noopener">${x.docs['Warehouse receipt'].slice(-1)[0].name}</a></p>` : html`<p class="sub rv-rep">The receiving report is filed as the warehouse receipt when the count is submitted.</p>`}</section>
       </aside></div>` }));
   }));
