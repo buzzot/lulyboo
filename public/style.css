@@ -4219,3 +4219,10 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
 .sd-ic.sd-drop.busy{border-color:#c0614f;color:transparent;background:#fdf6f4 radial-gradient(circle,#c0614f 2.5px,transparent 3px) center/12px 12px no-repeat;animation:sd-pulse 1s ease-in-out infinite}
 .sd-ic.sd-drop.bad{border-color:#b3412e;background:#fbeae6;color:#b3412e}
 @keyframes sd-pulse{50%{opacity:.55}}
+/* Shipping documents: one file for several documents */
+.sd-also{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.02em;color:#1d6b40;background:#e8f4ec;border-radius:5px;padding:0 5px;margin-left:4px;vertical-align:1px}
+.sd-sa{display:inline-block}.sd-sa>summary{font-size:inherit}
+.sd-sam{min-width:300px}.sd-samh{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#9a9288;padding:6px 9px 4px}
+.sd-sam form{margin:0}.sd-same{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:1px;width:100%;padding:7px 9px;border-radius:7px;cursor:pointer;font-size:13px;color:#2b2925;word-break:break-word}
+.sd-same:hover,.sd-same:focus-visible{background:#f4f1ec}.sd-same i{font-style:normal;font-size:11.5px;color:#857e74}
+.sd-dm .sub:has(.sd-sa){overflow:visible}.sd-sa[open]{position:relative;z-index:20}

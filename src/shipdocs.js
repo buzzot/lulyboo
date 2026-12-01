@@ -169,12 +169,25 @@ const filesOf = async (db, sc) => (sc.id ? (await db.list('plan_files', { filter
  * Document checklist right now: each document with its state.
  *   have · miss (chase now) · later (B/L before ETD + 3) · opt (optional, not received)
  */
+/** One file can be several checklist documents: "Invoice & packing list" is both, and `also` lists extra ones linked by hand. */
+const COMBO = 'Invoice & packing list';
+const covers = (f, kind) => f.kind === kind || (f.kind === COMBO && (kind === 'Invoice' || kind === 'Packing list')) || (Array.isArray(f.also) && f.also.includes(kind));
+const coveredBy = (f) => [...new Set([...(f.kind === COMBO ? ['Invoice', 'Packing list'] : [f.kind]), ...(Array.isArray(f.also) ? f.also : [])])].filter(Boolean);
+/** The documents a file should cover → { kind, also } (CI + PL alone is stored as the combined kind, understood everywhere). */
+function kindsFor(keys, current) {
+  const set = [...new Set(keys)]; if (!set.length) return { kind: current && !coveredBy({ kind: current }).length ? current : 'Other', also: [] };
+  const ci = set.includes('Invoice'); const pl = set.includes('Packing list');
+  if (ci && pl) { const rest = set.filter((k) => k !== 'Invoice' && k !== 'Packing list'); return { kind: COMBO, also: rest }; }
+  const main = set.includes(current) ? current : set[0];
+  return { kind: main, also: set.filter((k) => k !== main) };
+}
+
 function checklistOf(sc, files, sailing, day) {
   const bl = blFrom(sc, sailing);
   const out = [];
   if (!confirmed(sc)) out.push({ key: 'confirm', label: sc.mode === 'FCL' ? 'Container and seal number' : 'Shipment confirmation', ask: CONFIRM[sc.mode || ''], state: 'miss' });
   for (const [kind, label, ask, optional] of required(sc)) {
-    const have = files.some((f) => f.kind === kind || (f.kind === 'Invoice & packing list' && (kind === 'Invoice' || kind === 'Packing list')));
+    const have = files.some((f) => covers(f, kind));
     const state = have ? 'have' : optional ? 'opt' : kind === 'Bill of lading' && sc.mode !== 'COURIER' && bl && day < bl ? 'later' : 'miss';
     out.push({ key: kind, label, ask, state, from: state === 'later' ? bl : null });
   }
@@ -380,8 +393,11 @@ function mergeFacts(old, nw) {
 function kindOf(name, type) {
   const n = String(name || '').toLowerCase();
   if (/arrival.?notice|\bnotice.?of.?arrival|到港通知/.test(n)) return 'Arrival notice';
-  if (/packing|\bp\.?l\b/.test(n)) return 'Packing list';
-  if (/invoice|\bci\b/.test(n)) return 'Invoice';
+  const t = ` ${n.replace(/[^a-z0-9]+/g, ' ')} `;   // "CI&PL", "CI_PL", "CIPL", "invoice and packing list" → both
+  const isPL = /packing/.test(n) || / pl /.test(t) || / cipl /.test(t); const isCI = /invoice/.test(n) || / ci /.test(t) || / cipl /.test(t);
+  if (isPL && isCI && !/proforma| pi /.test(` ${t} `)) return COMBO;
+  if (isPL) return 'Packing list';
+  if (isCI) return 'Invoice';
   if (/\bb\/?l\b|bill.?of.?lading|\bhbl\b|\bmbl\b|lading|waybill|\bawb\b/.test(n)) return 'Bill of lading';
   if (/fcr|cargo.?receipt|warehouse|\bcfs\b|入仓/.test(n)) return 'Warehouse receipt';
   if (/^image\//.test(type || '') || /\.(jpe?g|png|heic|webp)$/.test(n)) return 'Loading photos';
@@ -539,4 +555,4 @@ function supplierStats(rows) {
   return Object.fromEntries(Object.entries(by).map(([k, s]) => [k, { n: s.n, days: avg(s.days), vol: avg(s.vol), kg: s.kg, cbm: s.cbm }]));
 }
 
-module.exports = { cleanNo, mergeInto, adopt, isSignatureImage, MODES, REMIND_AFTER, FOLLOW_AFTER, draftParts, checklistOf, nextFollowup, missingKinds, filesOf, blFrom, CLOSING, factsOf, CODE_RE, REQUIRED, required, STATUS, stateOf, chinaNow, loadingDate, docsAddress, composeEmail, sendRequest, syncScheduled, runShipConfirmations, readDocs, factsFrom, receive, handleShipEmail, matchLines, accept, createFor, supplierStats, kindOf, daysBetween, LEAD_DAYS };
+module.exports = { covers, coveredBy, kindsFor, COMBO, cleanNo, mergeInto, adopt, isSignatureImage, MODES, REMIND_AFTER, FOLLOW_AFTER, draftParts, checklistOf, nextFollowup, missingKinds, filesOf, blFrom, CLOSING, factsOf, CODE_RE, REQUIRED, required, STATUS, stateOf, chinaNow, loadingDate, docsAddress, composeEmail, sendRequest, syncScheduled, runShipConfirmations, readDocs, factsFrom, receive, handleShipEmail, matchLines, accept, createFor, supplierStats, kindOf, daysBetween, LEAD_DAYS };

@@ -6428,3 +6428,40 @@ test('shipping documents: empty document boxes are upload targets (kind set), ph
   pg = (await req(base, 'GET', url, { cookie })).text;
   assert.doesNotMatch(pg, /data-sd-drop[^>]+data-kind="Invoice"/); assert.match(pg, /data-kind="Packing list"/);
 });
+
+test('shipping documents: one file for CI + PL — detected by name, linked by hand, unlinked without deleting; other pairs via `also`', async (t) => {
+  const SD = require('../src/shipdocs');
+  assert.equal(SD.kindOf('PO 100011 LULYBOO CI&PL 11272026.pdf'), 'Invoice & packing list');
+  assert.equal(SD.kindOf('CI_PL 200016.xlsx'), 'Invoice & packing list');
+  assert.equal(SD.kindOf('PI PL 200016.pdf'), 'Packing list');
+  assert.equal(SD.kindOf('Commercial Invoice.pdf'), 'Invoice');
+  assert.deepEqual(SD.kindsFor(['Packing list', 'Invoice'], 'Packing list'), { kind: 'Invoice & packing list', also: [] });
+  assert.deepEqual(SD.kindsFor(['Bill of lading', 'Warehouse receipt'], 'Bill of lading'), { kind: 'Bill of lading', also: ['Warehouse receipt'] });
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const PL = require('../src/planning');
+  const s = await db.insert('suppliers', { name: 'Ningbo Coooko' });
+  const c = await db.insert('plan_containers', { port: 'CNNGB', box: '40HQ', status: 'planned' });
+  const l = await db.insert('plan_orders', { supplier_id: s.id, po: '100011', sku: 'BT', product: 'Bath toys', qty: 6000, port: 'CNNGB', status: 'production', ready_date: PL.addDays(PL.today(), 5), container_id: c.id });
+  const sc = await db.insert('ship_confirmations', { supplier_id: s.id, pos: ['100011'], order_ids: [l.id], container_id: c.id, mode: 'FCL', status: 'received', received_at: new Date().toISOString(), code: 'LBS-AB12', log: [], created_at: '2026-11-20T00:00:00Z' });
+  const f = await db.insert('plan_files', { supplier_id: s.id, shipment_id: sc.id, name: 'PO 100011 CI&PL.pdf', path: 'x/a.pdf', content_type: 'application/pdf', kind: 'Packing list', pos: ['100011'], created_at: '2026-11-27T05:00:00Z' });
+  const url = `/admin/orders/view?supplier=${s.id}&po=100011`;
+  let pg = (await req(base, 'GET', url, { cookie })).text;
+  assert.match(pg, /In a file already here\?/); assert.match(pg, /Use this file as the commercial invoice too/);
+  await req(base, 'POST', `/admin/orders/shipping/${sc.id}/files/${f.id}/link`, { cookie, form: { key: 'Invoice', on: '1', back: url } });
+  assert.equal((await db.get('plan_files', f.id)).kind, 'Invoice & packing list');
+  assert.ok(!(await db.get('ship_confirmations', sc.id)).missing.includes('Invoice'));
+  pg = (await req(base, 'GET', url, { cookie })).text;
+  assert.equal((pg.match(/class="sd-also"[^>]*>CI \+ PL</g) || []).length, 2);
+  // unlink from the invoice row: the file stays, as the packing list
+  await req(base, 'POST', `/admin/orders/shipping/${sc.id}/files/${f.id}/link`, { cookie, form: { key: 'Invoice', on: '0', back: url } });
+  assert.equal((await db.get('plan_files', f.id)).kind, 'Packing list');
+  assert.ok((await db.get('ship_confirmations', sc.id)).missing.includes('Invoice'));
+  // another pair: B/L that is also the warehouse receipt → `also`
+  const b = await db.insert('plan_files', { supplier_id: s.id, shipment_id: sc.id, name: 'HBL.pdf', path: 'x/b.pdf', content_type: 'application/pdf', kind: 'Bill of lading', pos: ['100011'] });
+  await req(base, 'POST', `/admin/orders/shipping/${sc.id}/files/${b.id}/link`, { cookie, form: { key: 'Warehouse receipt', on: '1', back: url } });
+  assert.deepEqual((await db.get('plan_files', b.id)).also, ['Warehouse receipt']);
+  assert.ok(!(await db.get('ship_confirmations', sc.id)).missing.includes('Warehouse receipt'));
+});

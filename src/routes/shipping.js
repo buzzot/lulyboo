@@ -141,8 +141,13 @@ async function shipmentSection(db, supplier, po, back) {
     const facts = sc.facts || {};
     const nx = plan(sc, list, cday);
     const others = (sc.pos || []).filter((p) => PL.normPo(p) !== PL.normPo(po));
-    const extra = mine.filter((f) => !SD.required(sc).some(([k]) => k === f.kind));
+    const extra = mine.filter((f) => !SD.required(sc).some(([k]) => SD.covers(f, k)));
     const rmBtn = (f) => html`<form method="post" action="${BASE}/${sc.id}/files/${f.id}/remove" class="inline sd-rm" data-confirm="${`Remove ${f.name}? It's deleted from the portal — use this for logos and wrong files.`}"><input type="hidden" name="back" value="${back}"><button class="icon-btn" title="Remove this file" aria-label="${`Remove ${f.name}`}">×</button></form>`;
+    // one file, several documents (CI & PL in one PDF): link it from the empty row; unlink from the shared row
+    const LABEL = Object.fromEntries(SD.required(sc).map(([k, l]) => [k, l]));
+    const linkBtn = (f, key, on) => html`<form method="post" action="${BASE}/${sc.id}/files/${f.id}/link" class="inline ${on ? 'sd-lk' : 'sd-rm sd-ulk'}"><input type="hidden" name="back" value="${back}"><input type="hidden" name="key" value="${key}"><input type="hidden" name="on" value="${on ? '1' : '0'}">${on ? html`<button class="sd-same">${f.name}<i>${SD.coveredBy(f).map((k) => SHORT[k] || k).join(' + ') || f.kind}</i></button>` : html`<button class="icon-btn" title="${`Not the ${String(LABEL[key] || key).toLowerCase()} — unlink (the file stays)`}" aria-label="${`Unlink ${f.name} from ${LABEL[key] || key}`}">×</button>`}</form>`;
+    const sameAs = (key) => { if (key === 'Loading photos') return ''; const c = mine.filter((f) => !SD.covers(f, key) && f.kind !== 'Loading photos' && !/^image\//.test(f.content_type || '')); if (!c.length) return '';
+      return html` · <details class="dd sd-sa" data-dd><summary class="link small">In a file already here?</summary><div class="dd-menu sd-sam"><span class="sd-samh">${`Use this file as the ${String(LABEL[key] || key).toLowerCase()} too`}</span>${c.map((f) => linkBtn(f, key, true))}</div></details>`; };
     const fileLink = (f) => html`<a href="/admin/logistics/planning/files/${f.id}?inline=1" ${/pdf|image/.test(f.content_type || '') ? raw(`data-preview="/admin/logistics/planning/files/${f.id}?inline=1" data-type="${/image/.test(f.content_type) ? 'image' : 'doc'}" data-dl="/admin/logistics/planning/files/${f.id}"`) : raw('target="_blank" rel="noopener"')}>${f.name}</a>`;
     const hasFacts = (sc.planned || []).length && (facts.lines || []).length || facts.cbm || facts.cartons;
     const how = (f) => (/^Email from/.test(f.uploaded_by || '') ? 'by email' : f.uploaded_by ? 'added by you' : '');
@@ -153,9 +158,9 @@ async function shipmentSection(db, supplier, po, back) {
       <div class="sd-grid">
         <div>
           <h3 class="sd-h">Checklist <span class="sub">${sc.mode || 'standard'}</span></h3>
-          <ul class="sd-docs">${list.filter((x) => x.key !== 'confirm').map((x) => { const fs = mine.filter((f) => f.kind === x.key); const tg = DOCTAG[x.state]; const drop = !fs.length && x.key !== 'Loading photos';   // an empty document box: drop a file on it, or click to choose
+          <ul class="sd-docs">${list.filter((x) => x.key !== 'confirm').map((x) => { const fs = mine.filter((f) => SD.covers(f, x.key)); const tg = DOCTAG[x.state]; const drop = !fs.length && x.key !== 'Loading photos';   // an empty document box: drop a file on it, or click to choose
             return html`<li>${drop ? html`<label class="sd-ic miss sd-drop" data-sd-drop="${`${BASE}/${sc.id}/upload`}" data-kind="${x.key}" data-back="${back}" title="${`Drop or click to add the ${x.label.toLowerCase()}`}">${SHORT[x.key] || '+'}<input type="file" accept=".pdf,.xls,.xlsx,.csv,.doc,.docx,application/pdf" hidden aria-label="${`Add ${x.label}`}"></label>` : html`<span class="sd-ic ${fs.length ? fileIcon(fs[0]).toLowerCase() : 'miss'}">${fs.length ? fileIcon(fs[0]) : SHORT[x.key] || '+'}</span>`}
-            <div class="sd-dm"><b>${x.label}${x.state === 'opt' || (fs.length && SD.required(sc).find((r) => r[0] === x.key)?.[3]) ? html` <span class="sd-opt">optional · not chased</span>` : ''}</b>${fs.length ? html`<div class="sub">${fs.map((f, i) => html`${i ? ' · ' : ''}${fileLink(f)}${rmBtn(f)}`)} · ${[how(fs[0]), sd(fs[0].created_at)].filter(Boolean).join(' ')}</div>` : html`<div class="sub">${x.state === 'later' ? `expected after sailing — asked for from ${PL.short(x.from)}` : x.state === 'opt' ? 'asked for once' : 'not received yet'}</div>`}</div>
+            <div class="sd-dm"><b>${x.label}${x.state === 'opt' || (fs.length && SD.required(sc).find((r) => r[0] === x.key)?.[3]) ? html` <span class="sd-opt">optional · not chased</span>` : ''}</b>${fs.length ? html`<div class="sub">${fs.map((f, i) => html`${i ? ' · ' : ''}${fileLink(f)}${SD.coveredBy(f).length > 1 ? html` <span class="sd-also" title="${`One file: ${SD.coveredBy(f).map((k) => LABEL[k] || k).join(' + ')}`}">${SD.coveredBy(f).map((k) => SHORT[k] || k).join(' + ')}</span>${linkBtn(f, x.key, false)}` : rmBtn(f)}`)} · ${[how(fs[0]), sd(fs[0].created_at)].filter(Boolean).join(' ')}</div>` : html`<div class="sub">${x.state === 'later' ? `expected after sailing — asked for from ${PL.short(x.from)}` : x.state === 'opt' ? 'asked for once' : 'not received yet'}${sameAs(x.key)}</div>`}</div>
             <span class="cp-tag ${tg[0]}">${tg[1]}</span></li>`; })}
             ${extra.map((f) => html`<li><span class="sd-ic ${fileIcon(f).toLowerCase()}">${fileIcon(f)}</span><div class="sd-dm"><b>${f.kind || 'Other'}</b><div class="sub">${fileLink(f)}${rmBtn(f)} · ${[how(f), sd(f.created_at)].filter(Boolean).join(' ')}</div></div><span class="cp-tag ok">Received</span></li>`)}</ul>
           <details class="sd-add"><summary>Got a document another way (WeChat, forwarder)? <b>Add file</b><span class="sd-fwd">or forward the email to <button type="button" class="sd-cp" data-copy-text="${SD.docsAddress()}" title="Copy the address">${SD.docsAddress()}</button> with <button type="button" class="sd-cp" data-copy-text="${sc.code}" title="Copy the code">${sc.code}</button> in the subject</span></summary>
@@ -379,6 +384,22 @@ module.exports = function shippingRoutes(router, { db, config }) {
     const sc = await getSc(req.params.id); const { fields: f } = await parseForm(req);
     await db.update('ship_confirmations', { id: sc.id }, { status: 'cancelled', log: [...(sc.log || []), { at: new Date().toISOString(), text: `Stopped by ${by(req)}` }], updated_at: new Date().toISOString() });
     flash(res, 'ok', 'Request stopped'); res.redirect(backTo(f, sc));
+  }));
+  // link / unlink one file to another checklist document (a CI & PL in one PDF)
+  router.post(`${BASE}/:id/files/:fid/link`, G(async (req, res) => {
+    const sc = await getSc(req.params.id); const { fields: f } = await parseForm(req);
+    const file = await db.get('plan_files', req.params.fid).catch(() => null);
+    if (!file || !(await SD.filesOf(db, sc)).some((x) => x.id === file.id)) throw new HttpError(404, 'File not found');
+    const key = String(f.key || ''); if (!SD.required(sc).some(([k]) => k === key)) throw new HttpError(400, 'Unknown document');
+    const now = SD.coveredBy(file); const want = f.on === '1' ? [...now, key] : now.filter((k) => k !== key);
+    const next = SD.kindsFor(want, file.kind);
+    try { await db.update('plan_files', { id: file.id }, { kind: next.kind, ...(next.also.length || (file.also || []).length ? { also: next.also } : {}) }); }
+    catch (e) { if (/also/.test(e.message)) { flash(res, 'warn', 'Run supabase/plan-files-also.sql in Supabase first (needed for this combination).'); return res.redirect(backTo(f, sc)); } throw e; }
+    const nsc = await getSc(sc.id); const { sailing } = await SD.factsOf(db, nsc);
+    const missing = SD.missingKinds(SD.checklistOf(nsc, await SD.filesOf(db, nsc), sailing, SD.chinaNow().day));
+    const lbl = (SD.required(sc).find(([k]) => k === key) || [])[1] || key;
+    await db.update('ship_confirmations', { id: sc.id }, { missing, log: [...(sc.log || []), { at: new Date().toISOString(), text: `${file.name} ${f.on === '1' ? 'also used as' : 'no longer used as'} ${lbl} (${by(req)})` }].slice(-60), updated_at: new Date().toISOString() });
+    flash(res, 'ok', f.on === '1' ? `${file.name} now counts as the ${lbl.toLowerCase()} too` : `${file.name} unlinked from ${lbl.toLowerCase()}`); res.redirect(backTo(f, sc));
   }));
   router.post(`${BASE}/:id/files/:fid/remove`, G(async (req, res) => {
     const sc = await getSc(req.params.id); const { fields: f } = await parseForm(req);
