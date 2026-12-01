@@ -27,7 +27,8 @@ module.exports = function warehouseRoutes(router, { db, config }) {
 
   // the Warehouse manager sees a price-free shipment view and receives on the phone screens
   const isWM = () => ST.current()?.role === 'whmanager';
-  const cno = (x) => String(x.r.c.container_no || x.r.f?.container_no || x.r.c.fwd?.container_no || '').replace(/\s+/g, '').toUpperCase();
+  const cno = (x) => String(x.r.c.container_no || '').replace(/\s+/g, '').toUpperCase();   // filled by WH.board from all sources
+  const fmtC = (n) => (/^[A-Z]{4}\d{7}$/.test(n) ? `${n.slice(0, 4)} ${n.slice(4)}` : n);
   const shpUrl = (x) => (isWM() ? `/admin/whm/${x.r.c.id}` : `${SHP}/${x.r.id}`);
   const fileUrl = (x, i) => (isWM() ? `/admin/whm/${x.r.c.id}/f/del/x/${i}` : `${SHP}/${x.r.id}/file/${i}?inline=1`);
   router.get(BASE, G(async (req, res) => {
@@ -71,7 +72,7 @@ module.exports = function warehouseRoutes(router, { db, config }) {
     const row = (x) => { const s = STATE[x.state] || STATE.unplanned; const c = x.r.c;
       return html`<tr id="${`c-${c.id}`}" class="${x.risk ? 'risk' : ''}">
         <td class="wh-when">${x.d.date ? html`<b>${x.d.time || '—'}</b><div class="sub">${wk(x.d.date)} ${sh(x.d.date)}</div>` : html`<span class="sub">—</span>`}</td>
-        <td><a href="${shpUrl(x)}"><b>${x.r.title.split('·')[0].trim()}</b></a><span class="sub"> · ${c.box || ''}</span><div class="wh-cno">${!cno(x) ? html`<span class="sub">no container no. yet</span>` : x.r.title.replace(/\W/g, '').toUpperCase().includes(cno(x)) ? html`<span class="sub">${c.name && !x.r.title.includes(c.name) ? c.name : ''}</span>` : html`<span class="cu-mono">${cno(x)}</span>`}</div></td>
+        <td><a href="${shpUrl(x)}"><b>${x.r.title.split('·')[0].trim()}</b></a><span class="sub"> · ${c.box || ''}</span><div class="wh-cno">${cno(x) ? html`<span class="cu-mono">${fmtC(cno(x))}</span>` : html`<span class="sub">no container no. yet</span>`}</div></td>
         <td class="r">${x.r.cartons ? html`${x.r.cartons}<span class="sub"> ctns</span>` : '—'}<div class="sub">${x.r.cbm ? `${x.r.cbm.toFixed(1)} m³` : ''}</div></td>
         <td>${lfdTag(x)}<div class="sub">${x.r.arrivedOn ? `arrived ${sh(x.r.arrivedOn)}` : x.r.eta ? `ETA ${sh(x.r.eta)}` : ''}${x.d.port_appt ? ` · port appt ${sh(x.d.port_appt)}` : ''}</div></td>
         <td><span class="cp-tag ${x.risk && x.state === 'unplanned' ? 'bad' : s[1]}">${x.risk && x.state === 'unplanned' ? 'Book now' : s[0]}</span>${x.d.trucker ? html`<div class="sub">${x.d.trucker}</div>` : ''}${upd(x)}</td>

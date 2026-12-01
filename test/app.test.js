@@ -6320,3 +6320,33 @@ test('customs: a 7501 finds its shipment (SCAC-prefixed B/L, most POs, item code
   det = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
   assert.match(det, /Record →/); assert.match(det, /9T2-0091204-1-7501\.pdf/);
 });
+
+test('warehouse: container number found wherever it was recorded (forwarder facts, supplier shipping confirmation) — list, receiving, seal check', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const WH = require('../src/warehouse'); const T = WH.laNow().day; const PL = require('../src/planning');
+  const s = await db.insert('suppliers', { name: 'Ningbo Coooko Import&Export' });
+  // NB0027: number and seal only in the forwarder's facts (as on the shipment page)
+  const a = await db.insert('plan_containers', { name: 'NB0027', port: 'CNNGB', box: '20GP', status: 'shipped', fwd: { hbl_no: 'NBAF2610333A', container_no: 'EGHU 3571618', seal_no: 'EMCSL1234', eta: PL.addDays(T, -3), ata: PL.addDays(T, -3) }, delivery: { date: T, status: 'confirmed' } });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '600018', sku: 'A1', product: 'Bath seat', cartons: 501, qty: 2000, container_id: a.id, shipped: true });
+  // YN0010: number only on the supplier's shipping confirmation
+  const b = await db.insert('plan_containers', { name: 'YN0010', port: 'CNYTN', box: '40HQ', status: 'shipped', fwd: { eta: PL.addDays(T, -1), ata: PL.addDays(T, -1) }, delivery: { date: PL.addDays(T, 1), status: 'confirmed' } });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '900020', sku: 'B1', product: 'Cup', cartons: 995, qty: 5000, container_id: b.id, shipped: true });
+  await db.insert('ship_confirmations', { supplier_id: s.id, pos: ['900020'], container_id: b.id, mode: 'FCL', status: 'received', facts: { container_no: 'TGHU 8812345', seal_no: 'YM771' }, missing: [], log: [] });
+
+  const rows = await WH.board(db, T);
+  assert.equal(rows.find((x) => x.r.c.id === a.id).r.c.container_no, 'EGHU3571618');
+  assert.equal(rows.find((x) => x.r.c.id === b.id).r.c.container_no, 'TGHU8812345');
+  assert.equal(rows.find((x) => x.r.c.id === b.id).r.c.seal_no, 'YM771');
+  assert.equal((await db.get('plan_containers', b.id)).container_no, undefined);   // not written back
+
+  const pg = (await req(base, 'GET', '/admin/warehouse', { cookie })).text;
+  assert.match(pg, /<span class="cu-mono">EGHU 3571618<\/span>/); assert.match(pg, /<span class="cu-mono">TGHU 8812345<\/span>/);
+  assert.doesNotMatch(pg, /no container no\. yet/);
+  const wl = (await req(base, 'GET', '/admin/wh', { cookie })).text;
+  assert.match(wl, /EGHU3571618/); assert.match(wl, /TGHU8812345/);
+  const wc = (await req(base, 'GET', `/admin/wh/${b.id}`, { cookie })).text;
+  assert.match(wc, /<h1>TGHU8812345<\/h1>/); assert.match(wc, /Container number is <b>TGHU8812345<\/b>/);
+});

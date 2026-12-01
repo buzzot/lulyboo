@@ -237,10 +237,20 @@ async function tg(db, text) {
 }
 
 /** Containers still coming / just delivered, with what the page and the reminders need. */
+/** The container number / seal as the shipment page shows it: the container itself, the forwarder's facts, then
+ *  what the supplier's shipping confirmation says. Stored in several places — the warehouse reads them all. */
+function contNo(r) {
+  const SD = require('./shipdocs'); const sc = (r.scs || []).map((s) => s.facts || {});
+  const pick = (vs) => vs.map((v) => SD.cleanNo(v)).find(Boolean) || '';
+  return { no: pick([r.c?.container_no, r.c?.fwd?.container_no, r.f?.container_no, ...sc.map((x) => x.container_no)]), seal: pick([r.c?.seal_no, r.c?.fwd?.seal_no, r.f?.seal_no, ...sc.map((x) => x.seal_no)]) };
+}
+
 async function board(db, today = laNow().day) {
   const SH = require('./routes/shipments');
   const rows = ((await SH.load(db).catch(() => null))?.list || []).filter((r) => r.c && ['fcl', 'lcl'].includes(r.kind) && (!r.delivered || r.delivered >= PL.addDays(today, -21)) && r.stage !== 'shipped');
   return rows.map((r) => {
+    // a copy of the container with the number / seal filled in from wherever they were recorded (not saved)
+    const k = contNo(r); r.c = { ...r.c, container_no: k.no || null, seal_no: k.seal || null };
     const d = r.c.delivery || {};
     const lfd = d.lfd || r.lfd || null;
     const when = r.delivered || d.date || null;
@@ -282,4 +292,4 @@ async function runWarehouse({ db, config, at = new Date() }) {
   return out;
 }
 
-module.exports = { inbox, handleEmail, assign, dismiss, DOCS, DOC_INFO, REQUIRED, laNow, docsOf, missingDocs, kindOf, read, match, ingest, setPlan, confirm, confirmDraft, requestDocs, board, runWarehouse, isMissing };
+module.exports = { contNo, inbox, handleEmail, assign, dismiss, DOCS, DOC_INFO, REQUIRED, laNow, docsOf, missingDocs, kindOf, read, match, ingest, setPlan, confirm, confirmDraft, requestDocs, board, runWarehouse, isMissing };

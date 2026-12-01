@@ -148,7 +148,7 @@ async function reportPdf(db, rc) {
   const c = await db.get('plan_containers', rc.container_id).catch(() => null);
   const t = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
   d.text(40, 46, 'RECEIVING REPORT', { size: 18, bold: true });
-  d.text(40, 72, `Container ${c?.container_no || rc.title || ''}${rc.seal_no ? `    Seal ${rc.seal_no}` : ''}`, { size: 11, bold: true });
+  d.text(40, 72, `Container ${c?.container_no || c?.fwd?.container_no || rc.title || ''}${rc.seal_no ? `    Seal ${rc.seal_no}` : ''}`, { size: 11, bold: true });
   d.text(40, 88, `Date ${PL.short(String(rc.report?.at || now()).slice(0, 10))}    Arrived ${rc.arrival?.time || t(rc.arrival?.at)}    Finished ${t(rc.report?.at || now())}`, { size: 10, color: '#555555' });
   d.text(40, 104, `${s.got} of ${s.expected} cartons  ·  ${s.pallets} pallets  ·  ${s.diffs.length ? `${s.diffs.length} item(s) different` : 'all items match the packing list'}`, { size: 10 });
   const per = 10; let y = 132; const X = { item: 40, ps: 150, tot: 455, list: 495, diff: 540 }; const w = (X.tot - X.ps - 6) / per;

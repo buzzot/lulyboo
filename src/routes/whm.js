@@ -29,6 +29,7 @@ module.exports = function whmRoutes(router, { db, config }) {
     if (x) return x;
     const SH = require('./shipments'); const r = ((await SH.load(db).catch(() => null))?.list || []).find((y) => y.c && y.c.id === cid);
     if (!r) throw new HttpError(404, 'Shipment not found');
+    const k = WH.contNo(r); r.c = { ...r.c, container_no: k.no || null, seal_no: k.seal || null };
     return { r, d: r.c.delivery || {}, docs: WH.docsOf(r.c), lfd: (r.c.delivery || {}).lfd || r.lfd || null };
   }
   async function docsOf(x) {
