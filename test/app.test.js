@@ -6544,3 +6544,30 @@ test('development list: Asana link icon — open when linked, paste a link from 
   pg = (await req(base, 'GET', '/admin/projects', { cookie })).text;
   assert.equal((pg.match(/class="dp-as on"/g) || []).length, 2); assert.ok(a);
 });
+
+test('samples ↔ development thread: a sample for the project + supplier shows on the thread, links back, and new ones get linked', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const s = await db.insert('suppliers', { name: 'Taizhou Elsa Baby Products' });
+  const other = await db.insert('suppliers', { name: 'Other Co' });
+  const p = await db.insert('dev_projects', { ref: 'DP-1002', name: 'Training seat (custom print)', status: 'Sourcing', current_version: 1, extra_fields: [] });
+  const inv = await db.insert('dev_invitations', { project_id: p.id, supplier_id: s.id, status: 'Quoted', ack_version: 1, created_at: new Date().toISOString() });
+  // like SMP-1008: requested from the Samples page — project set, thread not
+  const old = await db.insert('samples', { ref: 'SMP-1008', title: 'Training Potty Seat', supplier_id: s.id, project_id: p.id, invitation_id: null, status: 'Shipped', created_at: new Date().toISOString() });
+  await db.insert('samples', { ref: 'SMP-1009', title: 'Not this supplier', supplier_id: other.id, project_id: p.id, invitation_id: null, status: 'Requested', created_at: new Date().toISOString() });
+  let th = (await req(base, 'GET', `/admin/projects/${p.id}/suppliers/${inv.id}`, { cookie })).text;
+  assert.match(th, new RegExp(`href="/admin/samples/${old.id}">SMP-1008`)); assert.doesNotMatch(th, /SMP-1009/); assert.doesNotMatch(th, /No samples yet/);
+  // the sample page links to the thread and saves the link
+  const sp = (await req(base, 'GET', `/admin/samples/${old.id}`, { cookie })).text;
+  assert.match(sp, new RegExp(`href="/admin/projects/${p.id}/suppliers/${inv.id}"[^>]*>DP-1002`));
+  assert.equal((await db.get('samples', old.id)).invitation_id, inv.id);
+  // a new sample from the Samples page with the project chosen is linked to the thread
+  const r = await req(base, 'POST', '/admin/samples', { cookie, form: { supplier_id: s.id, project_id: p.id, title: 'Revised seat', qty: '2' } });
+  assert.equal(r.status, 303);
+  const made = (await db.list('samples')).find((x) => x.title === 'Revised seat');
+  assert.equal(made.invitation_id, inv.id);
+  th = (await req(base, 'GET', `/admin/projects/${p.id}/suppliers/${inv.id}`, { cookie })).text;
+  assert.match(th, new RegExp(made.ref));
+});

@@ -226,7 +226,9 @@ module.exports = function sampleRoutes(router, { db, config }) {
     const { fields: f, files } = await parseForm(req, { limitBytes: 60 * 1024 * 1024 });
     const supplier = await db.get('suppliers', f.supplier_id);
     if (!supplier || !str(f.title)) { flash(res, 'error', 'Choose a supplier and describe the sample'); return res.redirect('/admin/samples/new'); }
-    const inv = f.invitation_id ? await db.get('dev_invitations', f.invitation_id) : null;
+    let inv = f.invitation_id ? await db.get('dev_invitations', f.invitation_id) : null;
+    // chosen from the Samples page with a project: link it to that supplier's thread in the project too
+    if ((!inv || inv.supplier_id !== supplier.id) && f.project_id) inv = await threadOf(f.project_id, supplier.id) || inv;
     const isShipped = f.mode === 'shipped';
     const savePhotos = async (sampleId) => {
       const r = await S.storeFiles(db, sampleId, [].concat(files?.photos || []).filter((x) => THUMB.test(x.name || '')));
@@ -268,6 +270,9 @@ module.exports = function sampleRoutes(router, { db, config }) {
     const s = await load(req.params.id);
     const allSup = await db.list('suppliers', { select: 'id,name,active,country,email,contact_name', order: 'name.asc' });
     const [supplier, events, files, project] = await Promise.all([db.get('suppliers', s.supplier_id), db.list('sample_events', { filters: { sample_id: s.id }, order: 'at.desc' }), db.list('sample_files', { filters: { sample_id: s.id }, order: 'created_at.asc' }), s.project_id ? db.get('dev_projects', s.project_id) : null]);
+    // the supplier's conversation in the project (older samples were saved without it): link it now
+    let thread = s.invitation_id ? await db.get('dev_invitations', s.invitation_id).catch(() => null) : null;
+    if (!thread && s.project_id) { thread = await threadOf(s.project_id, s.supplier_id); if (thread) await db.update('samples', { id: s.id }, { invitation_id: thread.id }).catch(() => null); }
     const carrierEv = events.filter((e) => ['dhl', 'fedex', 'ups', 'email'].includes(e.source));
     const logEv = events.filter((e) => !['dhl', 'fedex', 'ups', 'email'].includes(e.source));
     const auto = s.tracking_no && CR.configured(s.carrier);
@@ -279,7 +284,7 @@ module.exports = function sampleRoutes(router, { db, config }) {
       title: `${s.ref} ${s.title}`, nav: adminNav('samples'), flash: takeFlash(req, res), wide: true, req,
       body: html`<p class="sub crumbs"><a href="/admin/samples">Samples</a> › ${s.ref}</p>
       <div class="smp-head">${files.find((f) => f.kind === 'photo' && THUMB.test(f.name)) ? html`<button type="button" class="smp-thumb" data-preview="/admin/sample-files/${files.find((f) => f.kind === 'photo' && THUMB.test(f.name)).id}?inline=1" data-type="image" data-dl="/admin/sample-files/${files.find((f) => f.kind === 'photo' && THUMB.test(f.name)).id}" aria-label="View photo"><img src="/admin/sample-files/${files.find((f) => f.kind === 'photo' && THUMB.test(f.name)).id}?inline=1" alt=""></button>` : ''}<div class="smp-title"><h1>${s.title}${s.stage ? html` <span class="tag">${s.stage}</span>` : ''}</h1>
-        <p><a href="/admin/suppliers/${s.supplier_id}">${supplier?.name || 'Supplier'}</a> <button type="button" class="ic-btn sm-edit" data-change-supplier title="Change supplier" aria-label="Change supplier">${icon('pencil', 14)}</button>${project ? html` · <a href="/admin/projects/${project.id}${s.invitation_id ? `/suppliers/${s.invitation_id}` : ''}">${project.ref}</a>` : ''}${s.qty ? ` · ${s.qty} pcs` : ''} · requested ${shortDate(s.created_at)}</p></div>
+        <p><a href="/admin/suppliers/${s.supplier_id}">${supplier?.name || 'Supplier'}</a> <button type="button" class="ic-btn sm-edit" data-change-supplier title="Change supplier" aria-label="Change supplier">${icon('pencil', 14)}</button>${project ? html` · <a href="/admin/projects/${project.id}${thread ? `/suppliers/${thread.id}` : ''}" title="${thread ? `${project.name} — conversation with this supplier` : project.name}">${project.ref}</a>` : ''}${s.qty ? ` · ${s.qty} pcs` : ''} · requested ${shortDate(s.created_at)}</p></div>
         <div class="smp-actions">${statusPill(s.status)}
           ${s.status === 'Revise' ? html`<a class="btn" href="/admin/samples/new?from=${s.id}">Request revised sample</a>` : ''}
           ${!['Delivered', ...S.CLOSED, ...S.EVALUATED].includes(s.status) ? html`<form method="post" action="/admin/samples/${s.id}/status" class="inline"><input type="hidden" name="to" value="Delivered"><button class="btn ghost">Mark delivered</button></form>` : ''}
@@ -353,13 +358,19 @@ module.exports = function sampleRoutes(router, { db, config }) {
     }));
   }));
 
+  /** The supplier's thread in a development project (the invitation), if they were invited. */
+  async function threadOf(projectId, supplierId) {
+    if (!projectId || !supplierId) return null;
+    return (await db.list('dev_invitations', { filters: { project_id: projectId, supplier_id: supplierId } }).catch(() => []))[0] || null;
+  }
+
   router.post('/admin/samples/:id/update', G(async (req, res) => {
     const s = await load(req.params.id); const { fields: f } = await parseForm(req);
     let newSupplier = null;
     if (f.supplier_id && f.supplier_id !== s.supplier_id) { newSupplier = await db.get('suppliers', f.supplier_id); if (!newSupplier) { flash(res, 'error', 'Supplier not found'); return res.redirect(`/admin/samples/${s.id}`); } }
     const patch = {
       ...(str(f.title, 160) ? { title: str(f.title, 160) } : {}),
-      ...(newSupplier ? { supplier_id: newSupplier.id, invitation_id: null, supplier_seen_at: null } : {}),
+      ...(newSupplier ? { supplier_id: newSupplier.id, invitation_id: (s.project_id && (await threadOf(s.project_id, newSupplier.id))?.id) || null, supplier_seen_at: null } : {}),
       due_ship_date: day(f.due_ship_date), qty: int(f.qty), stage: str(f.stage, 40), boxes: int(f.boxes), weight_kg: num(f.weight_kg), declared_value: num(f.declared_value),
       freight_by: S.FREIGHT_BY[f.freight_by] ? f.freight_by : null, sample_fee: num(f.sample_fee), freight_cost: num(f.freight_cost), duties: num(f.duties),
       currency: ['USD', 'CNY', 'EUR'].includes(f.currency) ? f.currency : 'USD', fee_refundable: f.fee_refundable === '1', request_note: str(f.request_note), internal_notes: str(f.internal_notes), updated_at: now(),

@@ -740,7 +740,8 @@ module.exports = function projectRoutes(router, { db, config }) {
 
   router.get('/admin/projects/:id/suppliers/:invId', G(async (req, res) => {
     const p = await loadProject(req.params.id); const inv = await loadInv(p.id, req.params.invId);
-    const smps = await db.list('samples', { filters: { invitation_id: inv.id }, order: 'created_at.desc' }).catch(() => []);
+    // this thread's samples: linked to it, or for this project and supplier (samples requested from the Samples page)
+    const smps = (await db.list('samples', { filters: { project_id: inv.project_id }, order: 'created_at.desc' }).catch(() => [])).filter((x) => x.invitation_id === inv.id || (!x.invitation_id && x.supplier_id === inv.supplier_id));
     const [s, msgs, quotes] = await Promise.all([db.get('suppliers', inv.supplier_id), db.list('dev_messages', { filters: { invitation_id: inv.id }, order: 'created_at.asc' }), db.list('dev_quotes', { filters: { invitation_id: inv.id }, order: 'revision.desc' })]);
     const contacts = await db.list('supplier_users', { filters: { supplier_id: inv.supplier_id } }).catch(() => []);
     const draftMsg = req.query.quote ? msgs.find((x) => x.id === req.query.quote && x.email?.quote_draft && !x.email?.quote_id) : null;
