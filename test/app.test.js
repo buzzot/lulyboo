@@ -6388,3 +6388,20 @@ test('warehouse bell: arrived containers only — ask the forwarder for customs 
   assert.equal((await db.get('plan_containers', a.id)).fwd.asked.at(-1).what, 'status');
   assert.match((await req(base, 'GET', '/admin/warehouse', { cookie })).text, /class="wh-bell asked"/);
 });
+
+test('PO lines: SKU first (from the line, else the product list), product name under it; no SKU says so', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const s = await db.insert('suppliers', { name: 'Ningbo Benno Childcare' });
+  await db.insert('products', { supplier_id: s.id, product_name: 'Basic Baby Car Mirror', supplier_sku: 'BCM 001' });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '200016', product: 'Basic Baby Car Mirror', qty: 6504, port: 'CNNGB', status: 'production' });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '200016', sku: 'ACM B', product: 'Animal Car Mirror – Bear', qty: 3000, port: 'CNNGB', status: 'production' });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '200016', product: 'Head support pillow', qty: 20, port: 'CNNGB', status: 'production' });
+  const pg = (await req(base, 'GET', `/admin/orders/view?supplier=${s.id}&po=200016`, { cookie })).text;
+  assert.match(pg, /<th>SKU · Product<\/th>/);
+  assert.match(pg, /class="or-pc or-sku" tabindex="0" data-popcard>BCM 001/); assert.match(pg, /<div class="or-pname">Basic Baby Car Mirror<\/div>/); assert.match(pg, /from the product list/);
+  assert.match(pg, /data-popcard>ACM B/); assert.match(pg, /<div class="or-pname">Animal Car Mirror – Bear<\/div>/);
+  assert.match(pg, /data-popcard>Head support pillow/); assert.match(pg, /<div class="or-pname">no SKU<\/div>/);
+});
