@@ -15,6 +15,7 @@ const HV = require('../views/holidays');
 const HOL_COLORS = [['#c2477f', '#f6d9e6', '#fbecf2', '#8e2558'], ['#2c6fb0', '#d8e6f4', '#ecf3fa', '#1f4f7f'], ['#2f8a63', '#d5eee0', '#ebf7f0', '#1f6146'], ['#b7791f', '#f5e3c4', '#fbf2e2', '#7d520f'], ['#7a52c7', '#e5dcf6', '#f2edfb', '#53358f'], ['#1f9bb0', '#d1edf2', '#e9f7fa', '#146a79'], ['#d0532f', '#f6dacf', '#fbede8', '#8f3418'], ['#5d6b7a', '#e1e5ea', '#f1f3f5', '#3b4652']];
 const fmtShort = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const tg = require('../telegram');
+const { ddSel } = require('./logistics-costs');
 
 const REMIND = [[0, 'At the time'], [15, '15 min before'], [30, '30 min before'], [60, '1 hour before'], [120, '2 hours before'], [1440, '1 day before']];
 const tyClass = (t) => `ty-${String(t).toLowerCase().replace(/[^a-z]/g, '')}`;
@@ -31,13 +32,13 @@ module.exports = function crmRoutes(router, { db, config }) {
     return html`<form method="post" action="/admin/crm/tasks" class="grid crm-form">
       <input type="hidden" name="back" value="${back}"><input type="hidden" name="request_id" value="${requestId}"><input type="hidden" name="product_id" value="${productId}">
       <label class="span2"><span class="lbl">What needs to happen</span><input name="title" required maxlength="300" placeholder="e.g. Chase sample shipment tracking number"></label>
-      <label><span class="lbl">Supplier</span><select name="supplier_id">${supplierOptions(suppliers, supplierId)}</select></label>
-      <label><span class="lbl">Type</span><select name="type">${C.TASK_TYPES.map((x) => html`<option>${x}</option>`)}</select></label>
+      <div>${require('./samples').supplierPicker(suppliers, supplierId, { name: 'supplier_id', required: false, all: 'General (no supplier)' })}</div>
+      <label><span class="lbl">Type</span>${ddSel('type', 'Follow-up', C.TASK_TYPES.map((x) => [x, x]))}</label>
       <label><span class="lbl">Date</span><input type="date" name="due_date" value="${date}" required></label>
-      <label><span class="lbl">Time (optional, enables a Telegram ping)</span><input type="time" name="due_time"></label>
-      <label><span class="lbl">Ping me</span><select name="remind_minutes">${REMIND.map(([v, l]) => html`<option value="${v}" ${v === 15 ? raw('selected') : ''}>${l}</option>`)}</select></label>
+      <label><span class="lbl">Time <i class="sub">optional · enables a Telegram ping</i></span><input type="time" name="due_time"></label>
+      <label><span class="lbl">Ping me</span>${ddSel('remind_minutes', 15, REMIND)}</label>
       <label class="span2"><span class="lbl">Notes (optional)</span><input name="notes" maxlength="2000"></label>
-      <div><button class="btn small">Add to calendar</button></div>
+      <div class="span2 cf-acts"><button class="btn">Add follow-up</button></div>
     </form>`;
   }
 
@@ -85,42 +86,105 @@ module.exports = function crmRoutes(router, { db, config }) {
   };
 
   // ── List ────────────────────────────────────────────────────
+  const TY_ICON = { 'Follow-up': '↻', Call: '☎', Email: '✉', Meeting: '👥', Sample: '📦', Visit: '🏭', Other: '•' };
+  const SNOOZE = [[1, 'Tomorrow'], [3, 'In 3 days'], [7, 'Next week']];
+  const ago = (d, today) => { const n = Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${d}T12:00:00Z`)) / 864e5); return n; };
+
   router.get('/admin/crm', G(async (req, res) => {
     const today = C.localNow().date;
     const supplierFilter = req.query.supplier || '';
-    const [items, suppliers, names, doneRows, st] = await Promise.all([
+    const view = ['overdue', 'today', 'week', 'later'].includes(req.query.view) ? req.query.view : '';
+    const type = C.TASK_TYPES.includes(req.query.type) ? req.query.type : '';
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const [all, suppliers, names, doneRows, st] = await Promise.all([
       C.openItems(db, { supplierId: supplierFilter || undefined }),
       db.list('suppliers', { select: 'id,name', order: 'name.asc' }),
       C.supplierNames(db),
-      db.list('crm_tasks', { filters: { done: true }, order: 'done_at.desc', limit: 8 }),
+      db.list('crm_tasks', { filters: { done: true }, order: 'done_at.desc', limit: 30 }),
       C.settingsRow(db),
     ]);
     const week = C.addDays(today, 7);
-    const groups = [
-      ['Overdue', items.filter((i) => i.due_date < today), 'late'],
-      ['Today', items.filter((i) => i.due_date === today), 'today'],
-      ['Next 7 days', items.filter((i) => i.due_date > today && i.due_date <= week), ''],
-      ['Later', items.filter((i) => i.due_date > week), ''],
-    ];
-    const back = '/admin/crm' + (supplierFilter ? `?supplier=${supplierFilter}` : '');
     const refs = await requestRefs(db);
-    const ctx = { names, today, back, refs };
+    const match = (i) => (!type || i.type === type) && (!q || `${i.title} ${i.notes || ''} ${names[i.supplier_id] || ''} ${refs[i.request_id] || ''}`.toLowerCase().includes(q));
+    const items = all.filter(match);
+    const G4 = [
+      ['overdue', 'Overdue', (i) => i.due_date < today, 'late'],
+      ['today', 'Today', (i) => i.due_date === today, 'today'],
+      ['week', 'Next 7 days', (i) => i.due_date > today && i.due_date <= week, ''],
+      ['later', 'Later', (i) => i.due_date > week, ''],
+    ];
+    const n = Object.fromEntries(G4.map(([k, , f]) => [k, items.filter(f).length]));
+    const weekAgo = C.addDays(today, -7);
+    const doneWeek = doneRows.filter((d) => String(d.done_at || '').slice(0, 10) >= weekAgo).length;
+    const qs = (patch) => { const u = new URLSearchParams(Object.entries({ supplier: supplierFilter, view, type, q, ...patch }).filter(([, v]) => v)); const t = u.toString(); return `/admin/crm${t ? `?${t}` : ''}`; };
+    const back = qs({});
+    const openBySup = {}; for (const i of all) if (i.supplier_id) openBySup[i.supplier_id] = (openBySup[i.supplier_id] || 0) + 1;
+    const paired = !!st?.telegram_chat_id;
+
+    const when = (i) => { const late = i.due_date < today; const d = ago(i.due_date, today);
+      return html`<div class="${`cf-when ${late ? 'late' : i.due_date === today ? 'now' : ''}`}"><b>${i.due_date === today ? 'Today' : i.due_date === C.addDays(today, 1) ? 'Tomorrow' : fmtShort(i.due_date)}</b><span>${late ? `${d} day${d === 1 ? '' : 's'} late` : i.due_time ? i.due_time : i.due_date === today || i.due_date === C.addDays(today, 1) ? '' : new Date(`${i.due_date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })}</span></div>`; };
+    const supCell = (i) => (i.supplier_id ? html`<span class="cf-sup" tabindex="0" data-popcard><a href="${`/admin/suppliers/${i.supplier_id}`}">${names[i.supplier_id] || 'Supplier'}</a><span class="or-pc-card"><b>${names[i.supplier_id] || 'Supplier'}</b><span>${openBySup[i.supplier_id] || 0} open follow-up${openBySup[i.supplier_id] === 1 ? '' : 's'}</span><a href="${qs({ supplier: i.supplier_id, view: '' })}">Show only this supplier</a><a href="${`/admin/suppliers/${i.supplier_id}`}">Open supplier →</a></span></span>` : html`<span class="cf-gen">General</span>`);
+    const row = (i) => {
+      const titleRef = (String(i.title || '') + ' ' + String(i.notes || '')).match(/\bLB-\d{3,7}\b/);
+      const reqId = i.request_id || (titleRef && refs[titleRef[0]]) || null;
+      const doneUrl = i.kind === 'task' ? `/admin/crm/tasks/${i.id}/done` : `/admin/activities/${i.id}/done`;
+      const hid = html`<input type="hidden" name="back" value="${back}">`;
+      return html`<li class="${`cf-row ${tyClass(i.type)} ${i.due_date < today ? 'late' : ''}`}">
+        ${when(i)}
+        <span class="${`cf-ty ${tyClass(i.type)}`}" title="${i.type}" aria-label="${i.type}">${TY_ICON[i.type] || '•'}</span>
+        <div class="cf-main"><div class="cf-t">${i.title}${i.notes ? html` <span class="cf-note" tabindex="0" data-popcard aria-label="Notes">≡<span class="or-pc-card"><b>Notes</b><span class="cf-nt">${i.notes}</span></span></span>` : ''}</div>
+          <div class="cf-sub">${supCell(i)}<span class="cf-tyl">${i.type}</span>${reqId ? html`<a class="t-req" href="${`/admin/requests/${reqId}`}">${refs[reqId] ? `Open ${refs[reqId]}` : 'Open request'} ›</a>` : ''}${i.due_time && i.kind === 'task' ? html`<span title="Telegram ping">🔔 ${(REMIND.find(([v]) => v === i.remind_minutes) || [0, 'at the time'])[1].toLowerCase()}</span>` : ''}${i.kind === 'act' ? html`<span>from the supplier timeline</span>` : ''}</div></div>
+        <div class="cf-act">
+          <form method="post" action="${doneUrl}" class="inline">${hid}<button class="cf-done" title="Mark done" aria-label="${`Done: ${i.title}`}">✓</button></form>
+          ${i.kind === 'task' ? html`<details class="dd cf-dd" data-dd><summary class="cf-btn" title="Snooze">Snooze ▾</summary><div class="dd-menu">${SNOOZE.map(([d, l]) => html`<form method="post" action="${`/admin/crm/tasks/${i.id}/snooze`}">${hid}<input type="hidden" name="days" value="${d}"><button>${l}<small>${fmtShort(C.addDays(i.due_date < today ? today : i.due_date, d))}</small></button></form>`)}</div></details>
+            <button type="button" class="cf-btn cf-more" data-open-dialog="${`fu-e-${i.id}`}" title="Edit" aria-label="${`Edit ${i.title}`}">✎</button>` : ''}
+        </div></li>`;
+    };
+    const editDlg = (i) => html`<dialog id="${`fu-e-${i.id}`}" class="rp-modal cf-dlg" aria-labelledby="${`fu-e-${i.id}-t`}"><form method="post" action="${`/admin/crm/tasks/${i.id}/edit`}"><input type="hidden" name="back" value="${back}">
+      <div class="rp-top"><h2 id="${`fu-e-${i.id}-t`}">Edit follow-up</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
+      <label><span class="lbl">What needs to happen</span><input name="title" value="${i.title}" required maxlength="300"></label>
+      <div class="cf-g2"><label><span class="lbl">Date</span><input type="date" name="due_date" value="${i.due_date}" required></label><label><span class="lbl">Time</span><input type="time" name="due_time" value="${i.due_time || ''}"></label></div>
+      <div class="rp-acts cf-acts"><button class="btn">Save</button><button type="button" class="btn ghost" data-close-dialog>Cancel</button></div></form>
+      <form method="post" action="${`/admin/crm/tasks/${i.id}/delete`}" class="cf-del" data-confirm="Delete this follow-up?"><input type="hidden" name="back" value="${back}"><button class="link danger">Delete</button></form></dialog>`;
+    const SHOW = 8;
+    const group = ([k, label, f, cls]) => {
+      if (view && view !== k) return '';
+      const xs = items.filter(f); if (!xs.length) return '';
+      const head = html`<div class="cf-gh"><h3>${label} <span>${xs.length}</span></h3>${k === 'overdue' ? html`<span class="sub">oldest ${fmtShort(xs[0].due_date)}</span><form method="post" action="/admin/crm/tasks/overdue-today" class="inline cf-bulk" data-confirm="${`Move all ${xs.length} overdue follow-ups to today?`}"><input type="hidden" name="back" value="${back}">${supplierFilter ? html`<input type="hidden" name="supplier" value="${supplierFilter}">` : ''}<button class="link small">Move all to today</button></form>` : ''}</div>`;
+      return html`<section class="${`cf-group ${cls}`}">${head}<ul class="cf-list">${xs.slice(0, view ? 500 : SHOW).map(row)}</ul>${!view && xs.length > SHOW ? html`<details class="cf-more-rows"><summary>Show ${xs.length - SHOW} more</summary><ul class="cf-list">${xs.slice(SHOW).map(row)}</ul></details>` : ''}</section>`;
+    };
+    const tile = (k, big, label, cls = '') => html`<a class="${`pr-kpi ${cls} ${view === k ? 'on' : ''}`}" href="${qs({ view: view === k ? '' : k })}"><b>${big}</b><span>${label}</span></a>`;
+    const shown = view ? items.filter(G4.find((g) => g[0] === view)[2]).length : items.length;
     res.html(page({
-      title: 'CRM', nav: adminNav('crm'), flash: takeFlash(req, res),
-      body: html`<div class="head-row"><h1>CRM</h1>${tabs('list')}</div>
-      <div class="kpis">
-        <div class="kpi ${groups[0][1].length ? 'warn' : ''}"><b>${groups[0][1].length}</b><span>Overdue</span></div>
-        <div class="kpi accent"><b>${groups[1][1].length}</b><span>Due today</span></div>
-        <div class="kpi"><b>${groups[2][1].length}</b><span>Next 7 days</span></div>
-        <div class="kpi"><b>${items.length}</b><span>Open in total</span></div>
+      title: 'Follow-ups', nav: adminNav('crm'), flash: takeFlash(req, res),
+      body: html`<div class="pr-head"><div><h1>Follow-ups</h1><p class="sub">Calls, emails, samples and visits to chase — with Telegram pings${paired ? '' : ' once connected'}.</p></div>
+        <div class="pr-hacts">${tabs('list')}<a class="${`cf-tg ${paired ? 'on' : ''}`}" href="#reminders" title="${paired ? `Telegram connected — morning summary ${C.digestHourLabel()} and pings before timed items` : 'Connect Telegram for reminders'}">${paired ? '✓ Telegram' : 'Telegram off'}</a><button type="button" class="btn" data-open-dialog="fu-new">+ New follow-up</button></div></div>
+      <div class="pr-kpis">${tile('overdue', n.overdue, 'overdue', n.overdue ? 'bad' : '')}${tile('today', n.today, 'due today', n.today ? 'warn' : '')}${tile('week', n.week, 'next 7 days')}${tile('later', n.later, 'later')}
+        <span class="pr-kpi plain"><b class="${doneWeek ? 'pos' : ''}">${doneWeek}</b><span>done this week</span></span></div>
+      <div class="cf-filters">
+        <form method="get" class="cf-sf">${view ? html`<input type="hidden" name="view" value="${view}">` : ''}${type ? html`<input type="hidden" name="type" value="${type}">` : ''}${q ? html`<input type="hidden" name="q" value="${q}">` : ''}${require('./samples').supplierPicker(suppliers, supplierFilter || '', { name: 'supplier', required: false, all: 'All suppliers', submit: true, cls: 'pick1-filter' })}</form>
+        <form method="get" class="cf-q">${supplierFilter ? html`<input type="hidden" name="supplier" value="${supplierFilter}">` : ''}${view ? html`<input type="hidden" name="view" value="${view}">` : ''}${type ? html`<input type="hidden" name="type" value="${type}">` : ''}<input type="search" name="q" value="${q}" placeholder="Search title, notes, supplier, LB-…" aria-label="Search follow-ups"></form>
+        <div class="cf-types" role="group" aria-label="Type">${[['', 'All'], ...C.TASK_TYPES.map((t) => [t, t])].map(([v, l]) => html`<a class="${`cf-chip ${type === v ? 'on' : ''} ${v ? tyClass(v) : ''}`}" href="${qs({ type: type === v ? '' : v })}">${v ? html`<i>${TY_ICON[v]}</i>` : ''}${l}</a>`)}</div>
+        ${supplierFilter || view || type || q ? html`<a class="link small" href="/admin/crm">Clear</a>` : ''}
       </div>
-      <form method="get" class="filters">${require('./samples').supplierPicker(suppliers, supplierFilter || '', { name: 'supplier', required: false, all: 'All suppliers', submit: true, cls: 'pick1-filter' })}<noscript><button class="btn small">Filter</button></noscript></form>
-      <section class="card"><h2>Add a follow-up or appointment</h2>${taskForm({ suppliers, date: today, back, supplierId: supplierFilter })}</section>
-      ${groups.map(([label, list, cls]) => list.length ? html`<section class="card crm-group ${cls}"><h2>${label} <span class="muted">(${list.length})</span></h2><ul class="tasks">${list.map((i) => itemRow(i, ctx))}</ul></section>` : '')}
-      ${!items.length ? html`<section class="card"><p class="muted">Nothing scheduled. Add your first follow-up above.</p></section>` : ''}
-      ${doneRows.length ? html`<details class="card"><summary><b>Recently completed</b></summary><ul class="feed">${doneRows.map((d) => html`<li class="done"><span class="date">${fmt.date(d.due_date)}</span> ${d.title} · ${names[d.supplier_id] || 'General'}</li>`)}</ul></details>` : ''}
-      ${await remindersCard(st)}`,
+      <section class="card cf-card">${items.length && shown ? G4.map(group) : html`<p class="cf-empty">${all.length ? 'Nothing matches — ' : 'Nothing scheduled. '}<a href="${all.length ? '/admin/crm' : '#'}" ${all.length ? '' : raw('data-open-dialog="fu-new"')}>${all.length ? 'show all' : 'Add your first follow-up'}</a>.</p>`}</section>
+      ${doneRows.length ? html`<details class="card cf-donec"><summary><b>Recently completed</b> <span class="sub">${doneRows.length > 8 ? 'last 8' : doneRows.length}</span></summary><ul class="cf-dl">${doneRows.slice(0, 8).map((d) => html`<li><span>${fmtShort(String(d.done_at || d.due_date).slice(0, 10))}</span><b>${d.title}</b><span class="sub">${names[d.supplier_id] || 'General'}</span></li>`)}</ul></details>` : ''}
+      ${await remindersCard(st)}
+      <dialog id="fu-new" class="rp-modal cf-dlg" aria-labelledby="fu-new-t"><div class="rp-top"><h2 id="fu-new-t">New follow-up or appointment</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>${taskForm({ suppliers, date: today, back, supplierId: supplierFilter })}</dialog>
+      ${(view ? items.filter(G4.find((g) => g[0] === view)[2]) : items).filter((i) => i.kind === 'task').map(editDlg)}`,
     }));
+  }));
+
+  // bulk: every overdue follow-up (tasks and supplier-timeline follow-ups) moves to today
+  router.post('/admin/crm/tasks/overdue-today', G(async (req, res) => {
+    const { fields: f } = await parseForm(req); const today = C.localNow().date;
+    const items = (await C.openItems(db, { supplierId: f.supplier || undefined })).filter((i) => i.due_date < today);
+    for (const i of items) {
+      if (i.kind === 'task') await db.update('crm_tasks', { id: i.id }, { due_date: today, reminded_at: null });
+      else await db.update('supplier_activities', { id: i.id }, { follow_up_date: today });
+    }
+    flash(res, 'ok', `${items.length} follow-up${items.length === 1 ? '' : 's'} moved to today`);
+    res.redirect(safeBack(f.back, '/admin/crm'));
   }));
 
   async function remindersCard(st) {

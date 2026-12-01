@@ -6465,3 +6465,28 @@ test('shipping documents: one file for CI + PL — detected by name, linked by h
   assert.deepEqual((await db.get('plan_files', b.id)).also, ['Warehouse receipt']);
   assert.ok(!(await db.get('ship_confirmations', sc.id)).missing.includes('Warehouse receipt'));
 });
+
+test('follow-ups list: tiles filter by view, type chips, search, move all overdue to today, new-follow-up popup', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const C = require('../src/crm'); const T = C.localNow().date;
+  const s = await db.insert('suppliers', { name: 'Shenzhen Kean' });
+  const a = await db.insert('crm_tasks', { done: false, title: 'Ask for CPC certificate', type: 'Email', supplier_id: s.id, due_date: C.addDays(T, -10), notes: 'Need the 2026 version' });
+  await db.insert('crm_tasks', { done: false, title: 'Quarterly price review', type: 'Call', supplier_id: s.id, due_date: C.addDays(T, 20) });
+  await db.insert('supplier_activities', { done: false, supplier_id: s.id, summary: 'Chase revised quote', follow_up_date: C.addDays(T, -3) });
+  let pg = (await req(base, 'GET', '/admin/crm', { cookie })).text;
+  assert.match(pg, /<h1>Follow-ups<\/h1>/); assert.match(pg, /<b>2<\/b><span>overdue<\/span>/); assert.match(pg, /10 days late/);
+  assert.match(pg, /Need the 2026 version/); assert.match(pg, /id="fu-new"/); assert.match(pg, /Move all to today/); assert.match(pg, /1 open follow-up|3 open follow-ups/);
+  assert.doesNotMatch((await req(base, 'GET', '/admin/crm?view=later', { cookie })).text, /Ask for CPC certificate/);
+  assert.match((await req(base, 'GET', '/admin/crm?type=Call', { cookie })).text, /Quarterly price review/);
+  assert.doesNotMatch((await req(base, 'GET', '/admin/crm?type=Call', { cookie })).text, /Ask for CPC/);
+  assert.match((await req(base, 'GET', '/admin/crm?q=2026+version', { cookie })).text, /Ask for CPC/);
+  const r = await req(base, 'POST', '/admin/crm/tasks/overdue-today', { cookie, form: { back: '/admin/crm' } });
+  assert.equal(r.status, 303);
+  assert.equal((await db.get('crm_tasks', a.id)).due_date, T);
+  assert.equal(db.tables.supplier_activities[0].follow_up_date, T);
+  pg = (await req(base, 'GET', '/admin/crm', { cookie })).text;
+  assert.match(pg, /<b>0<\/b><span>overdue<\/span>/); assert.match(pg, /<b>2<\/b><span>due today<\/span>/);
+});
