@@ -4127,3 +4127,13 @@ div.wr-it{grid-template-columns:1fr auto}.wr-it.ok{border-color:#bfe0cb}.wr-it.o
 .wh-ub textarea{font-size:13.5px;min-height:34px;resize:vertical}
 .wh-ub-st{margin:2px 2px 0;font-size:13px;line-height:1.45}.wh-ub-st.busy{color:#8a8680}.wh-ub-st.ok{color:#2c6a42}.wh-ub-st.warn{color:#a8611b}
 .wh-filled{background:#fff8e1!important;border-color:#e8c76a!important;box-shadow:0 0 0 2px #f6e7b3}
+/* development: quotes found in supplier replies */
+.msg.has-quote{box-shadow:inset 4px 0 0 #2f8a55}
+.mq-found{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:10px 0 6px;padding:10px 12px;border:1px solid #bfe0cb;background:#f1f9f4;border-radius:10px}
+.mq-found b{font-size:13.5px}.mq-line{font-weight:600;font-size:14px;margin-top:2px}.mq-found .sub{font-size:12px}
+.mq-acts{display:flex;gap:6px;flex:none}.mq-acts form{margin:0}
+.mq-mark{margin:6px 0 0}.mq-mark .link{font-size:12.5px;color:#6b665f}
+.em-tag.a{background:#eef0f5;color:#4b5671}
+.mq-pend{border-color:#bfe0cb}.mq-pl{list-style:none;margin:6px 0 0;padding:0}
+.mq-pl li{display:grid;grid-template-columns:minmax(160px,1fr) 2fr auto auto;gap:14px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}.mq-pl li:first-child{border-top:0}
+.wh-rst{display:inline-block;margin:0 0 0 6px;vertical-align:middle}.wh-rst .icon-btn{width:26px;height:26px;font-size:14px;line-height:1;color:#b3412f}

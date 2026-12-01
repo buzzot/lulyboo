@@ -1,4 +1,5 @@
 'use strict';
+const DM = require('./dev-manual');
 // Development threads by email.
 //
 // One mailbox for all projects (projects@in.lulyboo.space by default). Each supplier thread is identified by a code
@@ -75,19 +76,34 @@ function cleanText(t) {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+// One call reads everything in a supplier email; each fact goes in ONE place (no repeating across fields).
 const SUMMARY_TOOL = {
   name: 'record_email_summary',
-  description: 'Summarise one email in a product-development thread between Lulyboo (a US importer) and a factory.',
+  description: 'Read one email in a product-development thread between Lulyboo (a US importer) and a factory. Put each fact in exactly one field.',
   input_schema: {
     type: 'object',
     properties: {
-      summary: { type: 'string', description: 'English. 1-4 short sentences or "- " bullets with the substance only: answers, questions, numbers, materials, sizes, prices, dates, files mentioned. No greetings or signatures. Translate Chinese.' },
+      summary: { type: 'string', description: 'English, 1-3 short sentences: what the email is about and its main point (decisions, design answers, materials, sizes, files sent). Do NOT repeat prices / MOQ / costs (they go in quote), questions or commitments. No greetings, signatures or quoted history. Translate Chinese.' },
       language: { type: 'string', description: 'Language the email was written in, e.g. "English", "Chinese"' },
-      questions: { type: 'array', items: { type: 'string' }, description: 'Open questions the writer asks, in English' },
-      commitments: { type: 'array', items: { type: 'string' }, description: 'Promises with dates or quantities, e.g. "Samples ship Nov 20"' },
+      has_quote: { type: 'boolean', description: 'true when the writer states a price for this product: unit price, mold / tooling / sample cost, or price per quantity — including rough or indicative prices.' },
+      quote: {
+        type: 'object', description: 'Only when has_quote. Numbers exactly as stated; leave out what is not given.',
+        properties: {
+          currency: { type: 'string', description: 'ISO code; ¥ / 元 = CNY, $ = USD unless stated' },
+          tiers: { type: 'array', description: 'Unit price per quantity break, lowest quantity first. A single price with an MOQ = one tier at the MOQ.', items: { type: 'object', properties: { qty: { type: 'number' }, price: { type: 'number' } }, required: ['qty', 'price'] } },
+          incoterm: { type: 'string' }, moq: { type: 'number' },
+          tooling_cost: { type: 'number', description: 'Sum of all molds / tooling / 3D-drawing fees' }, tooling_lead_days: { type: 'number' },
+          sample_cost: { type: 'number' }, sample_lead_days: { type: 'number' }, production_lead_days: { type: 'number', description: 'weeks × 7' },
+          payment_terms: { type: 'string' }, material_notes: { type: 'string' }, validity_date: { type: 'string', description: 'YYYY-MM-DD' },
+          notes: { type: 'string', description: 'Short English: mold split, what the price includes (packaging, batteries…), "rough / subject to final drawing"' },
+        },
+      },
+      questions: { type: 'array', items: { type: 'string' }, description: 'Only questions the WRITER actually asks Lulyboo in this email, in English. Empty when they ask nothing. Never your own observations.' },
+      commitments: { type: 'array', items: { type: 'string' }, description: 'Promises or agreed next steps with a date, duration or quantity that are NOT prices, e.g. "Samples ship Nov 20", "3D drawing 5 days after the deposit". Prices / MOQ / mold costs go in quote, not here.' },
+      to_ask: { type: 'array', items: { type: 'string' }, description: 'Up to 3 short points Lulyboo should still ask because the email leaves them out and they matter for this product (lead time, sample timing, compliance tests for baby / kids items…). Only when the email is an offer or an answer; otherwise empty.' },
       needs_reply: { type: 'boolean' },
     },
-    required: ['summary'],
+    required: ['summary', 'has_quote'],
   },
 };
 
@@ -95,11 +111,32 @@ async function summarize({ text, subject, project, writer }) {
   if (!AI.enabled() || !text) return null;
   try {
     const { result } = await AI.callTool({
-      tool: SUMMARY_TOOL, maxTokens: 1200,
-      content: `Project: ${project}\nWriter: ${writer}\nSubject: ${subject}\n\nEmail:\n${String(text).slice(0, 12000)}`,
+      tool: SUMMARY_TOOL, maxTokens: 1800,
+      content: `Project: ${project}\nWriter: ${writer}\nSubject: ${subject}\n\nRules: each fact in one field only — prices and costs only in quote; questions only if the writer asks them; your own remarks only in to_ask.\n\nEmail:\n${String(text).slice(0, 12000)}`,
     });
     return result && result.summary ? result : null;
   } catch (e) { console.error('Email summary failed:', e.message); return null; }
+}
+
+/**
+ * Quote in a supplier message, two passes: (1) what the summary call read; (2) when it found none but the message
+ * looks priced (currency + number, "unit price", 报价, a file named quote / PI…), a dedicated quote read of the text
+ * and the pricing-like files. Returns a draft or null.
+ */
+async function findQuote({ ai, text, files = [], project }) {
+  const first = ai?.has_quote ? DM.normalizeQuote(ai.quote) : null;
+  if (first) return { ...first, found_by: 'email' };
+  if (!DM.looksPriced(text, files)) return null;
+  const priced = files.filter((f) => f.buffer?.length && (/quot|price|报价|价格|\bpi\b|proforma/i.test(f.name || '') || /\.(xlsx?|pdf)$/i.test(f.name || '')));
+  const second = await DM.readQuote({ files: priced.slice(0, 3), text, project });
+  return second ? { ...second, found_by: 'second check' } : null;
+}
+/** Short line for a quote: "$1.55 / pc at 5,000+ · tooling $8,900". */
+function quoteLine(q) {
+  if (!q) return '';
+  const cur = q.currency || 'USD'; const m = (v) => (cur === 'USD' ? `$${Number(v).toLocaleString('en-US', { maximumFractionDigits: 4 })}` : `${Number(v).toLocaleString('en-US', { maximumFractionDigits: 4 })} ${cur}`);
+  const t = (q.tiers || [])[0];
+  return [t ? `${m(t.price)} / pc at ${Number(t.qty).toLocaleString('en-US')}+${q.incoterm ? ` ${q.incoterm}` : ''}` : '', q.tooling_cost != null ? `tooling ${m(q.tooling_cost)}` : '', q.sample_cost != null ? `sample ${m(q.sample_cost)}` : ''].filter(Boolean).join(' · ');
 }
 
 function emailDate(d) {
@@ -138,12 +175,14 @@ async function handleDevEmail({ db, config, from, toList = [], cc = '', subject 
 
   const keep = files.filter((f) => f.buffer?.length && !junkAttachment(f));
   const stored = await P.storeFiles(db, { projectId: p.id, files: keep, maxBytes: config.maxUploadBytes || 20 * 1024 * 1024 });
+  const quote = admin ? null : await findQuote({ ai, text: clean, files: keep, project: `${p.ref} ${p.name}` }).catch(() => null);
 
   const row = { invitation_id: inv.id, direction: admin ? 'admin' : 'supplier', author: name, body, attachments: stored.saved, created_at: emailDate(date) };
   const meta = {
     from: sender.email, subject: String(subject).slice(0, 300), message_id: messageId || null, text: clean.slice(0, 20000),
     original: String(bodyPlain || text).slice(0, 50000), summarized: !!ai, language: ai?.language || null,
-    questions: ai?.questions || [], commitments: ai?.commitments || [], skipped_files: stored.errors,
+    questions: ai?.questions || [], commitments: ai?.commitments || [], to_ask: ai?.to_ask || [], skipped_files: stored.errors,
+    ...(quote ? { quote_draft: quote } : { quote_checked: true }),
   };
   let msg;
   try { msg = await db.insert('dev_messages', { ...row, source: 'email', email: meta }); }
@@ -173,7 +212,7 @@ async function handleDevEmail({ db, config, from, toList = [], cc = '', subject 
       const to = P.ownerEmails().filter((e) => !onIt.has(e));
       if (to.length) {
         const url = `${config.publicUrl}/admin/projects/${p.id}/suppliers/${inv.id}`;
-        const items = [...(ai?.questions || []).map((q) => ({ tag: 'Question', tone: 'amber', title: q })), ...(ai?.commitments || []).map((c) => ({ tag: 'Commitment', tone: 'green', title: c }))];
+        const items = [...(quote ? [{ tag: 'Quote', tone: 'green', title: `${quoteLine(quote)} — review and save it in the thread` }] : []), ...(ai?.questions || []).map((q) => ({ tag: 'Question', tone: 'amber', title: q })), ...(ai?.commitments || []).map((c) => ({ tag: 'Commitment', tone: 'green', title: c }))];
         const e = adminEmail({ title: `${name} (${s?.name || 'supplier'}) emailed`, project: `${p.ref} · ${p.name}`, detail: { label: ai ? 'AI summary' : 'Message', text: body }, items, button: 'Open supplier thread', link: url, intro: `Reply to this email to answer: your reply is added to the thread and sent to ${s?.name || 'the supplier'}.` });
         await sendEmail(config, { to, subject: `[${tag}] ${s?.name || 'Supplier'}: ${topicFor}`, text: e.text, html: e.html, replyTo });
       }
@@ -182,4 +221,4 @@ async function handleDevEmail({ db, config, from, toList = [], cc = '', subject 
   return { matched: true, duplicate: false, messageId: msg?.id, direction: row.direction, how: th.how };
 }
 
-module.exports = { threadAddress, threadCode, parseAddress, findThread, handleDevEmail, cleanText, summarize, CODE_RE, sig };
+module.exports = { threadAddress, threadCode, parseAddress, findThread, handleDevEmail, cleanText, summarize, findQuote, quoteLine, SUMMARY_TOOL, CODE_RE, sig };

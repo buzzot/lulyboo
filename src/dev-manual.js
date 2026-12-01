@@ -45,17 +45,26 @@ async function readQuote({ files = [], text = '', project = '' }) {
     } catch (e) { console.error('Quote file unreadable:', f.name, e.message); }
   }
   if (!content.length && !tables.length && !String(text).trim()) return null;
-  content.push({ type: 'text', text: `Project: ${project}\nRead the factory's quotation for this project. Use only numbers that are stated; leave a field out when it is not given. Sum separate mold costs into tooling_cost and list the split in notes.${tables.length ? `\n\n${tables.join('\n\n')}` : ''}${text ? `\n\nMessage from the factory:\n${String(text).slice(0, 12000)}` : ''}` });
+  content.push({ type: 'text', text: `Project: ${project}\nRead the factory's quotation for this project. Rules: use only numbers that are stated (rough / indicative prices count — say so in notes); leave a field out when it is not given; never guess. Unit price tiers: one per quantity break, lowest quantity first; a single price with an MOQ is one tier at the MOQ. Sum separate mold / tooling / 3D-drawing fees into tooling_cost and list the split in notes. Days: convert weeks to days. Currency: as written (¥ / 元 = CNY).${tables.length ? `\n\n${tables.join('\n\n')}` : ''}${text ? `\n\nMessage from the factory:\n${String(text).slice(0, 12000)}` : ''}` });
   try {
     const { result: r } = await AI.callTool({ tool: QUOTE_TOOL, content, maxTokens: 1500 });
-    if (!r) return null;
+    return normalizeQuote(r);
+  } catch (e) { console.error('Quote reading failed:', e.message); return null; }
+}
+/** AI output → a clean quote draft, or null when it has no price at all. */
+function normalizeQuote(r) {
+  if (!r || typeof r !== 'object') return null;
+  {
     const tiers = (Array.isArray(r.tiers) ? r.tiers : []).map((t) => ({ qty: Math.round(n(t.qty) || 0), price: n(t.price) })).filter((t) => t.qty > 0 && t.price !== null && t.price >= 0).slice(0, 3);
     const q = { currency: /^[A-Z]{3}$/.test(String(r.currency || '').toUpperCase()) ? String(r.currency).toUpperCase() : 'USD', tiers, incoterm: r.incoterm ? String(r.incoterm).toUpperCase().slice(0, 10) : null,
       tooling_cost: n(r.tooling_cost), tooling_lead_days: n(r.tooling_lead_days), moq: n(r.moq), sample_cost: n(r.sample_cost), sample_lead_days: n(r.sample_lead_days), production_lead_days: n(r.production_lead_days),
       payment_terms: r.payment_terms ? String(r.payment_terms).slice(0, 300) : null, material_notes: r.material_notes ? String(r.material_notes).slice(0, 300) : null,
       validity_date: /^\d{4}-\d{2}-\d{2}$/.test(r.validity_date || '') ? r.validity_date : null, notes: r.notes ? String(r.notes).slice(0, 2000) : null };
     return tiers.length || q.tooling_cost !== null || q.sample_cost !== null ? q : null;
-  } catch (e) { console.error('Quote reading failed:', e.message); return null; }
+  }
 }
+// Prices in a message: a currency next to a number, or price words near a number (English + Chinese).
+const PRICE_RE = /(\$|usd|us\$|rmb|cny|¥|￥|元)\s*\d|\d[\d,.]*\s*(usd|rmb|cny|元|美金|美元)|(unit price|fob|exw|moq|mo(u)?ld|tooling|sample (cost|fee)|quot(e|ation)|单价|报价|模具|开模|样品费|起订量)[^\n]{0,40}\d/i;
+const looksPriced = (text, files = []) => PRICE_RE.test(String(text || '')) || files.some((f) => /quot|price|报价|价格|\bpi\b|proforma/i.test(f.name || ''));
 
-module.exports = { CHANNELS, CATS, CAT_ORDER, QUOTE_TOOL, readQuote };
+module.exports = { CHANNELS, CATS, CAT_ORDER, QUOTE_TOOL, readQuote, normalizeQuote, PRICE_RE, looksPriced };

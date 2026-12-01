@@ -18,6 +18,7 @@ const { guard } = require('./admin');
 const PL = require('../planning');
 const WH = require('../warehouse');
 const RV = require('../receiving');
+const ST = require('../staff');
 
 const B = '/admin/wh';
 const sh = (d) => (d ? PL.short(String(d).slice(0, 10)) : '—');
@@ -232,7 +233,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
       <p class="crumbs"><a href="/admin/warehouse">Warehouse</a> · <a href="${wm ? `/admin/whm/${r.c.id}` : `/admin/orders/shipments/${r.c.id}`}">${r.title}</a></p>
       <div class="rv-head"><div><div class="rv-ttl"><h1>${r.c.container_no || r.title}</h1><span class="rv-st ${st[1]}">${st[0]}</span></div>
         <p class="muted">${[r.c.name, r.c.box, live ? `unloading since ${tm(rc.started_at)} (${dur(rc.started_at)})` : `unloaded ${sh(rc.started_at)} ${tm(rc.started_at)} – ${tm(rc.submitted_at)} · ${dur(rc.started_at, rc.submitted_at)}`, `by ${rc.submitted_by || rc.started_by || ''}`].filter(Boolean).join(' · ')}</p></div>
-        <div class="rv-acts">${rc.status === 'submitted' ? html`<form method="post" action="${`${A}/${rc.id}/reopen`}" data-confirm="Send it back to the warehouse for a recount?"><button class="btn ghost">Send back for recount</button></form>
+        <div class="rv-acts">${rc.status !== 'reviewed' && ST.can(req.staff?.role || ST.current()?.role, 'delete') ? html`<form method="post" action="${`${A}/${rc.id}/reset`}" data-confirm="${`Reset unloading of ${r.c.container_no || r.title}? All counts (${s.pallets} pallets, ${fmtN(s.got)} cartons), the arrival photos and the receiving report are deleted, and the warehouse starts again from the arrival photos. This can't be undone.`}"><button class="btn ghost danger-btn">Reset unloading</button></form>` : ''}${rc.status === 'submitted' ? html`<form method="post" action="${`${A}/${rc.id}/reopen`}" data-confirm="Send it back to the warehouse for a recount?"><button class="btn ghost">Send back for recount</button></form>
           ${wm ? '' : html`<form method="post" action="${`${A}/${rc.id}/delivered`}" data-confirm="${`Mark ${r.c.container_no || r.title} delivered with these counts? ${s.diffs.length ? `${s.diffs.length} item(s) different — shortages are noted on the supplier.` : 'All items match.'}`}"><button class="btn">Mark delivered</button></form>`}` : rc.status === 'reviewed' ? html`<span class="cp-tag ok">Delivered ${sh(rc.reviewed_at)} · ${rc.reviewed_by || ''}</span>` : html`<span class="sub">Updates as the warehouse adds pallets</span>`}</div></div>
       <div class="rv-kpis">
         <div class="rv-kp rv-main"><div class="rv-ring" style="${`--p:${pct}`}"><span>${pct}%</span></div><div><b>${fmtN(s.got)}</b><span>of ${fmtN(s.expected)} cartons counted</span><em>${s.pallets} pallet${s.pallets === 1 ? '' : 's'}${s.lines.some((l) => (l.pallets || []).some((p) => p.loose)) ? ' + loose' : ''}</em></div></div>
@@ -280,6 +281,12 @@ module.exports = function receivingRoutes(router, { db, config }) {
       ${[...main].slice(0, 1).map(li)}</ul></section>`;
   }
 
+  router.post(`${A}/:rid/reset`, G(async (req, res) => {
+    if (!ST.can(req.staff?.role || ST.current()?.role, 'delete')) throw new HttpError(403, 'Only an Admin can reset unloading');
+    const rc = await db.get('wh_receipts', req.params.rid).catch(() => null); if (!rc) throw new HttpError(404, 'Receiving not found');
+    try { await RV.reset(db, rc); } catch (e) { flash(res, 'warn', e.message); return res.redirect(`${A}/${rc.id}`); }
+    flash(res, 'ok', `Unloading of ${rc.title || 'the container'} reset — the warehouse can start again`); res.redirect('/admin/warehouse');
+  }));
   router.post(`${A}/:rid/reopen`, G(async (req, res) => {
     const rc = await db.get('wh_receipts', req.params.rid); await RV.reopen(db, rc, by(req)); flash(res, 'ok', 'Sent back — the warehouse can recount'); res.redirect(`${A}/${rc.id}`);
   }));

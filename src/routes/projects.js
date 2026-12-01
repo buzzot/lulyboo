@@ -57,13 +57,23 @@ const kindIcon = (k) => ({ drawing: '📐', image: '🖼️', spec: '📄', cert
 // Attachments as tiles: a thumbnail (images) or file-type icon, size, and a download button. No file names.
 // Click a previewable tile to open it in a popup (public/app.js [data-preview]); others download.
 // Email messages: what the writer asked or promised, and the original email folded away.
+// A quote found in a supplier reply: highlighted, with Review & save / Not a quote. Other supplier replies: Mark as quote.
+const quoteBox = (x) => {
+  if (x.direction !== 'supplier') return '';
+  const e = x.email || {}; const base = `${x.invitation_id}/msgs/${x.id}`;
+  if (e.quote_id) return '';
+  if (e.quote_draft) return html`<div class="mq-found"><div><b>💲 Quote in this reply</b>${e.quote_draft.found_by === 'second check' ? html` <span class="sub">found on the second check</span>` : ''}<div class="mq-line">${DE.quoteLine(e.quote_draft)}</div>${e.quote_draft.notes ? html`<div class="sub">${e.quote_draft.notes}</div>` : ''}</div>
+    <div class="mq-acts"><a class="btn small" href="?quote=${x.id}#quote-check">Review &amp; save as quote</a><form method="post" action="${base}/notquote"><button class="btn small ghost">Not a quote</button></form></div></div>`;
+  return html`<form method="post" action="${base}/quote" class="mq-mark"><button class="link small" title="Read the prices in this reply and save them as the supplier's quote">💲 Mark as quote</button></form>`;
+};
 const emailExtras = (x) => {
-  if (!['email', 'manual'].includes(x.source) || !x.email) return '';
-  const e = x.email; const q = e.questions || []; const c = e.commitments || [];
+  if (!['email', 'manual'].includes(x.source) || !x.email) return quoteBox(x);
+  const e = x.email; const q = e.questions || []; const c = e.commitments || []; const ta = e.to_ask || [];
   const orig = x.source === 'manual' ? (e.summarized && e.text ? html`<details class="em-orig"><summary>Original message${e.language && e.language !== 'English' ? ` (${e.language})` : ''}</summary><pre>${e.text}</pre></details>` : '') : null;
   const saved = e.quote_id ? html`<p class="mq-saved">✓ Saved as latest quote${e.quote_line ? ` · ${e.quote_line}` : ''}</p>` : '';
-  if (orig !== null) return html`${q.length || c.length ? html`<ul class="em-points">${q.map((v) => html`<li><span class="em-tag q">Question</span>${v}</li>`)}${c.map((v) => html`<li><span class="em-tag c">Commitment</span>${v}</li>`)}</ul>` : ''}${orig}${saved}`;
-  return html`${q.length || c.length ? html`<ul class="em-points">${q.map((v) => html`<li><span class="em-tag q">Question</span>${v}</li>`)}${c.map((v) => html`<li><span class="em-tag c">Commitment</span>${v}</li>`)}</ul>` : ''}
+  const pts = q.length || c.length || ta.length ? html`<ul class="em-points">${q.map((v) => html`<li><span class="em-tag q">Question</span>${v}</li>`)}${c.map((v) => html`<li><span class="em-tag c">Commitment</span>${v}</li>`)}${ta.map((v) => html`<li><span class="em-tag a">To ask</span>${v}</li>`)}</ul>` : '';
+  if (orig !== null) return html`${quoteBox(x)}${pts}${orig}${saved}`;
+  return html`${quoteBox(x)}${pts}${saved}
     ${e.text ? html`<details class="em-orig"><summary>Original email${e.language && e.language !== 'English' ? ` (${e.language})` : ''}</summary><div class="em-meta">${e.from || ''}${e.subject ? html` · ${e.subject}` : ''}</div><pre>${e.text}</pre></details>` : ''}`;
 };
 const attLinks = (list, hrefOf) => {
@@ -425,7 +435,11 @@ module.exports = function projectRoutes(router, { db, config }) {
       const best = (fn, low = true) => { const v = rows.map((x) => fn(x.q)).filter((n) => n !== null && n !== undefined); return v.length > 1 ? (low ? Math.min(...v) : Math.max(...v)) : null; };
       const p1 = (q) => (q.tiers?.[0]?.price ?? null); const bp = best(p1); const bt = best((q) => q.tooling_cost); const bl = best((q) => q.production_lead_days);
       const cell = (v, b, show) => html`<td class="r ${b !== null && v === b ? 'best' : ''}">${v === null || v === undefined ? html`<span class="none">—</span>` : show}</td>`;
-      body = html`<section class="card"><h2 class="sec">Quote comparison</h2><p class="sub">Latest quote from each supplier. Best values are highlighted. Prices are in each supplier's own currency.${p.target_price_usd ? ` Your target: ${fmt.money(p.target_price_usd)}.` : ''}</p>
+      const ids = new Set(invs.map((i) => i.id));
+      const pend = msgs.filter((m) => ids.has(m.invitation_id) && m.direction === 'supplier' && m.email?.quote_draft && !m.email?.quote_id);
+      const found = pend.length ? html`<section class="card mq-pend"><h2 class="sec">💲 Quotes found in replies <span class="count">${pend.length}</span></h2><p class="sub">Read from the suppliers' emails — not in the comparison until you check and save them.</p>
+        <ul class="mq-pl">${pend.map((m) => html`<li><a class="sp-name" href="/admin/projects/${p.id}/suppliers/${m.invitation_id}?quote=${m.id}#quote-check">${sname[invs.find((i) => i.id === m.invitation_id)?.supplier_id] || m.author}</a><span class="mq-line">${DE.quoteLine(m.email.quote_draft)}</span><span class="sub">${fmt.date(m.created_at)}${m.email.quote_draft.found_by === 'second check' ? ' · second check' : ''}</span><a class="btn small" href="/admin/projects/${p.id}/suppliers/${m.invitation_id}?quote=${m.id}#quote-check">Review &amp; save</a></li>`)}</ul></section>` : '';
+      body = html`${found}<section class="card"><div class="sec-row"><h2 class="sec">Quote comparison</h2><form method="post" action="/admin/projects/${p.id}/quotes/scan" data-busy><button class="btn ghost small" title="Read every supplier reply that mentions prices but has no saved quote">Check replies for quotes</button></form></div><p class="sub">Latest quote from each supplier. Best values are highlighted. Prices are in each supplier's own currency.${p.target_price_usd ? ` Your target: ${fmt.money(p.target_price_usd)}.` : ''}</p>
         ${rows.length ? html`<div class="table-wrap"><table class="list compact cmp"><thead><tr><th>Supplier</th><th class="r">Unit price (tier 1)</th><th class="r">vs target</th><th class="r">Tooling</th><th class="r">MOQ</th><th class="r">Sample</th><th class="r">Sample lead</th><th class="r">Production lead</th><th>Valid until</th><th>Spec</th>${pub.ckfile ? html`<th>Checklist</th>` : ''}${labels.map((l) => html`<th>${l}</th>`)}</tr></thead><tbody>
           ${rows.map(({ i, q }) => { const pr = p1(q); const vs = p.target_price_usd && pr && (q.currency || 'USD') === 'USD' ? ((pr - p.target_price_usd) / p.target_price_usd) * 100 : null; return html`<tr><td><a class="sp-name" href="/admin/projects/${p.id}/suppliers/${i.id}">${sname[i.supplier_id]}</a><div class="sub"><span class="pill ${pillCls(i.status)}">${i.status}</span> rev ${q.revision}</div></td>
             ${cell(pr, bp, html`<b>${fmt.money(pr, q.currency)}</b>${q.incoterm ? html`<div class="sub">${q.incoterm}</div>` : ''}`)}<td class="r ${vs !== null && vs > 0 ? 'neg' : ''}">${vs === null ? html`<span class="none">—</span>` : `${vs > 0 ? '+' : ''}${vs.toFixed(1)}%`}</td>
@@ -714,7 +728,7 @@ module.exports = function projectRoutes(router, { db, config }) {
       <div class="head-row"><div><h1>${s?.name}</h1><ul class="pp-meta"><li><span class="pill ${pillCls(inv.status)}">${inv.status}</span></li><li>${p.ref}</li><li>Confirmed spec v${inv.ack_version} of v${p.current_version}</li>${p.nda_required ? html`<li>${inv.nda_accepted_at ? `NDA accepted ${fmt.date(inv.nda_accepted_at)} by ${inv.nda_accepted_by || ''}` : 'NDA not accepted'}</li>` : ''}<li><a href="/admin/suppliers/${s?.id}">Supplier profile</a></li></ul></div>
         <form method="post" action="/admin/projects/${p.id}/suppliers/${inv.id}/status" class="inline-form"><select name="status" aria-label="Status">${P.INV_STATUSES.map((x) => html`<option ${x === inv.status ? raw('selected') : ''}>${x}</option>`)}</select><button class="btn small ghost">Set status</button></form></div>
       <div class="dp-thread"><section class="card"><h2 class="sec">Conversation</h2>
-        <div class="msgs">${msgs.length ? msgs.map((x) => html`<article class="msg ${x.direction}${x.source === 'email' ? ' by-email' : ''}"><header><b>${x.direction === 'supplier' ? (x.author || s?.name) : (x.author || 'Lulyboo')}</b>${when(x.created_at)}${x.source === 'email' ? html`<span class="via-email" title="${x.email?.from || ''}">✉ email${x.email?.summarized ? ' · AI summary' : ''}</span>` : ''}${via(x) ? html`<span class="via-email via-manual">${via(x)[2]} ${via(x)[0]} · added by ${x.email?.added_by || 'Lulyboo'}${x.email?.summarized ? ' · AI summary' : ''}</span>` : ''}</header><p>${x.body}</p>${emailExtras(x)}${attLinks(x.attachments, (i) => `/admin/dev-files/att/${x.id}/${i}`)}</article>`) : html`<p class="d-empty">No messages yet.</p>`}</div>
+        <div class="msgs">${msgs.length ? msgs.map((x) => html`<article class="msg ${x.direction}${x.source === 'email' ? ' by-email' : ''}${x.email?.quote_draft && !x.email?.quote_id ? ' has-quote' : ''}"><header><b>${x.direction === 'supplier' ? (x.author || s?.name) : (x.author || 'Lulyboo')}</b>${when(x.created_at)}${x.source === 'email' ? html`<span class="via-email" title="${x.email?.from || ''}">✉ email${x.email?.summarized ? ' · AI summary' : ''}</span>` : ''}${via(x) ? html`<span class="via-email via-manual">${via(x)[2]} ${via(x)[0]} · added by ${x.email?.added_by || 'Lulyboo'}${x.email?.summarized ? ' · AI summary' : ''}</span>` : ''}</header><p>${x.body}</p>${emailExtras(x)}${attLinks(x.attachments, (i) => `/admin/dev-files/att/${x.id}/${i}`)}</article>`) : html`<p class="d-empty">No messages yet.</p>`}</div>
         ${draftMsg ? quoteCheck(p, inv, draftMsg) : ''}
         <div class="seg-links rtabs mt" role="tablist"><button type="button" class="${req.query.log ? '' : 'on'}" data-rtab="reply" role="tab">Reply to supplier</button><button type="button" class="${req.query.log ? 'on' : ''}" data-rtab="log" role="tab">Add supplier's reply</button></div>
         ${manualForm(p, inv, contacts, req.query.log)}
@@ -781,7 +795,7 @@ module.exports = function projectRoutes(router, { db, config }) {
     const created = Number.isFinite(at) && at < Date.now() + 36e5 ? new Date(at).toISOString() : now();
     const ai = f.ai === '1' && text ? await DE.summarize({ text, subject: `${DM.CHANNELS[channel][0]} message`, project: `${p.ref} ${p.name}`, writer: `${author} (${s?.name || 'supplier'})` }) : null;
     const body = (ai?.summary || text || `(${atts.length} file${atts.length === 1 ? '' : 's'})`).slice(0, 6000);
-    const meta = { channel, added_by: ST.current()?.name || 'Lulyboo', text: text || '', summarized: !!ai, language: ai?.language || null, questions: ai?.questions || [], commitments: ai?.commitments || [], skipped_files: r.errors };
+    const meta = { channel, added_by: ST.current()?.name || 'Lulyboo', text: text || '', summarized: !!ai, language: ai?.language || null, questions: ai?.questions || [], commitments: ai?.commitments || [], to_ask: ai?.to_ask || [], skipped_files: r.errors };
     let draft = null;
     if (f.quote === '1') {
       const pricing = r.saved.filter((a) => all[a.i].cat === 'pricing').map((a) => ({ name: a.name, buffer: all[a.i].buffer }));
@@ -796,6 +810,46 @@ module.exports = function projectRoutes(router, { db, config }) {
     flash(res, r.errors.length ? 'warn' : 'ok', `Reply added${ai ? ' and summarized' : ''}${draft ? ' · Check the quote below' : extra}${r.errors.length ? ' · ' + r.errors.join(' · ') : ''}`);
     res.redirect(draft ? `${thread}?quote=${msg.id}#quote-check` : thread);
   }));
+  // A reply that has a quote the AI missed: read its text + pricing-like files now (or open an empty form to fill by hand).
+  async function msgFiles(m) {
+    const out = []; for (const a of (m.attachments || []).slice(0, 6)) { if (!/\.(pdf|xlsx?|csv|png|jpe?g|webp)$/i.test(a.name || '')) continue; try { out.push({ name: a.name, buffer: await db.docs.download(a.path) }); } catch { /* gone */ } } return out;
+  }
+  router.post('/admin/projects/:id/suppliers/:invId/msgs/:mid/quote', G(async (req, res) => {
+    const p = await loadProject(req.params.id); const inv = await loadInv(p.id, req.params.invId); const m = await db.get('dev_messages', req.params.mid).catch(() => null);
+    if (!m || m.invitation_id !== inv.id) throw new HttpError(404, 'Message not found');
+    const text = m.email?.text || m.body || ''; const files = await msgFiles(m);
+    const files2 = files.filter((f) => /quot|price|报价|价格|\bpi\b|proforma|\.(xlsx?|pdf)$/i.test(f.name));
+    let q = await DM.readQuote({ files: (files2.length ? files2 : files).slice(0, 3), text, project: `${p.ref} ${p.name}` }).catch(() => null);
+    const found = !!q; q = q || { currency: 'USD', tiers: [] };
+    await db.update('dev_messages', { id: m.id }, { email: { ...(m.email || {}), quote_draft: { ...q, found_by: 'marked' }, quote_dismissed: null } });
+    flash(res, found ? 'ok' : 'warn', found ? 'Prices read — check them and save' : 'No price could be read — fill the quote by hand');
+    res.redirect(`/admin/projects/${p.id}/suppliers/${inv.id}?quote=${m.id}#quote-check`);
+  }));
+  router.post('/admin/projects/:id/suppliers/:invId/msgs/:mid/notquote', G(async (req, res) => {
+    const p = await loadProject(req.params.id); const inv = await loadInv(p.id, req.params.invId); const m = await db.get('dev_messages', req.params.mid).catch(() => null);
+    if (!m || m.invitation_id !== inv.id) throw new HttpError(404, 'Message not found');
+    await db.update('dev_messages', { id: m.id }, { email: { ...(m.email || {}), quote_draft: null, quote_dismissed: true, quote_checked: true } });
+    flash(res, 'ok', 'OK — not a quote'); res.redirect(`/admin/projects/${p.id}/suppliers/${inv.id}`);
+  }));
+  // Check every supplier reply on the project that has no saved quote yet (the extra check cycle for older replies).
+  router.post('/admin/projects/:id/quotes/scan', G(async (req, res) => {
+    const p = await loadProject(req.params.id); const invs = await db.list('dev_invitations', { filters: { project_id: p.id } });
+    let looked = 0; let found = 0;
+    for (const inv of invs) {
+      for (const m of await db.list('dev_messages', { filters: { invitation_id: inv.id } })) {
+        const e = m.email || {}; if (m.direction !== 'supplier' || e.quote_id || e.quote_draft || e.quote_dismissed) continue;
+        const text = e.text || m.body || ''; const names = (m.attachments || []).map((a) => ({ name: a.name }));
+        if (!DM.looksPriced(text, names)) continue;
+        looked++; const files = (await msgFiles(m)).filter((f) => /quot|price|报价|价格|\bpi\b|proforma|\.(xlsx?|pdf)$/i.test(f.name));
+        const q = await DM.readQuote({ files: files.slice(0, 3), text, project: `${p.ref} ${p.name}` }).catch(() => null);
+        await db.update('dev_messages', { id: m.id }, { email: { ...e, ...(q ? { quote_draft: { ...q, found_by: 'second check' } } : { quote_checked: true }) } });
+        if (q) found++;
+      }
+    }
+    flash(res, found ? 'ok' : 'info', found ? `Found ${found} quote${found > 1 ? 's' : ''} in the replies — review and save below` : looked ? `Checked ${looked} repl${looked > 1 ? 'ies' : 'y'} with prices — no quote could be read` : 'No unsaved replies with prices');
+    res.redirect(`/admin/projects/${p.id}?tab=quotes`);
+  }));
+
   // Save the checked quote (from a manual reply) as the supplier's next quote revision.
   router.post('/admin/projects/:id/suppliers/:invId/quote', G(async (req, res) => {
     const p = await loadProject(req.params.id); const inv = await loadInv(p.id, req.params.invId); const { fields: f } = await parseForm(req);

@@ -122,6 +122,21 @@ async function submit(db, { rc, notes = {}, photos = {}, note = '', by = '' }) {
 async function reopen(db, rc, by = '') {
   await db.update('wh_receipts', { id: rc.id }, { status: 'unloading', log: [...(rc.log || []), { at: now(), by, text: 'Sent back for a recount' }], updated_at: now() });
 }
+/** Admin: start receiving again — the receipt, its counts and the files it filed on the container are removed. */
+async function reset(db, rc) {
+  if (rc.status === 'reviewed') throw new Error('Already marked delivered — this count is final');
+  const c = await db.get('plan_containers', rc.container_id).catch(() => null);
+  if (c) {
+    const mine = (f) => String(f.path || '').startsWith(`receiving/${rc.container_id}/`);
+    const gone = (c.delivery_files || []).filter(mine);
+    if (gone.length) await db.update('plan_containers', { id: c.id }, { delivery_files: (c.delivery_files || []).filter((f) => !mine(f)), updated_at: now() });
+  }
+  // the stored files go too (photos, the receiving report)
+  const paths = [...((c?.delivery_files || []).filter((f) => String(f.path || '').startsWith(`receiving/${rc.container_id}/`))), ...(rc.arrival?.container || []), ...(rc.arrival?.papers || []), ...(rc.lines || []).flatMap((l) => [...(l.pallets || []).map((p) => p.photo).filter(Boolean), ...(l.photos || [])])].map((f) => f.path).filter(Boolean);
+  if (paths.length) await Promise.resolve(db.docs.remove([...new Set(paths)])).catch(() => null);
+  await db.remove('wh_receipts', { id: rc.id });
+  await require('./placement').clearFor(db, rc.id).catch(() => null);
+}
 async function reviewed(db, rc, by = '') {
   await db.update('wh_receipts', { id: rc.id }, { status: 'reviewed', reviewed_at: now(), reviewed_by: by, log: [...(rc.log || []), { at: now(), by, text: 'Reviewed — shipment marked delivered' }], updated_at: now() });
   await require('./placement').clearFor(db, rc.id);
@@ -175,4 +190,4 @@ async function remind(db, la) {
   return out;
 }
 
-module.exports = { counted, summary, forContainer, all, start, addPallet, removePallet, submit, reopen, reviewed, reportPdf, remind, linesFrom, isMissing };
+module.exports = { counted, summary, forContainer, all, start, addPallet, removePallet, submit, reopen, reset, reviewed, reportPdf, remind, linesFrom, isMissing };

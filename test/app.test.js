@@ -6171,3 +6171,75 @@ test('delivery plan popup: a dropped forwarder update is read (no save), then Sa
   assert.equal((await req(base, 'POST', `/admin/warehouse/${c.id}/plan`, { cookie, form: { date: '2026-12-05', time: '8:00am' } })).status, 303);
   assert.equal((await db.get('plan_containers', c.id)).delivery.date, '2026-12-05');
 });
+
+test('warehouse receiving: admin can reset unloading (counts, photos, report removed); others cannot', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const ck = (r) => r.cookies.map((c) => c.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const RV = require('../src/receiving');
+  const PL = require('../src/planning'); const T = PL.today();
+  const c = await db.insert('plan_containers', { name: 'NB0025', port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'TCLU9707538', fwd: { eta: PL.addDays(T, -3), ata: PL.addDays(T, -3), arrived: true }, delivery: { date: T }, delivery_files: [{ name: 'BL.pdf', path: 'delivery/x/bl.pdf', kind: 'Bill of lading' }] });
+  const l = await db.insert('plan_orders', { po: '600014', sku: 'A', product: 'Bib', cartons: 10, qty: 100, container_id: c.id });
+  const img = { name: 'a.jpg', type: 'image/jpeg', buffer: Buffer.from('x') };
+  let rc = await RV.start(db, { r: { c, title: 'NB0025', lines: [l] }, container: [img], papers: [img], by: 'Jess' });
+  rc = await RV.addPallet(db, rc, l.id, { ctns: 6, photo: [img] });
+  assert.equal((await db.get('plan_containers', c.id)).delivery_files.length, 2, 'POD photo filed');
+  // a manager can't
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Mia', username: 'mia', email: 'mia@lulyboo.com', role: 'manager', password: 'temp-pass-1234' } });
+  const mia = ck(await req(base, 'POST', '/admin/profile/password', { cookie: ck(await req(base, 'POST', '/admin/login', { form: { username: 'mia', password: 'temp-pass-1234' } })), form: { password: 'mia-pass-5678', confirm: 'mia-pass-5678' } }));
+  assert.doesNotMatch((await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: mia })).text, /Reset unloading/);
+  assert.equal((await req(base, 'POST', `/admin/warehouse/receipts/${rc.id}/reset`, { cookie: mia, form: {} })).status, 403);
+  // the admin can
+  assert.match((await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text, /Reset unloading/);
+  assert.equal((await req(base, 'POST', `/admin/warehouse/receipts/${rc.id}/reset`, { cookie: owner, form: {} })).status, 303);
+  assert.equal(await RV.forContainer(db, c.id), null);
+  const fs2 = (await db.get('plan_containers', c.id)).delivery_files; assert.equal(fs2.length, 1); assert.equal(fs2[0].name, 'BL.pdf', 'other documents stay');
+});
+
+test('development: quotes in supplier replies — read with the email, second check, scan older replies, mark / not a quote, save', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  process.env.ANTHROPIC_API_KEY = 'test'; const seen = [];
+  const Q = { currency: 'USD', tiers: [{ qty: 5000, price: 1.55 }], incoterm: 'FOB', moq: 5000, tooling_cost: 8900, notes: 'molds 4000 + 3700 + 3D 1200' };
+  let summary = { summary: 'Trunk in 3D', has_quote: false };
+  const realFetch = global.fetch;
+  global.fetch = async (url, opts) => { if (String(url).startsWith('https://api.anthropic.com')) { const b = JSON.parse(opts.body); seen.push(b.tool_choice.name); return new Response(JSON.stringify({ model: 'x', usage: {}, content: [{ type: 'tool_use', name: b.tool_choice.name, input: b.tool_choice.name === 'record_quote' ? Q : summary }] }), { status: 200 }); } return realFetch(url, opts); };
+  t.after(() => { global.fetch = realFetch; delete process.env.ANTHROPIC_API_KEY; });
+  const DE = require('../src/dev-email');
+  // 1) the email call itself finds it: one AI call
+  summary = { summary: 'Trunk in 3D', has_quote: true, quote: Q };
+  let q = await DE.findQuote({ ai: await DE.summarize({ text: 'Main body mold: $4,000 ... FOB $1.55/pc', subject: 's', project: 'p', writer: 'w' }), text: 'FOB $1.55/pc', project: 'p' });
+  assert.equal(q.found_by, 'email'); assert.equal(q.tiers[0].price, 1.55); assert.deepEqual(seen, ['record_email_summary']);
+  assert.equal(DE.quoteLine(q), '$1.55 / pc at 5,000+ FOB · tooling $8,900');
+  // 2) missed by the summary, the price words trigger the second check
+  summary = { summary: 'Trunk in 3D', has_quote: false }; seen.length = 0;
+  q = await DE.findQuote({ ai: summary, text: 'Total: $8,900\nMOQ: 5,000 pcs\nFOB Shenzhen Price: $1.55/pc', project: 'p' });
+  assert.equal(q.found_by, 'second check'); assert.deepEqual(seen, ['record_quote']);
+  // no prices → no second call
+  seen.length = 0; assert.equal(await DE.findQuote({ ai: summary, text: 'We will send the 3D drawing tomorrow.', project: 'p' }), null); assert.equal(seen.length, 0);
+  // 3) older replies: scan, highlight, review & save
+  const s = await db.insert('suppliers', { name: 'Huanger Toys' });
+  const p = await db.insert('dev_projects', { ref: 'DP-1003', name: 'Elephant', status: 'Sourcing', current_version: 1 });
+  const inv = await db.insert('dev_invitations', { project_id: p.id, supplier_id: s.id, status: 'Questions', ack_version: 1 });
+  const m1 = await db.insert('dev_messages', { invitation_id: inv.id, direction: 'supplier', author: 'Yiyi', source: 'email', body: 'Two molds needed', email: { text: 'Main body mold: $4,000\nFOB Shenzhen Price: $1.55/pc', questions: [], commitments: [] } });
+  const m2 = await db.insert('dev_messages', { invitation_id: inv.id, direction: 'supplier', author: 'Yiyi', source: 'email', body: 'Drawing tomorrow', email: { text: 'We will send the drawing tomorrow.' } });
+  assert.equal((await req(base, 'POST', `/admin/projects/${p.id}/quotes/scan`, { cookie, form: {} })).status, 303);
+  assert.equal((await db.get('dev_messages', m1.id)).email.quote_draft.found_by, 'second check'); assert.ok(!(await db.get('dev_messages', m2.id)).email.quote_draft);
+  let pg = (await req(base, 'GET', `/admin/projects/${p.id}?tab=quotes`, { cookie })).text;
+  assert.match(pg, /Quotes found in replies/); assert.match(pg, /\$1\.55 \/ pc at 5,000\+ FOB/);
+  pg = (await req(base, 'GET', `/admin/projects/${p.id}/suppliers/${inv.id}`, { cookie })).text;
+  assert.match(pg, /has-quote/); assert.match(pg, /Review &amp; save as quote/); assert.match(pg, /Mark as quote/);
+  // 4) "Not a quote" and "Mark as quote"
+  await req(base, 'POST', `/admin/projects/${p.id}/suppliers/${inv.id}/msgs/${m1.id}/notquote`, { cookie, form: {} });
+  assert.equal((await db.get('dev_messages', m1.id)).email.quote_draft, null);
+  assert.equal((await req(base, 'POST', `/admin/projects/${p.id}/suppliers/${inv.id}/msgs/${m1.id}/quote`, { cookie, form: {} })).status, 303);
+  assert.equal((await db.get('dev_messages', m1.id)).email.quote_draft.tiers[0].price, 1.55);
+  // 5) save → quote rev 1, in the comparison
+  assert.equal((await req(base, 'POST', `/admin/projects/${p.id}/suppliers/${inv.id}/quote`, { cookie, form: { msg: m1.id, qty0: '5000', price0: '1.55', currency: 'USD', incoterm: 'FOB', tooling_cost: '8900', moq: '5000' } })).status, 303);
+  assert.equal(db.tables.dev_quotes.length, 1); assert.equal((await db.get('dev_messages', m1.id)).email.quote_id, db.tables.dev_quotes[0].id);
+  assert.doesNotMatch((await req(base, 'GET', `/admin/projects/${p.id}?tab=quotes`, { cookie })).text, /Quotes found in replies/);
+});
