@@ -6508,3 +6508,21 @@ test('follow-ups: RFQ follow-up titles shown clean ("Follow up RFQ LB-…: RFQ: 
   assert.match(pg, new RegExp(`href="/admin/requests/${r.id}">Open LB-1009 →`));
   assert.doesNotMatch(pg, /<span class="cf-tyl">Follow-up<\/span>/);
 });
+
+test('development project: Asana link in the internal block (https only), shown in the header', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const p = await db.insert('dev_projects', { ref: 'DP-1011', name: 'Cat headphone', status: 'Draft', current_version: 1, extra_fields: [] });
+  let pg = (await req(base, 'GET', `/admin/projects/${p.id}?tab=spec`, { cookie })).text;
+  assert.match(pg, /name="asana_url"/); assert.doesNotMatch(pg, /Asana ↗/);
+  await req(base, 'POST', `/admin/projects/${p.id}`, { cookie, form: { name: 'Cat headphone', status: 'Draft', asana_url: 'https://app.asana.com/0/1209/list' } });
+  assert.equal((await db.get('dev_projects', p.id)).asana_url, 'https://app.asana.com/0/1209/list');
+  pg = (await req(base, 'GET', `/admin/projects/${p.id}?tab=spec`, { cookie })).text;
+  assert.match(pg, /href="https:\/\/app\.asana\.com\/0\/1209\/list" target="_blank" rel="noopener" title="Open the Asana project">Asana ↗/);
+  await req(base, 'POST', `/admin/projects/${p.id}`, { cookie, form: { name: 'Cat headphone', status: 'Draft', asana_url: 'javascript:alert(1)' } });
+  assert.equal((await db.get('dev_projects', p.id)).asana_url, 'https://app.asana.com/0/1209/list');
+  await req(base, 'POST', `/admin/projects/${p.id}`, { cookie, form: { name: 'Cat headphone', status: 'Draft', asana_url: '' } });
+  assert.equal((await db.get('dev_projects', p.id)).asana_url, null);
+});

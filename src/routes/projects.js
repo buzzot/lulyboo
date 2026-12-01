@@ -349,7 +349,7 @@ module.exports = function projectRoutes(router, { db, config }) {
     const canDelete = ST.can(ST.current()?.role, 'delete');
     const tabHref = (k) => `/admin/projects/${p.id}?tab=${k}`;
     const header = html`<nav class="crumb"><a href="/admin/projects">Development</a></nav>
-      <div class="head-row"><div><h1>${p.name}</h1><ul class="pp-meta"><li>${p.ref}</li>${p.category ? html`<li>${p.category}</li>` : ''}<li><span class="pill s-reviewing">${p.status}</span></li><li>Spec v${p.current_version}</li><li>${invs.length} supplier${invs.length === 1 ? '' : 's'} invited</li></ul></div>
+      <div class="head-row"><div><h1>${p.name}</h1><ul class="pp-meta"><li>${p.ref}</li>${p.category ? html`<li>${p.category}</li>` : ''}<li><span class="pill s-reviewing">${p.status}</span></li><li>Spec v${p.current_version}</li><li>${invs.length} supplier${invs.length === 1 ? '' : 's'} invited</li>${p.asana_url ? html`<li class="pp-asana"><a href="${p.asana_url}" target="_blank" rel="noopener" title="Open the Asana project">Asana ↗</a></li>` : ''}</ul></div>
       <div class="actions">${canDelete ? html`<form method="post" action="/admin/projects/${p.id}/delete" data-confirm="Delete this project, its files, threads and quotes? This cannot be undone."><button class="btn small ghost danger">Delete project</button></form>` : ''}</div></div>
       <nav class="dp-tabs" aria-label="Project sections">${TABS.map(([k, l]) => html`<a href="${tabHref(k)}" class="${tab === k ? 'cur' : ''}">${l}${k === 'suppliers' && invs.length ? html` <b>${invs.length}</b>` : ''}${k === 'files' && files.length ? html` <b>${files.length}</b>` : ''}${k === 'notes' && notes.length ? html` <b>${notes.length}</b>` : ''}</a>`)}</nav>
       ${['spec', 'files'].includes(tab) || changes.length ? versionBar(p, versions, invs, changes, sname) : ''}`;
@@ -375,6 +375,7 @@ module.exports = function projectRoutes(router, { db, config }) {
           <div class="sg-3"><span class="lbl">Status</span>${ddSel('status', p.status, P.PROJECT_STATUSES.map((x) => [x, x]))}</div>
           <label><span class="lbl">Target price</span><span class="inp-unit"><input name="target_price_usd" type="number" step="0.01" min="0" value="${p.target_price_usd ?? ''}"><i>USD</i></span></label>
           <label><span class="lbl">Target MOQ</span><span class="inp-unit"><input name="target_moq" type="number" step="1" min="0" value="${p.target_moq ?? ''}"><i>pcs</i></span></label>
+          <label class="sg-3"><span class="lbl">Asana project${p.asana_url ? html` <a class="dp-asana" href="${p.asana_url}" target="_blank" rel="noopener">Open ↗</a>` : ''}</span><input name="asana_url" type="url" value="${p.asana_url || ''}" placeholder="https://app.asana.com/…" inputmode="url" autocomplete="off"></label>
           <a class="sg-3 nt-link" href="${tabHref('notes')}"><span class="lbl">🔒 Notes${notes.length ? html` <b>${notes.length}</b>` : ''}</span>${notes.length ? html`<span class="nt-last"><b>${notes[notes.length - 1].author || 'Team'}:</b> ${String(notes[notes.length - 1].body || (notes[notes.length - 1].attachments || []).map((a) => a.name).join(', ')).slice(0, 90)}</span>` : html`<span class="sub">Team chat with files. Open →</span>`}</a></div>
           <p class="sub">Never shown to suppliers.</p>
           <div class="nda-row"><label class="chk"><input type="checkbox" name="nda_required" value="1" ${p.nda_required ? raw('checked') : ''}> Suppliers accept an NDA before seeing the spec</label>
@@ -471,12 +472,19 @@ module.exports = function projectRoutes(router, { db, config }) {
     const patch = { name: str(f.name, 160) || p.name, summary: str(f.summary), requirements: str(f.requirements, 12000), certifications: str(f.certifications), extra_fields: extra, nda_required: f.nda_required === '1', nda_text: str(f.nda_text, 8000), updated_at: now() };
     if ('status' in f) { if (P.PROJECT_STATUSES.includes(f.status)) patch.status = f.status; patch.target_price_usd = num(f.target_price_usd); patch.target_moq = int(f.target_moq); }
     let note = '';
+    if ('asana_url' in f) {   // internal link to the Asana project (only http(s) links are kept)
+      const u = String(f.asana_url || '').trim().slice(0, 500);
+      if (!u) { if (p.asana_url) patch.asana_url = null; }
+      else if (/^https?:\/\/\S+$/i.test(u)) { if (u !== p.asana_url) patch.asana_url = u; }
+      else note += ' The Asana link must start with https:// — not saved.';
+    }
     if ('category_id' in f || 'category' in f) {
       const cat = await pickCategory(f);
       if (!cat) { if (!p.category_id) note = ' Choose a category to attach its checklist Excel.'; }
       else if (cat.id !== p.category_id) { Object.assign(patch, CK.fromCategory(cat, p.checklist)); note = ` Category ${cat.name}: its checklist Excel is attached.`; }
     }
-    await db.update('dev_projects', { id: p.id }, patch);
+    try { await db.update('dev_projects', { id: p.id }, patch); }
+    catch (e) { if (!('asana_url' in patch) || !/asana_url/.test(e.message)) throw e; delete patch.asana_url; await db.update('dev_projects', { id: p.id }, patch); note += ' Run supabase/dev-asana.sql in Supabase to save the Asana link.'; }
     const shared = activeInvs(await db.list('dev_invitations', { filters: { project_id: p.id } })).length;
     flash(res, 'ok', `Saved.${shared ? ` Suppliers still see v${p.current_version}: publish v${p.current_version + 1} when you are ready.` : ''}${note}`);
     res.redirect(`/admin/projects/${p.id}?tab=spec`);
