@@ -4271,3 +4271,5 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
 .cf-dlg .cf-acts{justify-content:flex-end}
 @media (max-width:600px){.cf-dlg .crm-form{grid-template-columns:1fr}}
 .cf-dlg .rp-top{padding:18px 24px 0}.cf-dlg form.crm-form{padding:14px 24px 22px}
+.cf-tt{position:relative;cursor:help;outline:none;text-decoration:underline dotted #c9c1b6;text-underline-offset:4px}.cf-tt .or-pc-card{font-weight:400}.cf-tt .or-pc-card .sub{word-break:break-word}
+.cf-ref{font-variant-numeric:tabular-nums;font-weight:600;color:#6c655c}

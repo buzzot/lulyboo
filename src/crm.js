@@ -64,7 +64,19 @@ async function completeRequestTasks(db, requestId) {
 
 // ── Telegram reminders
 const settingsRow = async (db) => (await db.list('settings', { limit: 1 }))[0] || null;
-const line = (i, names) => `• ${i.due_time ? i.due_time + ' ' : ''}<b>${tg.escapeHtml(names[i.supplier_id] || 'General')}</b> — ${tg.escapeHtml(i.title)} <i>(${tg.escapeHtml(i.type)})</i>`;
+/** What to show for a follow-up: "Follow up RFQ LB-1009: RFQ: Non-silicone Pet Feeding Mat" → "Non-silicone Pet Feeding Mat".
+ *  The RFQ number is kept for a hover / link (ref). Never returns an empty title. */
+function cleanTitle(t) {
+  const orig = String(t || '').trim(); let s = orig; let ref = (orig.match(/\bLB-\d{3,7}\b/) || [])[0] || null; let prev;
+  do { prev = s;
+    s = s.replace(/^(follow[\s-]*up|re|fwd?)\b\s*(on|:|-|–)?\s*/i, '')
+      .replace(/^(rfq|request|quote|quotation)\b\s*\[?(LB-\d{3,7})?\]?\s*(:|-|–)?\s*/i, '')
+      .replace(/^\[?LB-\d{3,7}\]?\s*(:|-|–)?\s*/i, '');
+  } while (s !== prev && s);
+  const out = s ? s[0].toUpperCase() + s.slice(1) : ref ? `RFQ ${ref}` : orig;
+  return { title: out, ref };
+}
+const line = (i, names) => `• ${i.due_time ? i.due_time + ' ' : ''}<b>${tg.escapeHtml(names[i.supplier_id] || 'General')}</b> — ${tg.escapeHtml(cleanTitle(i.title).title)} <i>(${tg.escapeHtml(i.type)})</i>`;
 
 async function supplierNames(db) { return Object.fromEntries((await db.list('suppliers', { select: 'id,name' })).map((s) => [s.id, s.name])); }
 
@@ -120,4 +132,4 @@ async function runReminders({ db, config, now = new Date() }) {
   return { sent };
 }
 
-module.exports = { digestHourLabel, TASK_TYPES, ACTIVITY_TYPE, tzOf, localNow, addDays, isDate, isTime, dayName, openItems, completeTask, completeRequestTasks, snoozeTask, runReminders, digestText, taskButtons, supplierNames, settingsRow, line };
+module.exports = { cleanTitle, digestHourLabel, TASK_TYPES, ACTIVITY_TYPE, tzOf, localNow, addDays, isDate, isTime, dayName, openItems, completeTask, completeRequestTasks, snoozeTask, runReminders, digestText, taskButtons, supplierNames, settingsRow, line };

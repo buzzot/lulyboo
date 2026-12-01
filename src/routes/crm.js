@@ -58,7 +58,7 @@ module.exports = function crmRoutes(router, { db, config }) {
     const snooze = (days, label) => html`<form method="post" action="/admin/crm/tasks/${i.id}/snooze" class="inline"><input type="hidden" name="back" value="${back}"><input type="hidden" name="days" value="${days}"><button class="link">${label}</button></form>`;
     return html`<li class="task ${tyClass(i.type)} ${late ? 'late' : ''}">
       <div class="t-main"><span class="date ${late ? 'late' : ''}">${C.dayName(i.due_date)}${i.due_time ? ' · ' + i.due_time : ''}</span>
-        <span class="tag ${tyClass(i.type)}">${i.type}</span> <b>${i.title}</b> · ${supplier}${reqId ? html` · <a class="t-req" href="/admin/requests/${reqId}">${refs[reqId] ? `Open ${refs[reqId]}` : 'Open request'} ›</a>` : ''}${i.notes ? html`<div class="sub">${i.notes}</div>` : ''}</div>
+        <span class="tag ${tyClass(i.type)}">${i.type}</span> <b title="${i.title}">${C.cleanTitle(i.title).title}</b> · ${supplier}${reqId ? html` · <a class="t-req" href="/admin/requests/${reqId}">${refs[reqId] ? `Open ${refs[reqId]}` : 'Open request'} ›</a>` : ''}${i.notes ? html`<div class="sub">${i.notes}</div>` : ''}</div>
       <div class="t-act">
         <form method="post" action="${doneUrl}" class="inline"><input type="hidden" name="back" value="${back}"><button class="link ok">✓ Done</button></form>
         ${i.kind === 'task' ? html`${snooze(1, '+1 day')}${snooze(7, '+1 week')}
@@ -126,14 +126,14 @@ module.exports = function crmRoutes(router, { db, config }) {
     const supCell = (i) => (i.supplier_id ? html`<span class="cf-sup" tabindex="0" data-popcard><a href="${`/admin/suppliers/${i.supplier_id}`}">${names[i.supplier_id] || 'Supplier'}</a><span class="or-pc-card"><b>${names[i.supplier_id] || 'Supplier'}</b><span>${openBySup[i.supplier_id] || 0} open follow-up${openBySup[i.supplier_id] === 1 ? '' : 's'}</span><a href="${qs({ supplier: i.supplier_id, view: '' })}">Show only this supplier</a><a href="${`/admin/suppliers/${i.supplier_id}`}">Open supplier →</a></span></span>` : html`<span class="cf-gen">General</span>`);
     const row = (i) => {
       const titleRef = (String(i.title || '') + ' ' + String(i.notes || '')).match(/\bLB-\d{3,7}\b/);
-      const reqId = i.request_id || (titleRef && refs[titleRef[0]]) || null;
+      const reqId = i.request_id || (titleRef && refs[titleRef[0]]) || null; const ct = C.cleanTitle(i.title);
       const doneUrl = i.kind === 'task' ? `/admin/crm/tasks/${i.id}/done` : `/admin/activities/${i.id}/done`;
       const hid = html`<input type="hidden" name="back" value="${back}">`;
       return html`<li class="${`cf-row ${tyClass(i.type)} ${i.due_date < today ? 'late' : ''}`}">
         ${when(i)}
         <span class="${`cf-ty ${tyClass(i.type)}`}" title="${i.type}" aria-label="${i.type}">${TY_ICON[i.type] || '•'}</span>
-        <div class="cf-main"><div class="cf-t">${i.title}${i.notes ? html` <span class="cf-note" tabindex="0" data-popcard aria-label="Notes">≡<span class="or-pc-card"><b>Notes</b><span class="cf-nt">${i.notes}</span></span></span>` : ''}</div>
-          <div class="cf-sub">${supCell(i)}<span class="cf-tyl">${i.type}</span>${reqId ? html`<a class="t-req" href="${`/admin/requests/${reqId}`}">${refs[reqId] ? `Open ${refs[reqId]}` : 'Open request'} ›</a>` : ''}${i.due_time && i.kind === 'task' ? html`<span title="Telegram ping">🔔 ${(REMIND.find(([v]) => v === i.remind_minutes) || [0, 'at the time'])[1].toLowerCase()}</span>` : ''}${i.kind === 'act' ? html`<span>from the supplier timeline</span>` : ''}</div></div>
+        <div class="cf-main"><div class="cf-t">${reqId || ct.ref ? html`<span class="cf-tt" tabindex="0" data-popcard>${ct.title}<span class="or-pc-card"><b>RFQ ${refs[reqId] || ct.ref}</b><span class="sub">${i.title}</span>${reqId ? html`<a href="${`/admin/requests/${reqId}`}">Open ${refs[reqId] || 'request'} →</a>` : ''}</span></span>` : ct.title}${i.notes ? html` <span class="cf-note" tabindex="0" data-popcard aria-label="Notes">≡<span class="or-pc-card"><b>Notes</b><span class="cf-nt">${i.notes}</span></span></span>` : ''}</div>
+          <div class="cf-sub">${supCell(i)}${i.type !== 'Follow-up' ? html`<span class="cf-tyl">${i.type}</span>` : ''}${reqId ? html`<a class="t-req cf-ref" href="${`/admin/requests/${reqId}`}">${refs[reqId] || 'RFQ'}</a>` : ''}${i.due_time && i.kind === 'task' ? html`<span title="Telegram ping">🔔 ${(REMIND.find(([v]) => v === i.remind_minutes) || [0, 'at the time'])[1].toLowerCase()}</span>` : ''}${i.kind === 'act' ? html`<span>from the supplier timeline</span>` : ''}</div></div>
         <div class="cf-act">
           <form method="post" action="${doneUrl}" class="inline">${hid}<button class="cf-done" title="Mark done" aria-label="${`Done: ${i.title}`}">✓</button></form>
           ${i.kind === 'task' ? html`<details class="dd cf-dd" data-dd><summary class="cf-btn" title="Snooze">Snooze ▾</summary><div class="dd-menu">${SNOOZE.map(([d, l]) => html`<form method="post" action="${`/admin/crm/tasks/${i.id}/snooze`}">${hid}<input type="hidden" name="days" value="${d}"><button>${l}<small>${fmtShort(C.addDays(i.due_date < today ? today : i.due_date, d))}</small></button></form>`)}</div></details>
@@ -234,7 +234,7 @@ module.exports = function crmRoutes(router, { db, config }) {
     const holEv = holidays.flatMap((h) => H.events(h).map((e) => ({ ...e, h })));
     const holOn = (date) => holEv.filter((e) => e.from <= date && e.to >= date);
     const entries = []; // {date, time, kind: 'open'|'done'|'log', ...}
-    for (const x of tasks) if (x.due_date <= gridEnd) entries.push({ date: x.due_date, time: x.due_time, state: x.done ? 'done' : 'open', raw: { kind: 'task', ...x }, label: x.title, type: x.type, supplier_id: x.supplier_id });
+    for (const x of tasks) if (x.due_date <= gridEnd) entries.push({ date: x.due_date, time: x.due_time, state: x.done ? 'done' : 'open', raw: { kind: 'task', ...x }, label: C.cleanTitle(x.title).title, type: x.type, supplier_id: x.supplier_id });
     for (const a of legacy) if (a.follow_up_date <= gridEnd) entries.push({ date: a.follow_up_date, state: 'open', raw: { kind: 'act', id: a.id, supplier_id: a.supplier_id, title: a.summary, type: 'Follow-up', due_date: a.follow_up_date, due_time: null }, label: a.summary, type: 'Follow-up', supplier_id: a.supplier_id });
     for (const a of acts) if (a.activity_date <= gridEnd && !(a.summary || '').startsWith('Done: ')) entries.push({ date: a.activity_date, state: 'log', label: a.summary, type: a.type, supplier_id: a.supplier_id });
     const byDate = new Map();

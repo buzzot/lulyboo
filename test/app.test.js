@@ -6490,3 +6490,21 @@ test('follow-ups list: tiles filter by view, type chips, search, move all overdu
   pg = (await req(base, 'GET', '/admin/crm', { cookie })).text;
   assert.match(pg, /<b>0<\/b><span>overdue<\/span>/); assert.match(pg, /<b>2<\/b><span>due today<\/span>/);
 });
+
+test('follow-ups: RFQ follow-up titles shown clean ("Follow up RFQ LB-…: RFQ: …" → the subject), RFQ number on hover', async (t) => {
+  const C = require('../src/crm');
+  assert.deepEqual(C.cleanTitle('Follow up RFQ LB-1009: RFQ: Non-silicone Pet Feeding Mat (~40x60cm, cotton + rubber)'), { title: 'Non-silicone Pet Feeding Mat (~40x60cm, cotton + rubber)', ref: 'LB-1009' });
+  assert.equal(C.cleanTitle('Follow up RFQ LB-1009: RFQ').title, 'RFQ LB-1009');
+  assert.equal(C.cleanTitle('Chase sample tracking number').title, 'Chase sample tracking number');
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const s = await db.insert('suppliers', { name: 'Pet Co' });
+  const r = await db.insert('info_requests', { ref: 'LB-1009', supplier_id: s.id, subject: 'RFQ: Non-silicone Pet Feeding Mat', kind: 'rfq' });
+  await db.insert('crm_tasks', { done: false, supplier_id: s.id, request_id: r.id, type: 'Follow-up', title: 'Follow up RFQ LB-1009: RFQ: Non-silicone Pet Feeding Mat (~40x60cm, cotton + rubber)', due_date: C.localNow().date });
+  const pg = (await req(base, 'GET', '/admin/crm', { cookie })).text;
+  assert.match(pg, /data-popcard>Non-silicone Pet Feeding Mat \(~40x60cm, cotton \+ rubber\)<span class="or-pc-card"><b>RFQ LB-1009<\/b>/);
+  assert.match(pg, new RegExp(`href="/admin/requests/${r.id}">Open LB-1009 →`));
+  assert.doesNotMatch(pg, /<span class="cf-tyl">Follow-up<\/span>/);
+});
