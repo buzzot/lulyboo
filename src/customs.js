@@ -62,9 +62,10 @@ const TOOL = {
             rate: { type: 'string', description: 'Rate of the main HTS number as printed, e.g. "6.3%" or "FREE"' },
             duty: { type: 'number', description: 'Duty USD of the main HTS number' },
             extras: { type: 'array', description: 'Additional chapter 99 numbers on the line (9903.xx.xx)', items: { type: 'object', properties: { code: { type: 'string' }, label: { type: 'string', description: 'The text above it, e.g. "ARTICLE OF CHINA, US NTE 20(F)"' }, rate: { type: 'string' }, amount: { type: 'number' } }, required: ['code'] } },
-            gross_kg: { type: 'number' },
-            qty: { type: 'number', description: 'Net quantity in HTSUS units (box 35)' },
-            qty_unit: { type: 'string', description: 'e.g. NO (pieces), KG, DOZ' },
+            gross_kg: { type: 'number', description: 'Box 34A Gross weight — the KG figure printed on the HTS line right after the main HTS number (e.g. "3926.90.9989  732 KG" → 732)' },
+            qty: { type: 'number', description: 'Box 35 Net quantity in HTSUS units — the FIRST figure in that column with its unit, usually pieces (e.g. "3,540.00 NO" → 3540). A second KG figure under it is net weight: put it in net_kg, never here' },
+            qty_unit: { type: 'string', description: 'Unit of qty as printed: NO (pieces), DOZ, KG …' },
+            net_kg: { type: 'number', description: 'Second figure of box 35 when it is in KG (e.g. "672.60 KG")' },
             value: { type: 'number', description: 'Entered value USD (box 36A)' },
             charges: { type: 'number', description: 'Box 36B charges (CHGS), USD' },
             mpf: { type: 'number' }, hmf: { type: 'number' },
@@ -131,7 +132,7 @@ function normalize(r) {
     return {
       no: String(l.line_no || String(i + 1).padStart(3, '0')), description: String(l.description || '').slice(0, 200), hts: fmtHts(l.hts),
       rate: rateOf(l.rate), rate_text: String(l.rate || ''), base_duty: base, extras, duty,
-      qty: num(l.qty), unit: String(l.qty_unit || '').toUpperCase().slice(0, 8), kg: num(l.gross_kg), value: num(l.value), charges: num(l.charges),
+      qty: num(l.qty), unit: String(l.qty_unit || '').toUpperCase().slice(0, 8), kg: num(l.gross_kg), net_kg: num(l.net_kg), value: num(l.value), charges: num(l.charges),
       mpf: num(l.mpf), hmf: num(l.hmf), invoice: l.invoice_no ? String(l.invoice_no) : null,
       codes: [...new Set((Array.isArray(l.product_codes) ? l.product_codes : []).map((x) => String(x).trim()).filter(Boolean))].slice(0, 10),
       pos: [...new Set((Array.isArray(l.pos) ? l.pos : []).map((x) => String(x).trim()).filter(Boolean))].slice(0, 10),
@@ -264,7 +265,20 @@ async function variants(db, lines, containerId) {
 }
 
 /** Split a 7501 line's value, duty and fees between its products: by PO value, else by quantity, else equally. */
+/** The 7501 quantity vs weight, checked with the packing list / PO pieces: a line read as "732 kg / gross 3,540" whose
+ *  products add up to 3,540 pcs is 3,540 pcs with 732 kg gross. Returns true when something was corrected. */
+function fixUnits(ln, found) {
+  const qs = (found || []).map((f) => num(f.qty)); if (!qs.length || qs.some((q) => !(q > 0))) return false;
+  const want = qs.reduce((a, q) => a + q, 0); const near = (a, b) => a > 0 && b > 0 && Math.abs(a - b) / b <= 0.03;
+  const pcs = /^(NO|PCS?|EA|U|UNITS?)$/i.test(String(ln.unit || '').trim());
+  if (pcs || near(ln.qty, want) && pcs) return false;
+  if (near(ln.kg, want) && !near(ln.qty, want)) { const w = ln.qty; ln.qty = ln.kg; ln.kg = w; ln.unit = 'NO'; ln.qty_fixed = 'swapped with the gross weight — matches the packing list'; return true; }
+  if (near(ln.qty, want)) { ln.unit = 'NO'; ln.qty_fixed = 'pieces — matches the packing list'; return true; }
+  return false;
+}
+
 function allocate(ln, found) {
+    fixUnits(ln, found);
     const w = found.map((f) => (f.unit_price && f.qty ? f.unit_price * f.qty : null));
     const useW = w.every((x) => x > 0) ? w : found.map((f) => f.qty || null).every((x) => x > 0) ? found.map((f) => f.qty) : found.map(() => 1);
     const tot = useW.reduce((a, x) => a + x, 0) || 1;
@@ -531,4 +545,4 @@ async function setContainer(db, e, containerId) {
   return c;
 }
 
-module.exports = { matchContainer, blSame, relink, setContainer, removeEntry, setPaid, brokerDraft, TOOL, HTS_TOOL, read, normalize, link, allocate, variants, checks, reviewHts, createEntry, save, confirmHts, lineRate, fmtHts, digits, customsAddress, missingTable };
+module.exports = { fixUnits, matchContainer, blSame, relink, setContainer, removeEntry, setPaid, brokerDraft, TOOL, HTS_TOOL, read, normalize, link, allocate, variants, checks, reviewHts, createEntry, save, confirmHts, lineRate, fmtHts, digits, customsAddress, missingTable };

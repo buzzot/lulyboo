@@ -6670,3 +6670,31 @@ test('shipment documents: "CI + PL" with a PL file and an INVOICE file files the
   await req(base, 'POST', `/admin/orders/shipments/${c.id}/doc/kind`, { cookie, form: { ref: one.id, to: 'Packing list' } });
   assert.equal((await db.get('plan_files', one.id)).kind, 'Packing list');
 });
+
+test('customs 7501: quantity and gross weight swapped by the reader are fixed with the packing list', async (t) => {
+  const CU = require('../src/customs');
+  // read as "732 KG" with gross "3,540" — the PO says 3,540 pcs
+  const a = { qty: 732, unit: 'KG', kg: 3540, value: 2124 };
+  assert.equal(CU.fixUnits(a, [{ qty: 3540 }]), true);
+  assert.deepEqual([a.qty, a.unit, a.kg], [3540, 'NO', 732]);
+  // read as "3,540 KG" — pieces with the wrong unit
+  const b = { qty: 3540, unit: 'KG', kg: 732 };
+  assert.equal(CU.fixUnits(b, [{ qty: 1770 }, { qty: 1770 }]), true); assert.equal(b.unit, 'NO');
+  // a real weight-based line stays as it is
+  const c = { qty: 500, unit: 'KG', kg: 520 };
+  assert.equal(CU.fixUnits(c, [{ qty: 3000 }]), false); assert.equal(c.unit, 'KG');
+  // pieces already: untouched
+  const d = { qty: 3540, unit: 'NO', kg: 732 };
+  assert.equal(CU.fixUnits(d, [{ qty: 3540 }]), false);
+
+  // an entry already saved with the swap is corrected when its review opens
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const e = await db.insert('customs_entries', { entry_no: '9T2-1', status: 'pending', facts: {}, files: [], pos: [], hbls: [],
+    lines: [{ no: '002', description: 'OTH.PLSTIC MAT', hts: '3926.90.9989', qty: 732, unit: 'KG', kg: 3540, value: 2124, duty: 537.37, extras: [], products: [{ code: 'WTF 001', name: 'Water Teether - Fruits', qty: 3540 }] }] });
+  const v = JSON.parse((await req(base, 'GET', `/admin/logistics/customs/${e.id}/view`, { cookie })).text).view;
+  assert.equal(v.lines[0].qty, 3540); assert.equal(v.lines[0].unit, 'NO'); assert.equal(v.lines[0].kg, 732); assert.equal(v.lines[0].value_pc, 0.6);
+  assert.equal((await db.get('customs_entries', e.id)).lines[0].qty, 3540);
+});

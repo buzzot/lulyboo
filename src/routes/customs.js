@@ -44,6 +44,7 @@ async function viewOf(db, e) {
   let cname = null;
   if (c) cname = require('../shipname').shipName(c);
   const f = e.facts || {};
+  if ((e.lines || []).some((l) => CU.fixUnits(l, (l.products || []).map((p) => ({ qty: p.qty }))))) await db.update('customs_entries', { id: e.id }, { lines: e.lines }).catch(() => null);
   const lines = (e.lines || []).map((l) => ({ ...l, rate_total: CU.lineRate(l), value_pc: l.value && l.qty ? Math.round((l.value / l.qty) * 100) / 100 : null }));
   const suggestions = lines.filter((l) => l.suggestion && l.suggestion.verdict === 'suggest' && l.suggestion.hts).length;
   // products: linked (by SKU / confirmed / by hand), suggested by name (to confirm), not found; declared HTS ≠ product file
