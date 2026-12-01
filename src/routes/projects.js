@@ -257,8 +257,8 @@ module.exports = function projectRoutes(router, { db, config }) {
   // ═════════════════════════ ADMIN ═════════════════════════
   router.get('/admin/projects', G(async (req, res) => {
     const [projects, invs, quotes, miles, suppliers, cats] = await Promise.all([db.list('dev_projects', { order: 'created_at.desc' }), db.list('dev_invitations'), db.list('dev_quotes'), db.list('dev_milestones', { filters: { done_at: null } }), db.list('suppliers', { select: 'id,name' }), db.list('categories', { order: 'sort.asc,name.asc' })]);
-    const q = String(req.query.q || '').toLowerCase(); const st = req.query.status || '';
-    const shown = projects.filter((p) => (!st || p.status === st) && (!q || `${p.ref} ${p.name} ${p.category || ''}`.toLowerCase().includes(q)));
+    const q = String(req.query.q || '').toLowerCase(); const st = req.query.status || ''; const ct = req.query.category || '';
+    const shown = projects.filter((p) => (!st || p.status === st) && (!ct || (ct === '-' ? !p.category : p.category === ct)) && (!q || `${p.ref} ${p.name} ${p.category || ''}`.toLowerCase().includes(q)));
     // a picture per project: the first photo / image file (the controlling one first), shown small with a big preview on hover
     const pics = {}; for (const f of (await db.list('dev_files', { order: 'created_at.asc' }).catch(() => [])).filter((x) => THUMB_OK.test(x.name))) {
       const k = f.project_id; const score = (x) => (x.kind === 'image' ? 2 : 0) + (x.controlling ? 1 : 0); if (!pics[k] || score(f) > score(pics[k])) pics[k] = f; }
@@ -272,10 +272,11 @@ module.exports = function projectRoutes(router, { db, config }) {
     res.html(page({
       title: 'Development projects', nav: adminNav('projects'), flash: takeFlash(req, res), wide: true,
       body: html`<div class="head-row"><div><h1>Development projects</h1><p class="muted small">Create a product, send the spec to several suppliers, follow their questions and quotes.</p></div><a class="btn" href="/admin/projects/new">+ New project</a></div>
-      <form class="filters" method="get"><input type="search" name="q" placeholder="Search projects" value="${req.query.q || ''}"><select name="status"><option value="">All statuses</option>${P.PROJECT_STATUSES.map((s) => html`<option ${st === s ? raw('selected') : ''}>${s}</option>`)}</select><button class="btn small">Filter</button></form>
-      ${shown.length ? html`<div class="table-wrap"><table class="list dp-table"><thead><tr><th>Project</th><th>Status</th><th>Suppliers</th><th>Quotes</th><th>Next milestone</th></tr></thead><tbody>
+      <form class="filters" method="get"><input type="search" name="q" placeholder="Search projects" value="${req.query.q || ''}">${ddSel('category', ct, [['', 'All categories'], ...[...new Set([...cats.map((c) => c.name), ...projects.map((x) => x.category).filter(Boolean)])].filter((c) => c === ct || projects.some((x) => x.category === c)).map((c) => [c, `${c} · ${projects.filter((x) => x.category === c).length}`]), ...(projects.some((x) => !x.category) ? [['-', 'No category']] : [])], { cls: 'dp-fdd' })}${ddSel('status', st, [['', 'All statuses'], ...P.PROJECT_STATUSES.map((x) => [x, x])], { cls: 'dp-fdd' })}<button class="btn small">Filter</button></form>
+      ${shown.length ? html`<div class="table-wrap"><table class="list dp-table"><thead><tr><th>Project</th><th>Category</th><th>Status</th><th>Suppliers</th><th>Quotes</th><th>Next milestone</th></tr></thead><tbody>
         ${shown.map((p) => { const pi = invs.filter((i) => i.project_id === p.id); const quoted = pi.filter((i) => quotes.some((x) => x.invitation_id === i.id)).length; const nm = miles.filter((x) => x.project_id === p.id && x.due_date).sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
-          return html`<tr><td><div class="dp-cell">${pic(p)}<div><a class="sp-name" href="/admin/projects/${p.id}">${p.name}</a>${asanaBtn(p)}<div class="sub">${p.ref}${p.category ? ` · ${p.category}` : ''} · spec v${p.current_version}</div></div></div></td>
+          return html`<tr><td><div class="dp-cell">${pic(p)}<div><a class="sp-name" href="/admin/projects/${p.id}">${p.name}</a>${asanaBtn(p)}<div class="sub">${p.ref} · spec v${p.current_version}</div></div></div></td>
+          <td>${p.category ? html`<a class="dp-cat" href="${`/admin/projects?category=${encodeURIComponent(p.category)}`}" title="${`Only ${p.category} projects`}">${p.category}</a>` : html`<span class="dp-cat none">No category</span>`}</td>
           <td><span class="pill ${p.status === 'Completed' ? 's-selected' : p.status === 'Draft' ? '' : 's-reviewing'}">${p.status}</span></td>
           <td>${pi.length ? html`${pi.length} invited${pi.some((i) => i.status === 'Questions') ? html`<div class="sub neg">${pi.filter((i) => i.status === 'Questions').length} with questions</div>` : ''}` : html`<span class="none">—</span>`}</td>
           <td>${pi.length ? `${quoted} of ${pi.length}` : html`<span class="none">—</span>`}</td>

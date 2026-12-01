@@ -6571,3 +6571,18 @@ test('samples ↔ development thread: a sample for the project + supplier shows 
   th = (await req(base, 'GET', `/admin/projects/${p.id}/suppliers/${inv.id}`, { cookie })).text;
   assert.match(th, new RegExp(made.ref));
 });
+
+test('development list: category column (click to filter) and category filter', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  await db.insert('dev_projects', { ref: 'DP-1012', name: 'Sponge bather', category: 'Bath', status: 'Draft', current_version: 1, extra_fields: [] });
+  await db.insert('dev_projects', { ref: 'DP-1011', name: 'Cat headphone', category: null, status: 'Draft', current_version: 1, extra_fields: [] });
+  let pg = (await req(base, 'GET', '/admin/projects', { cookie })).text;
+  assert.match(pg, /<th>Category<\/th>/); assert.match(pg, /class="dp-cat" href="\/admin\/projects\?category=Bath"[^>]*>Bath<\/a>/); assert.match(pg, /dp-cat none">No category/);
+  pg = (await req(base, 'GET', '/admin/projects?category=Bath', { cookie })).text;
+  assert.match(pg, /Sponge bather/); assert.doesNotMatch(pg, /Cat headphone/);
+  pg = (await req(base, 'GET', '/admin/projects?category=-', { cookie })).text;
+  assert.match(pg, /Cat headphone/); assert.doesNotMatch(pg, /Sponge bather/);
+});
