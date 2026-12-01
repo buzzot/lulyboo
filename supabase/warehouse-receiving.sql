@@ -9,6 +9,7 @@ create table if not exists public.wh_receipts (
   title         text,
   status        text not null default 'unloading',   -- unloading | submitted | reviewed
   seal_no       text,
+  seal_off      boolean not null default false,       -- seal read at arrival differs from the shipping documents
   arrival       jsonb not null default '{}',          -- { container: [photos], papers: [photos], at, by }
   lines         jsonb not null default '[]',          -- [{ id (PO line), po, sku, name, expected, pallets: [{ n, ctns, loose, photo, at, by }], note, photos }]
   report        jsonb,                                -- { at, by, note, expected, got, pallets, diffs: [...] }
@@ -22,3 +23,7 @@ create table if not exists public.wh_receipts (
 );
 create index if not exists wh_receipts_container_idx on public.wh_receipts (container_id);
 alter table public.wh_receipts enable row level security;
+
+
+-- Added later (safe to run again on an existing table)
+alter table public.wh_receipts add column if not exists seal_off boolean not null default false;

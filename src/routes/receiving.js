@@ -40,7 +40,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     return x;
   }
   const docChips = (x) => html`<span class="wr-docs">${WH.DOCS.map(([k, s]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}" title="${`${k}: ${WH.DOC_INFO[k]}`}">${x.docs[k].length ? '✓ ' : ''}${s}</span>`)}</span>`;
-  const snap = (name, label, sub, multiple = true) => html`<label class="wr-snap" data-snap><input type="file" name="${name}" accept="image/*" capture="environment" ${multiple ? raw('multiple') : ''}><span class="wr-cam" aria-hidden="true">📷</span><b>${label}</b><span class="sub">${sub}</span><span class="wr-thumbs" data-snap-thumbs></span></label>`;
+  const snap = (name, label, sub, multiple = true, req = false) => html`<label class="wr-snap" data-snap ${req ? raw('data-snap-req') : ''}><input type="file" name="${name}" accept="image/*" capture="environment" ${multiple ? raw('multiple') : ''}><span class="wr-cam" aria-hidden="true">📷</span><b>${label}</b><span class="sub">${sub}</span><span class="wr-thumbs" data-snap-thumbs></span>${multiple ? html`<span class="wr-more" data-snap-more hidden>+ Tap to add more</span>` : ''}</label>`;
   const photo = (rid, f, cls = '') => (f ? html`<a class="wr-ph ${cls}" href="${`${B}/photo/${rid}?path=${encodeURIComponent(f.path)}`}" target="_blank" rel="noopener"><img src="${`${B}/photo/${rid}?path=${encodeURIComponent(f.path)}`}" alt="${f.name}" loading="lazy"></a>` : '');
 
   // ── list ───────────────────────────────────────────────────────────────────
@@ -79,18 +79,18 @@ module.exports = function receivingRoutes(router, { db, config }) {
       return wpage(req, res, { title: 'Receive', back: B, wide: true, body: html`${head}
         <ol class="wr-steps"><li class="on">Arrival photos</li><li>Unload &amp; count</li><li>Check &amp; submit</li></ol>
         <form method="post" action="${`${B}/${x.r.c.id}/start`}" enctype="multipart/form-data" class="wr-form wr-arr" data-busy>
-          <div class="wr-arr-ph">${snap('container', 'Container', 'Doors closed: number + seal. Then doors open.')}
-          ${snap('papers', "Driver's papers", 'Delivery receipt / DO — every page')}</div>
+          <div class="wr-arr-ph">${snap('container', 'Container', 'Doors closed: number + seal. Then doors open. At least 1.', true, true)}
+          ${snap('papers', "Driver's papers", 'Delivery receipt / DO — every page. At least 1.', true, true)}</div>
           <div class="wr-arr-side">
             <div class="wr-check"><b>Before you sign the driver's receipt</b><ul>
               <li>Container number is <b>${x.r.c.container_no || '—'}</b></li>
               <li>Seal is intact${es ? html` and reads <b>${es}</b>` : ''}</li>
               <li>No damage to the doors or cargo you can see — photograph anything</li>
               <li>Write the arrival time on their receipt</li></ul></div>
-            <div class="wr-g2"><label class="wr-fld">Seal number <span class="sub">${es ? `should be ${es}` : 'optional'}</span><input name="seal" autocomplete="off" placeholder="${es || 'e.g. HLK5526695'}"></label>
-            <label class="wr-fld">Arrived at<input name="arrived" type="time" value="${nowT}"></label></div>
+            <div class="wr-g2"><label class="wr-fld"><span class="wr-fl">Seal number <span class="sub">${es ? `should be ${es}` : 'optional'}</span></span><input name="seal" autocomplete="off" placeholder="${es || 'e.g. HLK5526695'}"></label>
+            <label class="wr-fld"><span class="wr-fl">Arrived at</span><input name="arrived" type="time" value="${nowT}"></label></div>
             <div class="wr-expect"><b>${fmtN(x.r.cartons)} cartons</b> on the packing list · ${x.r.lines.length} item${x.r.lines.length === 1 ? '' : 's'}</div>
-            <button class="btn wr-big">Start unloading</button></div></form>` });
+            <p class="wr-need" data-snap-need role="status"></p><button class="btn wr-big" data-snap-go>Start unloading</button></div></form>` });
     }
     const s = RV.summary(rc);
     if (rc.status !== 'unloading') {

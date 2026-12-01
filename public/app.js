@@ -3375,15 +3375,38 @@
 
 // Receiving: photo tiles show thumbnails of what was taken; quick carton chips fill the number
 (function () {
+  // each tap adds photos (phones take one at a time); × removes one; the form waits until every required tile has one
+  function render(tile) {
+    var inp = tile.querySelector('input[type=file]'), box = tile.querySelector('[data-snap-thumbs]'), keep = inp._keep || [];
+    if (box) { box.innerHTML = ''; keep.forEach(function (f, i) {
+      var w = document.createElement('span'); w.className = 'wr-th';
+      if (/^image\//.test(f.type)) { var img = document.createElement('img'); img.alt = f.name; img.src = URL.createObjectURL(f); w.appendChild(img); } else { w.textContent = f.name; }
+      var x = document.createElement('button'); x.type = 'button'; x.className = 'wr-thx'; x.setAttribute('data-snap-rm', i); x.setAttribute('aria-label', 'Remove photo'); x.textContent = '×'; w.appendChild(x); box.appendChild(w);
+    }); }
+    tile.classList.toggle('has', keep.length > 0);
+    var b = tile.querySelector('b'); if (b) { if (!b.getAttribute('data-l')) b.setAttribute('data-l', b.textContent); b.textContent = b.getAttribute('data-l') + (keep.length ? ' · ' + keep.length + ' photo' + (keep.length > 1 ? 's' : '') : ''); }
+    var more = tile.querySelector('[data-snap-more]'); if (more) more.hidden = !keep.length;
+    try { var dt = new DataTransfer(); keep.forEach(function (f) { dt.items.add(f); }); inp.files = dt.files; } catch (err) { /* old browser: keeps the last pick */ }
+    gate(tile.closest('form'));
+  }
+  function gate(form) {
+    if (!form) return; var req = form.querySelectorAll('[data-snap-req]'); if (!req.length) return;
+    var miss = Array.prototype.filter.call(req, function (t) { var i = t.querySelector('input[type=file]'); return !(i._keep || []).length && !(i.files && i.files.length); });
+    var btn = form.querySelector('[data-snap-go]'); if (btn) { btn.disabled = miss.length > 0; var n = form.querySelector('[data-snap-need]'); if (n) n.textContent = miss.length ? 'Add at least one photo of ' + miss.map(function (t) { return (t.querySelector('b').getAttribute('data-l') || t.querySelector('b').textContent).toLowerCase(); }).join(' and ') : ''; }
+  }
   document.addEventListener('change', function (e) {
-    var inp = e.target; if (!inp.closest) return; var tile = inp.closest('[data-snap]'); if (!tile || inp.type !== 'file') return;
-    var box = tile.querySelector('[data-snap-thumbs]'); if (!box) return; box.innerHTML = '';
-    Array.prototype.slice.call(inp.files || [], 0, 8).forEach(function (f) {
-      if (!/^image\//.test(f.type)) return; var img = document.createElement('img'); img.alt = f.name; img.src = URL.createObjectURL(f); box.appendChild(img);
-    });
-    tile.classList.toggle('has', !!(inp.files && inp.files.length));
-    var b = tile.querySelector('b'); if (b && inp.files && inp.files.length) { if (!b.getAttribute('data-l')) b.setAttribute('data-l', b.textContent); b.textContent = b.getAttribute('data-l') + ' · ' + inp.files.length + ' photo' + (inp.files.length > 1 ? 's' : ''); }
+    var inp = e.target; if (!inp.closest || inp.type !== 'file') return; var tile = inp.closest('[data-snap]'); if (!tile) return;
+    var keep = inp._keep || [];
+    Array.prototype.forEach.call(inp.files || [], function (f) { if (!keep.some(function (k) { return k.name === f.name && k.size === f.size && k.lastModified === f.lastModified; })) keep.push(f); });
+    inp._keep = keep.slice(0, 12); render(tile);
   });
+  document.addEventListener('click', function (e) {
+    var x = e.target.closest && e.target.closest('[data-snap-rm]'); if (!x) return;
+    e.preventDefault(); e.stopPropagation();
+    var tile = x.closest('[data-snap]'), inp = tile.querySelector('input[type=file]');
+    (inp._keep || []).splice(Number(x.getAttribute('data-snap-rm')), 1); render(tile);
+  }, true);
+  document.querySelectorAll('[data-snap-req]').forEach(function (t) { gate(t.closest('form')); });
   document.addEventListener('click', function (e) {
     var c = e.target.closest && e.target.closest('[data-wr-set]'); if (!c) return;
     var f = c.closest('form'); var n = f && f.querySelector('[data-wr-num]'); if (n) { n.value = c.getAttribute('data-wr-set'); n.focus(); }
