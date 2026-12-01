@@ -6622,3 +6622,25 @@ test('users: warehouse account without email — temp password required, sign in
   await req(base, 'POST', `/admin/users/${u.id}/signout`, { cookie });
   assert.equal((await db.get('staff_users', u.id)).session_version, u2.session_version + 1);
 });
+
+test('record-only shipment: a PO added to the portal after the record was saved links on the next view', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const y = await db.insert('suppliers', { name: 'YangXing Toys' }); const z = await db.insert('suppliers', { name: 'Ningbo Coooko' });
+  await db.insert('plan_orders', { supplier_id: y.id, po: '610000', sku: 'A', product: 'A', qty: 100 });
+  // saved when only 610000 was in the portal
+  const c = await db.insert('plan_containers', { port: 'CNYTN', box: '40HQ', status: 'arrived', record_only: true, created_at: '2026-11-01T00:00:00Z',
+    fwd: { carrier: 'ONE', vessel: 'ONE FORWARD', voyage: '011E', mbl_no: 'ONEYSZPGX1565502', atd: '2026-11-04', ata: '2026-11-21' },
+    record: { name: 'YN0009', pos: [{ sid: y.id, po: '610000' }], pos_text: ['610000', '310002'] } });
+  let pg = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.match(pg, /310002 <span class="sub">not in the portal/);
+  // PO 310002 is entered later (e.g. booked in the same container)
+  await db.insert('plan_orders', { supplier_id: z.id, po: 'PO 310002', sku: 'B', product: 'B', qty: 200 });
+  pg = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.doesNotMatch(pg, /not in the portal/);
+  assert.match(pg, new RegExp(`href="/admin/orders/view\\?supplier=${z.id}&po=310002">310002</a> <span class="sub">Ningbo Coooko`));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual((await db.get('plan_containers', c.id)).record.pos.map((p) => p.po), ['610000', '310002']);   // link kept
+});

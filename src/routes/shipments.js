@@ -46,7 +46,14 @@ async function load(db) {
   for (const c of all) {
     const f = c.fwd || {};
     if (c.record_only) {   // record-only: numbers kept, nothing tracked
-      const rec = c.record || {};
+      let rec = c.record || {};
+      // POs typed on the record are matched again: one entered in the portal after the record was saved now links
+      const known = new Set((rec.pos || []).map((p) => PL.normPo(p.po)));
+      const late = (rec.pos_text || []).map(PL.normPo).filter((po) => po && !known.has(po)).map((po) => ({ po, l: lines.find((x) => PL.normPo(x.po) === po) })).filter((x) => x.l);
+      if (late.length) {
+        rec = { ...rec, pos: [...(rec.pos || []), ...late.map((x) => ({ sid: x.l.supplier_id, po: x.po }))] }; c.record = rec;
+        db.update('plan_containers', { id: c.id }, { record: rec }).catch(() => null);   // keep the link
+      }
       const ce = entries.filter((e) => e.container_id === c.id);
       const saved = ce.filter((e) => e.status === 'saved');
       const duty = saved.length ? saved.reduce((a, e) => a + (Number(e.duty) || 0), 0) : rec.duty ?? null;
@@ -306,7 +313,7 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const srcChip = (k) => (rec.src || {})[k] ? html` <span class="rd-src" title="${`From ${rec.src[k]}`}">${((n) => (n.length <= 14 ? n : (n.split(/[\s_]+/).find((w) => /\d/.test(w) && w.length > 2) || n).slice(0, 16)))(String(rec.src[k]).replace(/\.[a-z0-9]+$/i, ''))}</span>` : '';
     const hint = (k) => { const s = sug.items.find((x) => x.key === k && !x.differs); return s ? `found ${s.found} ↓` : null; };
     const v = { name: rec.name || '', entry_no: rec.entry_no || '', atd: day(f.atd) || '', ata: day(f.ata) || '', duty: rec.duty ?? '', fees: rec.fees ?? '', freight: rec.freight ?? '', pos: (rec.pos_text || rec.pos?.map((p) => p.po) || []).join(', '), notes: rec.notes || '' };
-    const unknown = (rec.pos_text || []).filter((p) => !(rec.pos || []).some((x) => x.po === p));
+    const unknown = (rec.pos_text || []).filter((p) => !(rec.pos || []).some((x) => PL.normPo(x.po) === PL.normPo(p)));
     return page({
       title: r.title, nav: adminNav('shipments'), flash: takeFlash(req, res), wide: true, req,
       body: html`<p class="crumbs"><a href="${BASE}?view=records">Shipments · Records</a></p>
