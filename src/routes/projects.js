@@ -262,6 +262,10 @@ module.exports = function projectRoutes(router, { db, config }) {
     // a picture per project: the first photo / image file (the controlling one first), shown small with a big preview on hover
     const pics = {}; for (const f of (await db.list('dev_files', { order: 'created_at.asc' }).catch(() => [])).filter((x) => THUMB_OK.test(x.name))) {
       const k = f.project_id; const score = (x) => (x.kind === 'image' ? 2 : 0) + (x.controlling ? 1 : 0); if (!pics[k] || score(f) > score(pics[k])) pics[k] = f; }
+    // Asana: open the linked project, or paste a link right here
+    const asanaBtn = (p) => (p.asana_url
+      ? html`<a class="dp-as on" href="${p.asana_url}" target="_blank" rel="noopener" title="Open in Asana" aria-label="${`Open ${p.name} in Asana`}">${icon('link', 13)}</a>`
+      : html`<details class="dd dp-as-dd" data-dd><summary class="dp-as" title="Link an Asana project" aria-label="${`Link ${p.name} to an Asana project`}">${icon('link', 13)}</summary><div class="dd-menu dp-asm"><form method="post" action="${`/admin/projects/${p.id}/asana`}"><input type="hidden" name="back" value="${req.originalUrl || req.url}"><span class="dp-asm-h">Asana project link</span><input type="url" name="asana_url" required placeholder="https://app.asana.com/…" autocomplete="off"><button class="btn small">Link</button></form></div></details>`);
     const pic = (p) => { const f = pics[p.id]; if (!f) return html`<span class="dp-pic none" aria-hidden="true">${icon('package', 18)}</span>`;
       const src = `/admin/dev-files/${f.id}?inline=1`;
       return html`<span class="dp-pic" tabindex="0" data-popcard data-wide aria-label="${`Picture of ${p.name}`}"><img src="${src}" alt="" loading="lazy"><span class="or-pc-card dp-pc"><img src="${src}" alt="${p.name}" loading="lazy"><b>${p.name}</b><span class="sub">${f.label || f.name}</span></span></span>`; };
@@ -271,7 +275,7 @@ module.exports = function projectRoutes(router, { db, config }) {
       <form class="filters" method="get"><input type="search" name="q" placeholder="Search projects" value="${req.query.q || ''}"><select name="status"><option value="">All statuses</option>${P.PROJECT_STATUSES.map((s) => html`<option ${st === s ? raw('selected') : ''}>${s}</option>`)}</select><button class="btn small">Filter</button></form>
       ${shown.length ? html`<div class="table-wrap"><table class="list dp-table"><thead><tr><th>Project</th><th>Status</th><th>Suppliers</th><th>Quotes</th><th>Next milestone</th></tr></thead><tbody>
         ${shown.map((p) => { const pi = invs.filter((i) => i.project_id === p.id); const quoted = pi.filter((i) => quotes.some((x) => x.invitation_id === i.id)).length; const nm = miles.filter((x) => x.project_id === p.id && x.due_date).sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
-          return html`<tr><td><div class="dp-cell">${pic(p)}<div><a class="sp-name" href="/admin/projects/${p.id}">${p.name}</a><div class="sub">${p.ref}${p.category ? ` · ${p.category}` : ''} · spec v${p.current_version}</div></div></div></td>
+          return html`<tr><td><div class="dp-cell">${pic(p)}<div><a class="sp-name" href="/admin/projects/${p.id}">${p.name}</a>${asanaBtn(p)}<div class="sub">${p.ref}${p.category ? ` · ${p.category}` : ''} · spec v${p.current_version}</div></div></div></td>
           <td><span class="pill ${p.status === 'Completed' ? 's-selected' : p.status === 'Draft' ? '' : 's-reviewing'}">${p.status}</span></td>
           <td>${pi.length ? html`${pi.length} invited${pi.some((i) => i.status === 'Questions') ? html`<div class="sub neg">${pi.filter((i) => i.status === 'Questions').length} with questions</div>` : ''}` : html`<span class="none">—</span>`}</td>
           <td>${pi.length ? `${quoted} of ${pi.length}` : html`<span class="none">—</span>`}</td>
@@ -464,6 +468,16 @@ module.exports = function projectRoutes(router, { db, config }) {
           <div><button class="btn small">Add milestone</button></div></form></section>`;
     }
     res.html(page({ title: p.name, nav: adminNav('projects'), flash: takeFlash(req, res), wide: true, body: html`${header}${body}` }));
+  }));
+
+  router.post('/admin/projects/:id/asana', G(async (req, res) => {
+    const p = await loadProject(req.params.id); const { fields: f } = await parseForm(req);
+    const back = /^\/admin\/projects[\w\/?=&.%-]*$/.test(f.back || '') ? f.back : '/admin/projects';
+    const u = String(f.asana_url || '').trim().slice(0, 500);
+    if (!/^https?:\/\/\S+$/i.test(u)) { flash(res, 'warn', 'The Asana link must start with https://'); return res.redirect(back); }
+    try { await db.update('dev_projects', { id: p.id }, { asana_url: u, updated_at: now() }); flash(res, 'ok', `${p.name}: linked to Asana`); }
+    catch (e) { if (!/asana_url/.test(e.message)) throw e; flash(res, 'warn', 'Run supabase/dev-asana.sql in Supabase first.'); }
+    res.redirect(back);
   }));
 
   router.post('/admin/projects/:id', G(async (req, res) => {

@@ -6526,3 +6526,21 @@ test('development project: Asana link in the internal block (https only), shown 
   await req(base, 'POST', `/admin/projects/${p.id}`, { cookie, form: { name: 'Cat headphone', status: 'Draft', asana_url: '' } });
   assert.equal((await db.get('dev_projects', p.id)).asana_url, null);
 });
+
+test('development list: Asana link icon — open when linked, paste a link from the list', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const a = await db.insert('dev_projects', { ref: 'DP-1011', name: 'Cat headphone', status: 'Draft', current_version: 1, extra_fields: [], asana_url: 'https://app.asana.com/0/1/list' });
+  const b = await db.insert('dev_projects', { ref: 'DP-1012', name: 'Sponge bather', status: 'Draft', current_version: 1, extra_fields: [] });
+  let pg = (await req(base, 'GET', '/admin/projects', { cookie })).text;
+  assert.match(pg, /class="dp-as on" href="https:\/\/app\.asana\.com\/0\/1\/list" target="_blank"/);
+  assert.match(pg, new RegExp(`action="/admin/projects/${b.id}/asana"`));
+  let r = await req(base, 'POST', `/admin/projects/${b.id}/asana`, { cookie, form: { asana_url: 'ftp://x', back: '/admin/projects?status=Draft' } });
+  assert.equal(r.location, '/admin/projects?status=Draft'); assert.equal((await db.get('dev_projects', b.id)).asana_url ?? null, null);
+  r = await req(base, 'POST', `/admin/projects/${b.id}/asana`, { cookie, form: { asana_url: 'https://app.asana.com/0/2/list', back: 'https://evil.example' } });
+  assert.equal(r.location, '/admin/projects'); assert.equal((await db.get('dev_projects', b.id)).asana_url, 'https://app.asana.com/0/2/list');
+  pg = (await req(base, 'GET', '/admin/projects', { cookie })).text;
+  assert.equal((pg.match(/class="dp-as on"/g) || []).length, 2); assert.ok(a);
+});

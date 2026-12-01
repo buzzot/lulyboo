@@ -4279,3 +4279,8 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
 /* Development: Asana link */
 .dp-asana{font-weight:500;font-size:12px;margin-left:6px;color:#b3412e}
 .pp-meta .pp-asana a{color:#b3412e;text-decoration:none;font-weight:600}.pp-meta .pp-asana a:hover{text-decoration:underline}
+/* Development list: Asana link icon */
+.dp-as{display:inline-grid;place-items:center;width:22px;height:22px;margin-left:6px;border-radius:6px;vertical-align:-4px;color:#c4bcb1;cursor:pointer;list-style:none;transition:background .12s,color .12s}.dp-as::-webkit-details-marker{display:none}
+.dp-as:hover,.dp-as-dd[open] .dp-as{background:#f4f1ec;color:#6c655c}.dp-as.on{color:#b3412e;background:#fdf1ee}.dp-as.on:hover{background:#fbe3dd}
+.dp-as-dd{display:inline-block}.dp-asm{min-width:300px}.dp-asm form{display:flex;flex-direction:column;gap:6px;padding:6px}.dp-asm-h{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#9a9288}.dp-asm input{padding:7px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:13.5px}.dp-asm .btn{align-self:flex-end}
+.dp-asm button.btn{align-self:flex-end;background:#c0614f;color:#fff;padding:6px 16px;border-radius:9px;font-weight:600;font-size:13px;cursor:pointer}.dp-asm button.btn:hover{background:#a94f3e}
