@@ -6405,3 +6405,26 @@ test('PO lines: SKU first (from the line, else the product list), product name u
   assert.match(pg, /data-popcard>ACM B/); assert.match(pg, /<div class="or-pname">Animal Car Mirror – Bear<\/div>/);
   assert.match(pg, /data-popcard>Head support pillow/); assert.match(pg, /<div class="or-pname">no SKU<\/div>/);
 });
+
+test('shipping documents: empty document boxes are upload targets (kind set), photos box and filled boxes are not', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const PL = require('../src/planning');
+  const s = await db.insert('suppliers', { name: 'Ningbo Benno Childcare' });
+  const c = await db.insert('plan_containers', { port: 'CNNGB', box: '40HQ', status: 'planned' });
+  const l = await db.insert('plan_orders', { supplier_id: s.id, po: '200016', sku: 'BCM 001', product: 'Mirror', qty: 6504, port: 'CNNGB', status: 'production', ready_date: PL.addDays(PL.today(), 9), container_id: c.id });
+  const sc = await db.insert('ship_confirmations', { supplier_id: s.id, pos: ['200016'], order_ids: [l.id], container_id: c.id, mode: 'FCL', status: 'sent', sent_at: new Date().toISOString(), code: 'LBS-T1', log: [] });
+  const url = `/admin/orders/view?supplier=${s.id}&po=200016`;
+  let pg = (await req(base, 'GET', url, { cookie })).text;
+  assert.match(pg, /data-sd-drop="\/admin\/orders\/shipping\/[^"]+\/upload" data-kind="Invoice"/);
+  assert.match(pg, /data-kind="Packing list"/); assert.doesNotMatch(pg, /data-sd-drop[^>]+data-kind="Loading photos"/);
+  // what the box posts: one file + its kind
+  const fd = new FormData(); fd.append('file', new Blob([Buffer.from('%PDF-1.4')], { type: 'application/pdf' }), 'CI-200016.pdf'); fd.append('kind', 'Invoice'); fd.append('back', url);
+  const r = await fetch(`${base}/admin/orders/shipping/${sc.id}/upload`, { method: 'POST', body: fd, headers: { cookie }, redirect: 'manual' });
+  assert.equal(r.status, 303);
+  assert.equal((await db.list('plan_files')).find((f) => f.name === 'CI-200016.pdf').kind, 'Invoice');
+  pg = (await req(base, 'GET', url, { cookie })).text;
+  assert.doesNotMatch(pg, /data-sd-drop[^>]+data-kind="Invoice"/); assert.match(pg, /data-kind="Packing list"/);
+});

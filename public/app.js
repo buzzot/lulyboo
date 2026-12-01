@@ -3460,3 +3460,21 @@
   window.addEventListener('beforeunload', function (e) { if (form.querySelector('[data-pr-save].dirty') && !form.__sub) { e.preventDefault(); e.returnValue = ''; } });
   form.addEventListener('submit', function () { form.__sub = true; });
 })();
+
+// Shipping documents: an empty document box takes a file — drop it on the box or click to choose (PDF / Excel / Word).
+(function () {
+  var OK = /\.(pdf|xlsx?|csv|docx?)$/i;
+  function send(box, file) {
+    if (!file) return;
+    if (!OK.test(file.name)) { box.classList.add('bad'); box.title = 'Documents only — PDF, Excel or Word'; setTimeout(function () { box.classList.remove('bad'); }, 1600); return; }
+    var fd = new FormData(); fd.append('file', file, file.name); fd.append('kind', box.getAttribute('data-kind')); fd.append('back', box.getAttribute('data-back') || location.pathname + location.search);
+    box.classList.add('busy');
+    fetch(box.getAttribute('data-sd-drop'), { method: 'POST', body: fd, credentials: 'same-origin' })
+      .then(function (r) { if (!r.ok) throw new Error('Upload failed (' + r.status + ')'); location.reload(); })
+      .catch(function (e) { box.classList.remove('busy'); box.classList.add('bad'); box.title = e.message; });
+  }
+  document.addEventListener('change', function (e) { var i = e.target, box = i.closest && i.closest('[data-sd-drop]'); if (box && i.files && i.files[0]) send(box, i.files[0]); });
+  ['dragenter', 'dragover'].forEach(function (ev) { document.addEventListener(ev, function (e) { var box = e.target.closest && e.target.closest('[data-sd-drop]'); if (!box) return; e.preventDefault(); box.classList.add('over'); }); });
+  document.addEventListener('dragleave', function (e) { var box = e.target.closest && e.target.closest('[data-sd-drop]'); if (box && !box.contains(e.relatedTarget)) box.classList.remove('over'); });
+  document.addEventListener('drop', function (e) { var box = e.target.closest && e.target.closest('[data-sd-drop]'); if (!box) return; e.preventDefault(); box.classList.remove('over'); send(box, e.dataTransfer.files[0]); });
+})();
