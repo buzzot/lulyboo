@@ -68,6 +68,17 @@ module.exports = function warehouseRoutes(router, { db, config }) {
       <div class="wh-g2"><label>To <input name="to" value="${m.to.join(', ')}" required></label><label>Cc <input name="cc" value="marsel@lulyboo.com"></label></div>
       <label>Subject <input name="subject" value="${m.subject}"></label><label>Message <textarea name="body" rows="9">${m.body}</textarea></label>
       <div class="rp-acts"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn">Send confirmation</button></div></form></dialog>`; };
+    const fwList = (await db.list('forwarders').catch(() => [])).filter((x) => x.active !== false);
+    const askDlg = (x) => { const m = WH.statusDraft(x.r, fwList, by(req)); const id = `wh-ask-${x.r.c.id}`;
+      return html`<dialog id="${id}" class="rp-modal wh-dlg" aria-labelledby="${`${id}-t`}"><form method="post" action="${`${BASE}/${x.r.c.id}/ask-status`}" data-busy>
+      <div class="rp-top"><h2 id="${`${id}-t`}">Ask for status · ${x.r.title.split('·')[0].trim()}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
+      <p class="sub">Customs clearance, last free day and delivery to the warehouse${m.forwarder ? html` — to <b>${m.forwarder}</b>` : ''}. Their reply comes to <b>${require('../forwarding').shipmentsAddress()}</b> and is read into this shipment.${m.asked ? ` Last asked ${sh(m.asked.at)}${m.asked.to ? ` (${m.asked.to})` : ''}.` : ''}</p>
+      <div class="wh-g2"><label>To <input name="to" value="${m.to.join(', ')}" placeholder="forwarder@…" required></label><label>Cc <input name="cc" value="${m.cc.join(', ')}"></label></div>
+      ${m.to.length ? '' : html`<p class="sub warn-text">No forwarder email on file${m.forwarder ? ` for ${m.forwarder}` : ''} — type it, or add it in Logistics → Forwarders.</p>`}
+      <label>Subject <input name="subject" value="${m.subject}" required></label><label>Message <textarea name="body" rows="12" required>${m.body}</textarea></label>
+      <div class="rp-acts"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn">Send</button></div></form></dialog>`; };
+    const arrived = (x) => !!(x.r.arrivedOn || x.r.c.fwd?.ata || x.r.c.fwd?.arrived);   // the bell is for containers at the port
+    const bell = (x) => { if (!arrived(x)) return ''; const a = ((x.r.c.fwd || {}).asked || []).at(-1); return html`<button type="button" class="${`wh-bell ${a ? 'asked' : ''}`}" data-open-dialog="${`wh-ask-${x.r.c.id}`}" title="${a ? `Ask forwarder for status — last asked ${sh(a.at)}` : 'Ask forwarder for status, customs and delivery'}" aria-label="Ask forwarder for status">${require('../views/icons').icon('bell', 16)}${a ? html`<i>${sh(a.at)}</i>` : ''}</button>`; };
     const upd = (x) => { const u = (x.d.updates || []).at(-1); return u ? html`<span class="wh-upd" tabindex="0" data-popcard>${sh(u.at)} update<span class="or-pc-card" data-wide><b class="ht-h">Updates</b><div class="rc-rows">${[...x.d.updates].reverse().slice(0, 5).map((v) => html`<div><span>${sh(v.at)}</span><span>${v.summary || v.subject || 'update'}${v.from ? html` <i class="sub">${v.from}</i>` : ''}</span></div>`)}</div></span></span>` : ''; };
     const row = (x) => { const s = STATE[x.state] || STATE.unplanned; const c = x.r.c;
       return html`<tr id="${`c-${c.id}`}" class="${x.risk ? 'risk' : ''}">
@@ -78,7 +89,7 @@ module.exports = function warehouseRoutes(router, { db, config }) {
         <td><span class="cp-tag ${x.risk && x.state === 'unplanned' ? 'bad' : s[1]}">${x.risk && x.state === 'unplanned' ? 'Book now' : s[0]}</span>${x.d.trucker ? html`<div class="sub">${x.d.trucker}</div>` : ''}${upd(x)}</td>
         <td>${docTiles(x)}</td>
         <td class="sub">${x.d.resp_name || x.d.resp_email || '—'}</td>
-        <td class="r wh-act">${x.state === 'to_confirm' ? html`<button type="button" class="btn small" data-open-dialog="${`wh-conf-${x.r.id}`}">Confirm…</button>` : ''}<button type="button" class="d-btn" data-open-dialog="${`wh-plan-${x.r.id}`}">${x.d.date ? 'Edit' : 'Plan'}</button>${rcCell(x)}</td></tr>`; };
+        <td class="r wh-act">${x.state === 'to_confirm' ? html`<button type="button" class="btn small" data-open-dialog="${`wh-conf-${x.r.id}`}">Confirm…</button>` : ''}${bell(x)}<button type="button" class="d-btn" data-open-dialog="${`wh-plan-${x.r.id}`}">${x.d.date ? 'Edit' : 'Plan'}</button>${rcCell(x)}</td></tr>`; };
     const docRow = (x) => { const asked = x.d.docs_asked || [];
       return html`<div class="wh-dr" id="${`c-${x.r.c.id}`}"><div><a href="${shpUrl(x)}"><b>${x.r.title.split('·')[0].trim()}</b></a> <span class="sub">delivered ${sh(x.r.delivered)}${cno(x) ? ` · ${cno(x)}` : ''}</span><div>${x.missing.map((k) => html`<span class="wh-doc miss">${k} missing</span> `)}<span class="sub">${asked.length ? `asked ${asked.map(sh).join(', ')}${x.d.resp_email ? ` · ${x.d.resp_email}` : ''}` : 'not asked yet'}</span></div></div>
         <form method="post" action="${`${BASE}/${x.r.c.id}/files`}" enctype="multipart/form-data" data-busy class="wh-up"><div class="mdrop small" data-filebox><div class="mdrop-box"><input type="file" name="file" multiple aria-label="${`Documents for ${x.r.title}`}"><span class="dz-main" data-main>Drop or paste POD / receipt</span></div><ul class="dz-list" data-list></ul></div>${ddSel('kind', '', [['', 'Detect'], ...WH.DOCS.map(([k]) => [k, k])])}<button class="btn small ghost">Add</button></form>
@@ -102,7 +113,7 @@ module.exports = function warehouseRoutes(router, { db, config }) {
             ${groups.map(([g, fn]) => { const xs = open.filter(fn).sort((a, b) => String(a.d.date || a.r.eta || '').localeCompare(String(b.d.date || b.r.eta || '')) || String(a.d.time || '').localeCompare(String(b.d.time || ''))); return xs.length ? html`<tbody><tr class="wh-grp"><th colspan="8">${g} <span class="sub">${xs.length}</span></th></tr>${xs.map(row)}</tbody>` : ''; })}</table></div>` : html`<p class="d-empty">Nothing on its way to the warehouse.</p>`}</section>
         ${docs.length ? html`<section class="card"><div class="in-sh"><h3 class="in-h">Documents to collect</h3><span class="sub">Delivered — POD and warehouse receipt still missing</span></div>${docs.map(docRow)}</section>` : ''}
         ${done.length ? html`<section class="card"><div class="in-sh"><h3 class="in-h">Received · last 3 weeks</h3></div><div class="wh-done">${done.map((x) => html`<div class="wh-dn"><a href="${shpUrl(x)}"><b>${x.r.title.split('·')[0].trim()}</b></a><span class="sub">${sh(x.r.delivered)}${cno(x) ? ` · ${cno(x)}` : ''}</span>${docTiles(x)}</div>`)}</div></section>` : ''}
-        ${open.map(planDlg)}${open.filter((x) => x.state === 'to_confirm').map(confDlg)}
+        ${open.map(planDlg)}${open.filter(arrived).map(askDlg)}${open.filter((x) => x.state === 'to_confirm').map(confDlg)}
         <dialog id="wh-add" class="rp-modal wh-dlg" aria-labelledby="wh-add-t"><form method="post" action="${`${BASE}/update`}" enctype="multipart/form-data" data-busy>
           <div class="rp-top"><h2 id="wh-add-t">Add a delivery update</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
           <p class="sub">A trucker or forwarder email — delivery plan, LFD, port appointment, POD. AI reads it and finds the container by its number, the B/L, the forwarder's file number or NB0025. Tip: CC <b>${WH.inbox()}</b> and it arrives here by itself.</p>
@@ -155,6 +166,21 @@ module.exports = function warehouseRoutes(router, { db, config }) {
       await WH.setPlan(db, c, f, by(req)); flash(res, 'ok', `${titleOf(c)}: plan saved${list.length || text ? ' · update filed' : ''}`);
     } catch (e) { flash(res, 'warn', WH.isMissing(e) ? 'Run supabase/warehouse.sql in Supabase first' : e.message); }
     res.redirect(`${BASE}#c-${c.id}`);
+  }));
+  router.post(`${BASE}/:id/ask-status`, G(async (req, res) => {
+    const { fields: f } = await parseForm(req, { limitBytes: 200000 }); const c = await one(req.params.id);
+    if (!(c.fwd?.ata || c.fwd?.arrived || c.status === 'arrived')) { const row = (await WH.board(db)).find((y) => y.r.c.id === c.id); if (!row?.r.arrivedOn) { flash(res, 'warn', 'Only for containers that have arrived'); return res.redirect(`${BASE}#c-${c.id}`); } }
+    const list = (v) => [...new Set(String(v || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+    const to = list(f.to); const cc = list(f.cc).filter((e) => !to.includes(e));
+    const bad = [...to, ...cc].find((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+    const subject = String(f.subject || '').trim().slice(0, 300); const body = String(f.body || '').trim().slice(0, 10000);
+    if (bad || !to.length || !subject || !body) { flash(res, 'warn', bad ? `Check this email address: ${bad}` : !to.length ? "Add the forwarder's email" : 'Subject and message are required'); return res.redirect(`${BASE}#c-${c.id}`); }
+    const { sendEmail } = require('../email');
+    try { await sendEmail(config, { to, cc, subject, text: body, replyTo: [require('../forwarding').shipmentsAddress()] }); }
+    catch (e) { flash(res, 'warn', `Not sent: ${e.message}`); return res.redirect(`${BASE}#c-${c.id}`); }
+    const asked = [...((c.fwd || {}).asked || []), { at: new Date().toISOString(), to: to.join(', '), by: by(req), what: 'status' }].slice(-20);
+    await db.update('plan_containers', { id: c.id }, { fwd: { ...(c.fwd || {}), asked }, updated_at: new Date().toISOString() });
+    flash(res, 'ok', `${titleOf(c)}: status request sent to ${to.join(', ')}`); res.redirect(`${BASE}#c-${c.id}`);
   }));
   router.post(`${BASE}/:id/confirm`, G(async (req, res) => {
     const { fields: f } = await parseForm(req); const c = await one(req.params.id);

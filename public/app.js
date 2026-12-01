@@ -3429,3 +3429,34 @@
   document.addEventListener('paste', function (e) { var ta = e.target; if (ta && ta.name === 'up_text' && ta.closest('[data-wh-read]')) setTimeout(function () { ta.rows = 4; read(ta.closest('[data-wh-read]')); }, 30); });
   document.addEventListener('change', function (e) { var ta = e.target; if (ta && ta.name === 'up_text' && ta.closest('[data-wh-read]')) read(ta.closest('[data-wh-read]')); });
 })();
+
+// Pricing: filters apply on choose; "sugg." fills wholesale; margins update as you type; the save bar counts changes.
+(function () {
+  var ff = document.querySelector('[data-pr-filter]');
+  if (ff) {
+    ff.addEventListener('change', function (e) { if (e.target.type === 'hidden') ff.submit(); });
+    var qi = ff.querySelector('input[type=search]'), tm; if (qi) qi.addEventListener('input', function () { clearTimeout(tm); tm = setTimeout(function () { if (qi.value.length !== 1) ff.submit(); }, 600); });
+  }
+  var form = document.querySelector('[data-pr-form]'); if (!form) return;
+  var r1 = function (v) { return Math.round(v * 10) / 10; };
+  function upd(tr) {
+    var L = parseFloat(tr.getAttribute('data-landed')), T = parseFloat(tr.getAttribute('data-target'));
+    var wi = tr.querySelector('[data-pr-wh]'), ri = tr.querySelector('[data-pr-rt]'), mg = tr.querySelector('[data-pr-mg]'), rm = tr.querySelector('[data-pr-rm]');
+    var w = parseFloat(wi && wi.value), rt = parseFloat(ri && ri.value);
+    if (mg) { if (w > 0 && L >= 0) { var m = r1((w - L) / w * 100); mg.innerHTML = '<b class="' + (m >= T ? 'ok' : m >= T - 5 ? 'near' : 'bad') + '">' + m + '%</b>'; } else mg.innerHTML = '<span class="sub">—</span>'; }
+    if (rm) rm.textContent = w > 0 && rt > 0 ? 'store margin ' + r1((rt - w) / rt * 100) + '% · ' + (Math.round(rt / w * 100) / 100) + '×' : '';
+  }
+  function count() {
+    var n = 0; form.querySelectorAll('[data-pr-wh],[data-pr-rt]').forEach(function (i) { if (i.value !== i.defaultValue) n++; });
+    var bar = form.querySelector('[data-pr-save]'), c = form.querySelector('[data-pr-count]'); if (!bar) return;
+    bar.classList.toggle('dirty', n > 0); c.textContent = n ? n + ' change' + (n === 1 ? '' : 's') + ' not saved' : 'Edit wholesale or retail, then save all at once.';
+  }
+  form.addEventListener('input', function (e) { var tr = e.target.closest('tr[data-pr]'); if (tr) { upd(tr); count(); } });
+  form.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pr-sug]'); if (!b) return;
+    var tr = b.closest('tr'), i = tr.querySelector('[data-pr-wh]'); i.value = b.getAttribute('data-pr-sug'); upd(tr); count(); i.focus();
+  });
+  form.querySelectorAll('tr[data-pr]').forEach(function (tr) { var ri = tr.querySelector('[data-pr-rt]'); if (ri && ri.value) upd(tr); });
+  window.addEventListener('beforeunload', function (e) { if (form.querySelector('[data-pr-save].dirty') && !form.__sub) { e.preventDefault(); e.returnValue = ''; } });
+  form.addEventListener('submit', function () { form.__sub = true; });
+})();

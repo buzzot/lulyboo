@@ -517,14 +517,20 @@ test('pricing page: bulk-research China products shows the tariff column', async
   const p = await db.insert('products', { supplier_id: s.id, product_name: 'Bib', hs_code: '3924.10', country_of_origin: 'China', is_draft: false, unit_price: 1, units_per_carton: 50, carton_l_cm: 45, carton_w_cm: 32, carton_h_cm: 28, carton_gw_kg: 7 });
   const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
   let page = await req(base, 'GET', '/admin/pricing', { cookie });
-  assert.match(page.text, /not researched/);
-  assert.match(page.text, /Research duty &amp; China tariff \(1 product/);
+  assert.match(page.text, /To check/); assert.match(page.text, /Research duty with AI/); assert.match(page.text, /1 of 1 per run/);
+  assert.match(page.text, /<b>1<\/b><span>duty to check<\/span>/);
   const r = await req(base, 'POST', '/admin/pricing/research-duty', { cookie, form: {} });
   assert.equal(r.status, 303);
   assert.equal(Number(db.tables.products.find((x) => x.id === p.id).duty_ai_pct), 28.4);
   page = await req(base, 'GET', '/admin/pricing', { cookie });
-  assert.doesNotMatch(page.text, /not researched/);
-  assert.match(page.text, /25%/);
+  assert.doesNotMatch(page.text, /To check|Research duty with AI/);
+  assert.match(page.text, /25%/); assert.match(page.text, /AI · USITC/); assert.match(page.text, /Landed cost per unit/);
+  // quick views and the paid-on-a-7501 rate
+  await db.update('products', { id: p.id }, { duty_ai_checked_at: null, duty_ai_pct: null, duty_paid_pct: 12.5, duty_paid_at: '2026-11-21', duty_paid_entry: '9T2-1' });
+  page = await req(base, 'GET', '/admin/pricing', { cookie });
+  assert.match(page.text, />Paid</); assert.doesNotMatch(page.text, /To check/);
+  assert.match((await req(base, 'GET', '/admin/pricing?view=noprice', { cookie })).text, /Bib/);
+  assert.doesNotMatch((await req(base, 'GET', '/admin/pricing?view=below', { cookie })).text, /Bib/);
 });
 
 test('Products page: AI compare button forwards selected products to the AI compare route', async (t) => {
@@ -6349,4 +6355,36 @@ test('warehouse: container number found wherever it was recorded (forwarder fact
   assert.match(wl, /EGHU3571618/); assert.match(wl, /TGHU8812345/);
   const wc = (await req(base, 'GET', `/admin/wh/${b.id}`, { cookie })).text;
   assert.match(wc, /<h1>TGHU8812345<\/h1>/); assert.match(wc, /Container number is <b>TGHU8812345<\/b>/);
+});
+
+test('warehouse bell: arrived containers only — ask the forwarder for customs / LFD / delivery; cc Marsel + Jess; logged', async (t) => {
+  const realFetch = global.fetch; const sent = []; process.env.RESEND_API_KEY = 're_test';
+  global.fetch = async (url, opts) => { if (String(url).includes('api.resend.com')) { sent.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ id: 'em_1' }), { status: 200 }); } return realFetch(url, opts); };
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => { global.fetch = realFetch; delete process.env.RESEND_API_KEY; server.close(); });
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const WH = require('../src/warehouse'); const PL = require('../src/planning'); const T = WH.laNow().day;
+  const fw = await db.insert('forwarders', { company: 'Affinity Shipping (USA), Inc', email: 'jenny@affinity.test', contacts: [{ name: 'Jenny Wu', email: 'jenny@affinity.test', role: 'main' }, { name: '', email: 'ops@affinity.test', role: 'cc' }] });
+  const s = await db.insert('suppliers', { name: 'Ningbo Coooko' });
+  const a = await db.insert('plan_containers', { name: 'YN0013', port: 'CNYTN', box: 'LCL', status: 'shipped', fwd: { forwarder: 'Affinity Shipping (USA), Inc', forwarder_id: fw.id, container_no: 'ZCSU7687624', hbl_no: 'SZXA2611203', eta: PL.addDays(T, -1), ata: PL.addDays(T, -1) } });
+  const b = await db.insert('plan_containers', { name: 'YN0011', port: 'CNNGB', box: '40HQ', status: 'shipped', fwd: { forwarder: 'Affinity Shipping (USA), Inc', forwarder_id: fw.id, container_no: 'CAJU7332872', atd: PL.addDays(T, -25), eta: PL.addDays(T, 3) } });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '600031', sku: 'A', product: 'A', cartons: 223, qty: 1000, container_id: a.id, shipped: true });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '600025', sku: 'B', product: 'B', cartons: 587, qty: 1000, container_id: b.id, shipped: true });
+
+  const pg = (await req(base, 'GET', '/admin/warehouse', { cookie })).text;
+  assert.match(pg, new RegExp(`data-open-dialog="wh-ask-${a.id}"`)); assert.doesNotMatch(pg, new RegExp(`wh-ask-${b.id}`));   // on the water: no bell
+  assert.match(pg, /Status, customs &amp; delivery · PO 600031 · Container ZCSU 7687624/);
+  assert.match(pg, /value="jenny@affinity\.test"/); assert.match(pg, /ops@affinity\.test, marsel@lulyboo\.com, jess@lulyboo\.com/);
+  assert.match(pg, /Dear Jenny,/); assert.match(pg, /Customs clearance — released\?/); assert.match(pg, /Last free day/);
+
+  // not arrived → refused
+  await req(base, 'POST', `/admin/warehouse/${b.id}/ask-status`, { cookie, form: { to: 'jenny@affinity.test', subject: 'x', body: 'y' } });
+  assert.equal(sent.length, 0);
+  const r = await req(base, 'POST', `/admin/warehouse/${a.id}/ask-status`, { cookie, form: { to: 'jenny@affinity.test', cc: 'marsel@lulyboo.com, jess@lulyboo.com', subject: 'Status, customs & delivery · PO 600031 · Container ZCSU 7687624 (edited)', body: 'Dear Jenny,\n\nUpdate please.' } });
+  assert.equal(r.status, 303);
+  assert.equal(sent.length, 1); assert.deepEqual(sent[0].to, ['jenny@affinity.test']); assert.deepEqual(sent[0].cc, ['marsel@lulyboo.com', 'jess@lulyboo.com']);
+  assert.match(sent[0].subject, /\(edited\)$/); assert.match(JSON.stringify(sent[0].reply_to), /shipments@/);
+  assert.equal((await db.get('plan_containers', a.id)).fwd.asked.at(-1).what, 'status');
+  assert.match((await req(base, 'GET', '/admin/warehouse', { cookie })).text, /class="wh-bell asked"/);
 });

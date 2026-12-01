@@ -161,6 +161,31 @@ async function confirm(db, config, c, { to = [], cc = [], subject, body, by = nu
   d.log = withLog(d, `Plan confirmed to ${to.join(', ')}`, by);
   await db.update('plan_containers', { id: c.id }, { delivery: d, updated_at: now() });
 }
+/** Bell on the Warehouse page: ask the forwarder for shipment status, customs clearance and the delivery schedule.
+ *  r: a board row's shipment (r.c with the container no. filled in, r.pos, r.chosen); forwarders: the forwarder list. */
+function statusDraft(r, forwarders = [], by = '') {
+  const c = r.c; const f = c.fwd || {}; const low = (x) => String(x || '').trim().toLowerCase();
+  const first = (x) => low(x).split(/[\s(,.]/)[0];
+  const fw = forwarders.find((x) => x.id === (f.forwarder_id || r.chosen?.forwarder_id))
+    || (f.forwarder || r.forwarder ? forwarders.find((x) => first(x.company) && (low(f.forwarder || r.forwarder).includes(first(x.company)) || low(x.company).includes(first(f.forwarder || r.forwarder)))) : null);
+  const cs = fw ? require('./routes/forwarders').contactsOf(fw).filter((x) => /@/.test(x.email || '')) : [];
+  const to = cs.filter((x) => x.role === 'main').map((x) => x.email); if (!to.length && cs[0]) to.push(cs[0].email);
+  if (!to.length && r.chosen?.to_email) to.push(String(r.chosen.to_email).toLowerCase());
+  const cc = [...new Set([...cs.filter((x) => x.role === 'cc').map((x) => x.email), 'marsel@lulyboo.com', 'jess@lulyboo.com'])].filter((e) => !to.includes(e));
+  const cn = String(c.container_no || '').replace(/\s+/g, '').toUpperCase(); const cnF = /^[A-Z]{4}\d{7}$/.test(cn) ? `${cn.slice(0, 4)} ${cn.slice(4)}` : cn;
+  const pos = [...new Set((r.pos || []).map((x) => x.po).filter(Boolean))];
+  const ref = cnF ? `Container ${cnF}` : f.hbl_no ? `HBL ${f.hbl_no}` : f.booking_no ? `Booking ${f.booking_no}` : (r.title || '').split('·')[0].trim();
+  const subject = [`Status, customs & delivery`, pos.length ? `PO ${pos.join(', ')}` : '', ref].filter(Boolean).join(' · ');
+  const arrived = !!(f.ata || r.arrivedOn || f.arrived);
+  const what = [cnF ? `container ${cnF}` : c.box === 'LCL' ? 'our LCL shipment' : 'our container'].concat([[c.box && c.box !== 'LCL' && cnF ? c.box : '', f.hbl_no ? `HBL ${f.hbl_no}` : '', pos.length ? `PO ${pos.join(', ')}` : ''].filter(Boolean).join(' · ')].filter(Boolean).map((x) => `(${x})`)).join(' ');
+  const when = arrived ? `, arrived ${PL.short(String(f.ata || r.arrivedOn).slice(0, 10))}` : f.eta ? `, ETA ${PL.short(String(f.eta).slice(0, 10))}` : '';
+  const d = c.delivery || {}; const wh = String(d.warehouse || c.delivered_to || 'Bake Warehouse, Irvine').split(',').slice(0, 1).join('') + (/irvine/i.test(d.warehouse || c.delivered_to || 'Irvine') ? ', Irvine' : '');
+  const asks = arrived ? ['Customs clearance — released?', 'Last free day', `Pickup and delivery date to our warehouse (${wh})`] : ['Current ETA, any delay', 'Customs clearance status', `Planned pickup and delivery date to our warehouse (${wh})`];
+  const person = fw?.contact_name || cs.find((x) => x.role === 'main')?.name || '';
+  const body = [`Dear ${person ? person.split(/\s+/)[0] : `${fw?.company || f.forwarder || ''} team`.trim()},`, '', `Could you please update us on ${what}${when}:`, '', ...asks.map((x) => `- ${x}`), '', 'Thank you,', ...(by ? [by] : []), 'Lulyboo'].join('\n');
+  return { to, cc, subject, body, forwarder: fw?.company || f.forwarder || r.forwarder || '', asked: (f.asked || []).at(-1) || null };
+}
+
 function confirmDraft(c, title) {
   const d = c.delivery || {}; const last = [...(d.updates || [])].reverse().find((u) => u.asks_confirm) || {};
   const name = String(d.contact || '').split('@')[0].split(/[._-]/)[0];
@@ -292,4 +317,4 @@ async function runWarehouse({ db, config, at = new Date() }) {
   return out;
 }
 
-module.exports = { contNo, inbox, handleEmail, assign, dismiss, DOCS, DOC_INFO, REQUIRED, laNow, docsOf, missingDocs, kindOf, read, match, ingest, setPlan, confirm, confirmDraft, requestDocs, board, runWarehouse, isMissing };
+module.exports = { contNo, statusDraft, inbox, handleEmail, assign, dismiss, DOCS, DOC_INFO, REQUIRED, laNow, docsOf, missingDocs, kindOf, read, match, ingest, setPlan, confirm, confirmDraft, requestDocs, board, runWarehouse, isMissing };

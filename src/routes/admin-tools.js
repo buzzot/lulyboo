@@ -7,6 +7,7 @@ const { renderAnalysis } = require('../views/ai');
 const F = require('../fields');
 const { MODES, analyzeProduct } = require('../calc');
 const S = require('../services');
+const ST = require('../staff');
 const Duty = require('../duty');
 const Freight = require('../freight');
 const AI = require('../ai');
@@ -154,7 +155,7 @@ module.exports = function toolRoutes(router, { db, config }) {
 
   // ── Pricing
   const chinaOrigin = (p) => { const o = String(p.country_of_origin || '').trim().toLowerCase(); return !o || ['china', 'cn', 'prc', "people's republic of china", '中国'].includes(o); };
-  const needsDutyResearch = (p) => chinaOrigin(p) && !p.duty_ai_checked_at && (p.duty_rate_pct === null || p.duty_rate_pct === undefined) && !p.is_draft;
+  const needsDutyResearch = (p) => chinaOrigin(p) && !p.duty_ai_checked_at && [p.duty_rate_pct, p.duty_paid_pct, p.hts_declare_pct].every((v) => v === null || v === undefined) && !p.is_draft;   // a rate paid on a 7501 or a checked code counts as checked
 
   router.post('/admin/pricing/research-duty', AIG(async (req, res) => {
     needAi();
@@ -173,37 +174,116 @@ module.exports = function toolRoutes(router, { db, config }) {
 
   router.get('/admin/pricing', G(async (req, res) => {
     const { ctx, items, suppliers } = await S.loadAnalyzed(db);
+    const { ddSel } = require('./logistics-costs');
     const q = { sort: 'margin', ...req.query };
-    const list = applyFilters(items, q).slice(0, 300);
+    const m = (v, d = 2) => fmt.money(v, 'USD', d);
+    const pc = (v) => (v === null || v === undefined ? '—' : `${Math.round(Number(v) * 10) / 10}%`);
+    // quick views (counted on the filtered list, so the tiles follow search / category / supplier)
+    const below = ({ analysis: a }) => a.margin_pct !== null && a.margin_pct < a.pricing.target_margin_pct;
+    const VIEWS = { below, noprice: ({ product: p, analysis: a }) => a.landed_cost !== null && !(Number(p.our_wholesale_usd) > 0), nocost: ({ analysis: a }) => a.landed_cost === null, duty: ({ product: p }) => needsDutyResearch(p) };
+    const filtered = applyFilters(items, q);
+    const view = VIEWS[q.view] ? q.view : '';
+    const list = (view ? filtered.filter(VIEWS[view]) : filtered).slice(0, 300);
+    const n = Object.fromEntries(Object.entries(VIEWS).map(([k, f]) => [k, filtered.filter(f).length]));
+    const priced = filtered.filter(({ analysis: a }) => a.margin_pct !== null);
+    const avgM = priced.length ? priced.reduce((t, { analysis: a }) => t + a.margin_pct, 0) / priced.length : null;
+    const avgT = priced.length ? priced.reduce((t, { analysis: a }) => t + a.pricing.target_margin_pct, 0) / priced.length : null;
     const pendingResearch = items.filter(({ product: p }) => needsDutyResearch(p));
+    const imgs = await S.imagesFor(db, list.map((i) => i.product.id)).catch(() => ({}));
+    const urls = await db.storage.signedUrls(list.map((i) => imgs[i.product.id]?.[0]?.thumb_path).filter(Boolean)).catch(() => ({}));
+    const qs = (patch) => { const u = new URLSearchParams(Object.entries({ ...q, ...patch }).filter(([k, v]) => v && !(k === 'sort' && v === 'margin'))); const t = u.toString(); return `/admin/pricing${t ? `?${t}` : ''}`; };
+    const editable = (ST.current()?.role || 'admin') !== 'manager';   // managers see pricing read-only
+
+    // ── cells
+    const pic = (p) => { const src = urls[imgs[p.id]?.[0]?.thumb_path]; return src ? html`<span class="pr-pic" tabindex="0" data-popcard data-wide><img src="${src}" alt="" loading="lazy"><span class="or-pc-card pr-picc"><img src="${src}" alt="${p.product_name}"><b>${p.product_name}</b></span></span>` : html`<span class="pr-pic none" aria-hidden="true">${p.product_name ? String(p.product_name).trim()[0].toUpperCase() : '·'}</span>`; };
+    const issues = (a) => (a.issues.length ? html`<span class="pr-iss" tabindex="0" data-popcard>⚠ ${a.issues.length}<span class="or-pc-card" data-wide><b>To fix</b>${a.issues.map((x) => html`<span>• ${x}</span>`)}</span></span>` : '');
+    const factory = (p, a) => html`<span class="pr-cell" tabindex="0" data-popcard><b>${m(a.unit_price_usd)}</b><span class="sub">${a.incoterm}${p.moq ? ` · MOQ ${fmt.num(p.moq)}` : ''}</span>
+      <span class="or-pc-card"><b>Factory price</b>
+        <span class="pr-kv"><i>Quoted</i><em>${p.unit_price != null ? fmt.money(p.unit_price, a.currency) : '—'} ${a.incoterm}</em></span>
+        ${a.currency !== 'USD' && a.unit_price_usd != null ? html`<span class="pr-kv"><i>In USD</i><em>${m(a.unit_price_usd)}</em></span>` : ''}
+        <span class="pr-kv"><i>MOQ</i><em>${p.moq ? `${fmt.num(p.moq)} pcs${a.moq_cartons ? ` · ${fmt.num(a.moq_cartons)} ctns · ${a.moq_cbm} m³` : ''}` : '—'}</em></span>
+        <span class="pr-kv"><i>Carton</i><em>${p.units_per_carton ? `${p.units_per_carton} pcs · ${a.carton_cbm ?? '—'} m³${p.carton_gw_kg ? ` · ${p.carton_gw_kg} kg` : ''}` : '—'}</em></span>
+        ${p.quote_valid_until ? html`<span class="pr-kv"><i>Quote valid</i><em class="${String(p.quote_valid_until) < new Date().toISOString().slice(0, 10) ? 'neg' : ''}">${String(p.quote_valid_until).slice(0, 10)}</em></span>` : ''}</span></span>`;
+    const SEG = [['price', 'Factory'], ['freight', 'Freight'], ['duty', 'Duty'], ['tariff', 'China tariff'], ['fees', 'MPF/HMF + ins.']];
+    const parts = (x, a) => ({ price: a.unit_price_usd || 0, freight: x.freight_per_unit || 0, duty: x.duty_per_unit || 0, tariff: x.tariff_per_unit || 0, fees: (x.customs_fees_per_unit || 0) + (x.insurance_per_unit || 0) });
+    const landed = (a) => {
+      const x = a.primary; if (!x || a.landed_cost == null) return html`<span class="pr-cell"><span class="pr-na">Can't cost</span><span class="sub">${a.issues.find((i) => /^Missing|^No unit price|^Needs/.test(i)) || 'data missing'}</span></span>`;
+      const pt = parts(x, a); const tot = a.landed_cost || 1;
+      const ch = a.cheapest && a.cheapest.option_id !== x.option_id && a.cheapest.landed_cost < a.landed_cost * 0.99 ? a.cheapest : null;
+      const opts = a.scenarios.filter((o) => o.landed_cost != null).sort((u, v) => u.landed_cost - v.landed_cost).slice(0, 5);
+      return html`<span class="pr-cell" tabindex="0" data-popcard><b class="pr-big">${m(a.landed_cost, 3)}</b>
+        <span class="pr-bar" aria-hidden="true">${SEG.map(([k]) => (pt[k] > 0 ? html`<i class="${`pb-${k}`}" style="${`width:${Math.max(2, (pt[k] / tot) * 100).toFixed(1)}%`}"></i>` : ''))}</span>
+        <span class="sub">${x.mode_label || ''}${ch ? html` · <span class="pos">↓${m(a.landed_cost - ch.landed_cost, 3)} ${ch.mode_label}</span>` : ''}</span>
+        <span class="or-pc-card pr-lc" data-wide><b>Landed cost per unit · ${x.mode_label || ''}</b>
+          ${SEG.map(([k, l]) => html`<span class="pr-kv"><i><s class="${`pb-${k}`}"></s>${l}${k === 'duty' ? ` ${pc(a.base_duty_pct)}` : k === 'tariff' && a.tariff_pct ? ` ${pc(a.tariff_pct)}` : ''}</i><em>${m(pt[k], 3)}</em><u>${Math.round((pt[k] / tot) * 100)}%</u></span>`)}
+          <span class="pr-kv tot"><i>Landed</i><em>${m(a.landed_cost, 3)}</em><u></u></span>
+          ${x.units_per_container ? html`<span class="sub">${fmt.num(x.units_per_container)} pcs per container${x.containers > 1 ? ` · ${x.containers} containers` : ''}</span>` : x.shipment_cbm ? html`<span class="sub">${x.shipment_cbm} m³ shipment · ${fmt.num(x.shipment_qty)} pcs</span>` : ''}
+          ${(x.notes || []).map((t) => html`<span class="sub">• ${t}</span>`)}
+          ${opts.length > 1 ? html`<b class="pr-h2">Shipping options</b>${opts.map((o) => html`<span class="pr-kv ${o.option_id === x.option_id ? 'on' : ''}"><i>${o.mode_label}${o.option_id === x.option_id ? ' · used' : o === opts[0] ? ' · cheapest' : ''}</i><em>${m(o.landed_cost, 3)}</em><u>${o.option_id === x.option_id ? '' : `${o.landed_cost > a.landed_cost ? '+' : '−'}${m(Math.abs(o.landed_cost - a.landed_cost), 3)}`}</u></span>`)}<span class="sub">Change the option on the product page.</span>` : ''}
+        </span></span>`;
+    };
+    const DSRC = { manual: ['Manual', 'ok'], 'HTS to declare': ['To declare', 'ok'], 'customs entry': ['Paid', 'ok'], 'AI / USITC': ['AI · USITC', ''], category: ['Category default', 'est'], default: ['Default', 'est'] };
+    const duty = (p, a) => {
+      const todo = needsDutyResearch(p); const [lab, cls] = todo ? ['To check', 'est'] : DSRC[a.duty_source] || [a.duty_source, ''];
+      const hts = p.hts_declare_code || p.hts_verified_code || p.hs_code || '';
+      const d = p.duty_ai_detail && typeof p.duty_ai_detail === 'object' ? p.duty_ai_detail : null;
+      return html`<span class="pr-cell" tabindex="0" data-popcard><b>${pc(a.duty_pct)}</b><span class="${`pr-src ${cls}`}">${lab}</span>
+        <span class="or-pc-card"><b>Duty ${pc(a.duty_pct)} of factory price</b>
+          <span class="pr-kv"><i>HTS</i><em class="cu-mono">${hts || '—'}</em></span>
+          <span class="pr-kv"><i>Base duty</i><em>${pc(a.base_duty_pct)}</em></span>
+          <span class="pr-kv"><i>China tariffs</i><em>${a.tariff_pct ? `${pc(a.tariff_pct)}${a.blanket_tariff_pct ? ` (${pc(a.blanket_tariff_pct)} blanket)` : ''}` : a.duty_source === 'customs entry' || a.duty_source === 'manual' ? 'in the rate' : '0%'}</em></span>
+          <span class="pr-kv"><i>Source</i><em>${a.duty_source === 'customs entry' ? `paid on entry ${p.duty_paid_entry || ''} ${p.duty_paid_at ? String(p.duty_paid_at).slice(0, 10) : ''}` : a.duty_source === 'AI / USITC' ? `AI · USITC ${p.duty_ai_checked_at ? String(p.duty_ai_checked_at).slice(0, 10) : ''}` : todo ? 'not researched yet — estimate' : a.duty_source}</em></span>
+          ${d?.flags?.length ? html`<span class="sub">⚠ ${d.flags[0]}</span>` : ''}
+          ${['category', 'default'].includes(a.duty_source) ? html`<span class="sub warn-text">An estimate — research it or add the rate from a 7501.</span>` : ''}
+          <a href="${`/admin/products/${p.id}#duty`}">Duty details →</a></span></span>`;
+    };
+    const row = ({ product: p, analysis: a }) => {
+      const tg = a.pricing.target_margin_pct; const sw = a.pricing.suggested_wholesale;
+      return html`<tr data-pr data-landed="${a.landed_cost ?? ''}" data-target="${tg}">
+      <td><div class="pr-prod">${pic(p)}<div><a href="${`/admin/products/${p.id}`}" class="pr-name">${p.product_name}</a> ${issues(a)}<div class="sub">${[p.supplier_name, p.supplier_sku, p.category].filter(Boolean).join(' · ')}</div></div></div></td>
+      <td class="r">${factory(p, a)}</td>
+      <td class="r">${landed(a)}</td>
+      <td class="r">${duty(p, a)}</td>
+      <td><div class="pr-in"><span class="pr-money"><i>$</i><input name="${`wh_${p.id}`}" type="number" step="0.01" min="0" value="${p.our_wholesale_usd ?? ''}" aria-label="${`Wholesale for ${p.product_name}`}" data-pr-wh ${editable ? '' : raw('disabled')}></span>${sw ? html`<button type="button" class="pr-sug" data-pr-sug="${sw}" title="${`Landed ÷ (1 − ${tg}% target)`}">sugg. ${m(sw)}</button>` : ''}</div></td>
+      <td class="r"><span class="pr-mg" data-pr-mg>${a.margin_pct == null ? html`<span class="sub">—</span>` : html`<b class="${a.margin_pct >= tg ? 'ok' : a.margin_pct >= tg - 5 ? 'near' : 'bad'}">${pc(a.margin_pct)}</b>`}</span><span class="sub">target ${tg}%</span></td>
+      <td><div class="pr-in"><span class="pr-money"><i>$</i><input name="${`rt_${p.id}`}" type="number" step="0.01" min="0" value="${p.our_retail_usd ?? ''}" aria-label="${`Retail for ${p.product_name}`}" data-pr-rt ${editable ? '' : raw('disabled')}></span><span class="sub" data-pr-rm>${a.pricing.retailer_margin_pct !== undefined ? `store margin ${pc(a.pricing.retailer_margin_pct)}` : ''}</span></div></td>
+      <td>${statusPill(p.status)}</td></tr>`;
+    };
+    const tile = (k, big, label, cls = '', extra = '') => html`<a class="${`pr-kpi ${cls} ${view === k ? 'on' : ''}`}" href="${qs({ view: view === k ? '' : k })}"><b>${big}</b><span>${label}</span>${extra}</a>`;
+    const SORTS = [['margin', 'Margin ↓'], ['landed', 'Landed ↑'], ['price', 'Factory price ↑'], ['newest', 'Newest'], ['score', 'Score ↓'], ['moq', 'MOQ ↑']];
+
     res.html(page({
       title: 'Pricing', nav: adminNav('pricing'), flash: takeFlash(req, res), wide: true,
-      body: html`<h1>Pricing</h1>
-      <p class="muted">Landed cost uses each product's costing option (or the default). Suggested wholesale = landed ÷ (1 − category target margin). Edit wholesale/retail and save all at once. For products made in China, the duty and any additional China tariff (Section 301 etc.) are read from the US tariff schedule (USITC) by AI and included in landed cost; a manual duty on the product page always wins.</p>
-      <p>${dutyHelp()}</p>
-      ${pendingResearch.length ? html`<form method="post" action="/admin/pricing/research-duty" class="inline"><button class="btn">Research duty &amp; China tariff (${pendingResearch.length} product${pendingResearch.length === 1 ? '' : 's'} not checked)</button> <span class="sub">Checks up to 6 at a time with AI. Press again for the rest.</span></form>` : ''}
-      ${filterBar(q, ctx, suppliers, '/admin/pricing')}
-      <form method="post" action="/admin/pricing"><div class="table-wrap"><table class="list edit">
-        <thead><tr><th>Product</th><th class="r">Price USD</th><th class="r">Freight</th><th class="r">Duty</th><th class="r">China tariff</th><th class="r">Fees+ins.</th><th class="r">Landed</th><th class="r">Cheapest option</th><th class="r">Target</th><th class="r">Sugg. wholesale</th><th>Our wholesale</th><th class="r">Our margin</th><th>Retail</th><th class="r">Retailer margin</th><th>Status</th></tr></thead>
-        <tbody>${list.map(({ product: p, analysis: a }) => html`<tr>
-          <td><a href="/admin/products/${p.id}">${p.product_name}</a><div class="sub">${p.supplier_name} · ${p.category || '—'}</div></td>
-          <td class="r">${fmt.money(a.unit_price_usd)}</td>
-          <td class="r">${fmt.money(a.primary?.freight_per_unit)}<div class="sub">${a.primary?.mode_label || ''}</div></td>
-          <td class="r">${fmt.money(a.primary?.duty_per_unit)}<div class="sub">${a.base_duty_pct}% · ${a.duty_source}</div></td>
-          <td class="r">${a.tariff_pct ? html`${fmt.money(a.primary?.tariff_per_unit)}<div class="sub">${a.tariff_pct}%${a.blanket_tariff_pct ? ` (${a.blanket_tariff_pct}% blanket)` : ''}</div>` : chinaOrigin(p) ? (p.duty_ai_checked_at || p.duty_rate_pct !== null && p.duty_rate_pct !== undefined ? (a.tariff_pct ? html`${fmt.money(a.primary?.tariff_per_unit)}<div class="sub">${a.tariff_pct}%</div>` : html`<span class="sub">${a.duty_source === 'manual' ? 'in manual duty' : 'none'}</span>`) : html`<span class="sub warn-text">not researched</span>`) : html`<span class="sub">n/a</span>`}</td>
-          <td class="r">${fmt.money(a.primary ? (a.primary.customs_fees_per_unit || 0) + (a.primary.insurance_per_unit || 0) : null)}</td>
-          <td class="r"><b>${fmt.money(a.landed_cost)}</b></td>
-          <td class="r">${a.cheapest && a.cheapest.option_id !== a.primary?.option_id ? html`${fmt.money(a.cheapest.landed_cost)}<div class="sub">${a.cheapest.mode_label}</div>` : html`<span class="sub">same</span>`}</td>
-          <td class="r">${a.pricing.target_margin_pct}%</td>
-          <td class="r">${fmt.money(a.pricing.suggested_wholesale)}</td>
-          <td><input name="wh_${p.id}" type="number" step="0.01" min="0" value="${p.our_wholesale_usd ?? ''}" placeholder="${a.pricing.suggested_wholesale ?? ''}" class="money"></td>
-          <td class="r ${a.margin_pct !== null && a.margin_pct < a.pricing.target_margin_pct ? 'neg' : 'pos'}">${fmt.pct(a.margin_pct)}</td>
-          <td><input name="rt_${p.id}" type="number" step="0.01" min="0" value="${p.our_retail_usd ?? ''}" placeholder="${p.suggested_retail_usd ?? ''}" class="money"></td>
-          <td class="r">${a.pricing.retailer_margin_pct !== undefined ? fmt.pct(a.pricing.retailer_margin_pct) : '—'}</td>
-          <td>${statusPill(p.status)}</td></tr>`)}</tbody></table></div>
+      body: html`<div class="pr-head"><div><h1>Pricing</h1><p class="sub">Factory price → landed cost per unit → our wholesale → store retail. Hover a number for its breakdown.</p></div>
+        <div class="pr-hacts"><span class="pr-how" tabindex="0" data-popcard>How it's worked out<span class="or-pc-card" data-wide><b>Landed cost</b><span>Factory price + freight (the product's shipping option, or the default) + duty + China tariffs + MPF/HMF + insurance, per unit.</span><b>Duty</b><span>First that exists: manual rate → HTS to declare → rate paid on the last 7501 → AI / USITC research → category default → default. A manual or paid rate already includes the China tariffs.</span><b>Suggested wholesale</b><span>Landed ÷ (1 − the category's target margin).</span></span></span>${dutyHelp()}</div></div>
+      <div class="pr-kpis">
+        ${tile('', fmt.num(filtered.length), 'products', '', html`<em>${priced.length} with a price</em>`)}
+        <span class="pr-kpi plain"><b class="${avgM != null && avgT != null && avgM < avgT ? 'neg' : ''}">${avgM == null ? '—' : pc(avgM)}</b><span>average margin</span><em>${avgT != null ? `target ${pc(avgT)}` : 'no prices yet'}</em></span>
+        ${tile('below', n.below, 'below target', n.below ? 'bad' : '')}
+        ${tile('noprice', n.noprice, 'no wholesale yet', n.noprice ? 'warn' : '')}
+        ${tile('nocost', n.nocost, "can't cost", n.nocost ? 'warn' : '', html`<em>missing carton or price</em>`)}
+        ${tile('duty', n.duty, 'duty to check', n.duty ? 'warn' : '')}
+        ${pendingResearch.length ? html`<form method="post" action="/admin/pricing/research-duty" class="pr-rsch" data-busy><button class="btn small">Research duty with AI</button><span class="sub">${Math.min(6, pendingResearch.length)} of ${pendingResearch.length} per run · USITC + Section 301</span></form>` : ''}
+      </div>
+      <form class="pr-filters" method="get" action="/admin/pricing" data-pr-filter>
+        ${view ? html`<input type="hidden" name="view" value="${view}">` : ''}
+        <span class="pr-search">${raw('<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>')}<input type="search" name="q" placeholder="Name, SKU, material, supplier" value="${q.q || ''}"></span>
+        ${ddSel('category', q.category || '', [['', 'All categories'], ...ctx.categoryNames.map((c) => [c, c])], { cls: 'pr-dd' })}
+        ${ddSel('supplier', q.supplier || '', [['', 'All suppliers'], ...suppliers.map((x) => [x.id, x.name]).sort((u, v) => String(u[1]).localeCompare(String(v[1])))], { cls: 'pr-dd' })}
+        ${ddSel('store', q.store || '', [['', 'Any store'], ...F.STORES.map((x) => [x, x])], { cls: 'pr-dd' })}
+        ${ddSel('status', q.status || '', [['', 'All statuses'], ...F.STATUSES.map((x) => [x, x])], { cls: 'pr-dd' })}
+        <span class="pr-sort">Sort ${ddSel('sort', q.sort || 'margin', SORTS, { cls: 'pr-dd' })}</span>
+        ${['q', 'category', 'supplier', 'store', 'status', 'view'].some((k) => q[k]) ? html`<a class="link small" href="/admin/pricing">Clear</a>` : ''}
+        <noscript><button class="btn small">Apply</button></noscript>
+      </form>
+      <form method="post" action="/admin/pricing" data-pr-form><div class="table-wrap pr-wrap"><table class="list pr-tbl">
+        <thead><tr><th>Product</th><th class="r">Factory</th><th class="r">Landed / unit</th><th class="r">Duty</th><th>Our wholesale</th><th class="r">Margin</th><th>Store retail</th><th>Status</th></tr></thead>
+        <tbody>${list.length ? list.map(row) : html`<tr><td colspan="8" class="pr-empty">Nothing here${view ? html` — <a href="${qs({ view: '' })}">show all</a>` : ''}.</td></tr>`}</tbody></table></div>
+        ${list.length === 300 ? html`<p class="sub">First 300 shown — narrow the filters to see the rest.</p>` : ''}
         <input type="hidden" name="ids" value="${list.map((i) => i.product.id).join(',')}">
-        <div class="form-actions"><button class="btn">Save prices</button> <button class="btn ghost" name="fill" value="1">Fill empty wholesale with suggested</button></div>
-      </form>`,
+        ${editable ? html`<div class="pr-save" data-pr-save><span class="sub" data-pr-count>Edit wholesale or retail, then save all at once.</span><button class="btn ghost small" name="fill" value="1" title="Empty wholesale prices get the suggested one">Fill empty with suggested</button><button class="btn">Save prices</button></div>` : ''}
+      </form>
+      <p class="pr-legend">${SEG.map(([k, l]) => html`<span><s class="${`pb-${k}`}"></s>${l}</span>`)}</p>`,
     }));
   }));
 
