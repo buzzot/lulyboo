@@ -156,7 +156,7 @@ module.exports = function crmRoutes(router, { db, config }) {
     const tile = (k, big, label, cls = '') => html`<a class="${`pr-kpi ${cls} ${view === k ? 'on' : ''}`}" href="${qs({ view: view === k ? '' : k })}"><b>${big}</b><span>${label}</span></a>`;
     const shown = view ? items.filter(G4.find((g) => g[0] === view)[2]).length : items.length;
     res.html(page({
-      title: 'Follow-ups', nav: adminNav('crm'), flash: takeFlash(req, res),
+      title: 'Follow-ups', nav: adminNav('crm'), flash: takeFlash(req, res), wide: true,
       body: html`<div class="pr-head"><div><h1>Follow-ups</h1><p class="sub">Calls, emails, samples and visits to chase — with Telegram pings${paired ? '' : ' once connected'}.</p></div>
         <div class="pr-hacts">${tabs('list')}<a class="${`cf-tg ${paired ? 'on' : ''}`}" href="#reminders" title="${paired ? `Telegram connected — morning summary ${C.digestHourLabel()} and pings before timed items` : 'Connect Telegram for reminders'}">${paired ? '✓ Telegram' : 'Telegram off'}</a><button type="button" class="btn" data-open-dialog="fu-new">+ New follow-up</button></div></div>
       <div class="pr-kpis">${tile('overdue', n.overdue, 'overdue', n.overdue ? 'bad' : '')}${tile('today', n.today, 'due today', n.today ? 'warn' : '')}${tile('week', n.week, 'next 7 days')}${tile('later', n.later, 'later')}
