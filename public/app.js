@@ -3034,6 +3034,7 @@
     var miss = suggest.filter(function (x) { return !on.some(function (b) { return b.getAttribute('data-sid') === x.sid && b.getAttribute('data-po') === x.po; }); }).map(function (x) { return x.po; });
     var warn = suggest.length && on.length && miss.length ? '<span class="ad-mis">⚠ AI found PO ' + esc(miss.join(', ')) + ' in this file, which is not ticked — check the POs before adding.</span>' : '';
     sum.innerHTML = !on.length ? 'Tick the PO(s) this file is for.' : !n ? 'Now drop the file.'
+      : kind() === 'CIPL' && n > 1 ? 'Will add ' + Array.prototype.map.call(input.files, function (f) { var t = ' ' + f.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ', pl = /packing| pl /.test(t), ci = /invoice| ci /.test(t); return '<b>' + esc(f.name) + '</b> as <b>' + (pl && !ci ? 'packing list' : ci && !pl ? 'commercial invoice' : 'CI + PL') + '</b>'; }).join(', ') + ' to <b>PO ' + esc(pos.join(', ')) + '</b>.' + warn
       : 'Will add <b>' + (n === 1 ? esc(input.files[0].name) : n + ' files') + '</b> as <b>' + esc(KN[kind()] || 'document') + '</b> to <b>PO ' + esc(pos.join(', ')) + '</b>' + (nSup > 1 ? ' of ' + nSup + ' suppliers' : '') + (on.length > 1 ? ' — one file, linked to all' : '') + '.' + warn;
   };
   document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-adk]'); if (!b) return; var k = form.querySelector('input[name=kind][value="' + b.getAttribute('data-adk') + '"]'); if (k) { k.checked = true; sync(); } });

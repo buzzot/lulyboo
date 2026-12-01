@@ -4328,3 +4328,4 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
   .wr-arr{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
   .wr-snap{padding:18px 14px}.wr-snap .sub{font-size:14px}
 }
+.dx-split{all:unset;cursor:pointer;font-size:12.5px;font-weight:600;color:#6c655c;border-bottom:1px dotted #c9c1b6;margin-right:auto}.dx-split:hover{color:#b3412e}

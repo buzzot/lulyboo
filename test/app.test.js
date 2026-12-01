@@ -6644,3 +6644,29 @@ test('record-only shipment: a PO added to the portal after the record was saved 
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual((await db.get('plan_containers', c.id)).record.pos.map((p) => p.po), ['610000', '310002']);   // link kept
 });
+
+test('shipment documents: "CI + PL" with a PL file and an INVOICE file files them separately; a combined file can be split', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const s = await db.insert('suppliers', { name: 'Level 10 Fashion' });
+  const c = await db.insert('plan_containers', { port: 'CNYTN', box: '40HQ', status: 'shipped', fwd: { atd: '2026-11-20' } });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '310002', sku: 'DPS', product: 'Dino Potty Seat', qty: 1968, container_id: c.id, shipped: true });
+  const up = async (names, kind) => { const fd = new FormData(); fd.append('kind', kind); fd.append('po', `${s.id}|310002`); for (const n of names) fd.append('file', new Blob([Buffer.from(`data ${n}`)], { type: 'application/vnd.ms-excel' }), n); return fetch(`${base}/admin/orders/shipments/${c.id}/upload`, { method: 'POST', body: fd, headers: { cookie }, redirect: 'manual' }); };
+  const r = await up(['LULYBOO2610009 PL 492CTNS (3).xlsx', 'LULYBOO2610009 LTSI26100092 INVOICE 492CTNS (2).xls'], 'CIPL');
+  assert.equal(r.status, 303);
+  const files = await db.list('plan_files');
+  assert.equal(files.find((f) => /PL 492CTNS/.test(f.name)).kind, 'Packing list');
+  assert.equal(files.find((f) => /INVOICE/.test(f.name)).kind, 'Invoice');
+  let pg = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.doesNotMatch(pg, /✓ CI <em>2<\/em>/); assert.doesNotMatch(pg, /Combined CI &amp; PL/);
+  // one file that is both stays combined; it can be split from the CI chip
+  for (const f of await db.list('plan_files')) await db.remove('plan_files', { id: f.id });
+  await up(['PO 310002 CI&PL.pdf'], 'CIPL');
+  const one = (await db.list('plan_files'))[0]; assert.equal(one.kind, 'Invoice & packing list');
+  pg = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.match(pg, /Only a PL/); assert.match(pg, /✓ Delete from CI and PL/);
+  await req(base, 'POST', `/admin/orders/shipments/${c.id}/doc/kind`, { cookie, form: { ref: one.id, to: 'Packing list' } });
+  assert.equal((await db.get('plan_files', one.id)).kind, 'Packing list');
+});

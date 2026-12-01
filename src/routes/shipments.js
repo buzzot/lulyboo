@@ -558,10 +558,11 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const rmForms = [];
     const rmId = (rm) => { rmForms.push(rm); return `dx-rm-${rmForms.length - 1}`; };
     const who = (x) => [/^Email from/.test(x.uploaded_by || '') ? 'by email' : x.uploaded_by ? `added by ${x.uploaded_by}` : '', sh(x.created_at)].filter(Boolean).join(' · ');
-    const pfx = (x) => ({ ...fl(x.name, `/admin/logistics/planning/files/${x.id}`, x.content_type, null, { src: 'plan', ref: x.id }), meta: who(x) });
+    const pfx = (x) => ({ ...fl(x.name, `/admin/logistics/planning/files/${x.id}`, x.content_type, null, { src: 'plan', ref: x.id }), meta: who(x), comb: x.kind === 'Invoice & packing list', fid: x.id });
+    const kindForms = []; const kfId = (ref, to) => { kindForms.push({ ref, to }); return `dx-kf-${kindForms.length - 1}`; };
     const fileCard = (list) => html`${list.map((x) => { const see = canSee(x.type); const u = `${x.url}?inline=1`;
       return html`<div class="dx-pf" data-armbox><div class="dx-pn"><b title="${x.name}">${x.name}</b>${x.meta ? html`<small>${x.meta}</small>` : ''}</div>
-        <div class="dx-pa">${see ? html`<a href="${u}" data-preview="${u}" data-type="${/image/.test(x.type) ? 'image' : 'doc'}" data-dl="${x.dl}">Open</a>` : ''}<a href="${x.dl}" download>Download</a>${x.rm && editable ? html`<button type="button" class="bd-del" data-arm aria-label="${`Delete ${x.name}`}" title="Delete this file">Delete</button><button class="bd-yes" form="${rmId(x.rm)}">✓ Delete</button>` : ''}</div></div>`; })}`;
+        <div class="dx-pa">${see ? html`<a href="${u}" data-preview="${u}" data-type="${/image/.test(x.type) ? 'image' : 'doc'}" data-dl="${x.dl}">Open</a>` : ''}<a href="${x.dl}" download>Download</a>${x.comb && x.col && editable ? html`<button class="dx-split" form="${kfId(x.fid, x.col === 'ci' ? 'Packing list' : 'Invoice')}" title="${x.col === 'ci' ? 'This file is only the packing list — take it off the CI' : 'This file is only the commercial invoice — take it off the PL'}">${x.col === 'ci' ? 'Only a PL' : 'Only a CI'}</button>` : ''}${x.rm && editable ? html`<button type="button" class="bd-del" data-arm aria-label="${`Delete ${x.name}`}" title="${x.comb ? 'Deletes the file — it goes from both CI and PL' : 'Delete this file'}">Delete</button><button class="bd-yes" form="${rmId(x.rm)}">${x.comb ? '✓ Delete from CI and PL' : '✓ Delete'}</button>` : ''}</div></div>`; })}`;
     const chip = (cls, label, list = [], tip = '', note = '') => {
       if (!list.length) return html`<span class="dx-chip ${cls}" title="${tip}">${label}</span>`;
       const x = list[0]; const see = canSee(x.type); const u = `${x.url}?inline=1`;
@@ -570,11 +571,11 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const nextFu = {};
     for (const p of r.pd?.pos || []) if (p.sc && p.missing.length) { try { const fr = await db.get('ship_confirmations', p.sc.id); const { sailing: sl } = await SD.factsOf(db, fr); nextFu[`${p.sid}|${p.po}`] = SD.nextFollowup(fr, SD.checklistOf(fr, await SD.filesOf(db, fr), sl, SD.chinaNow().day)); } catch { /* no follow-up shown */ } }
     const poRows = (r.pd?.pos || []).map((p, pi) => {
-      const ciIds = new Set(p.ci.map((x) => x.id)); const comb = p.pl.some((x) => ciIds.has(x.id));
+      const comb = p.ci.some((x) => x.kind === 'Invoice & packing list');
       const gone = r.pd.shipped ? ['miss', 'Missing'] : ['soft', 'Not yet'];
       const combNote = comb ? 'Combined CI & PL — one file for both' : '';
-      const ci = p.ci.length ? chip('ok', '✓ CI', p.ci.map(pfx), '', combNote) : p.pi.length ? chip('pi', 'PI only', p.pi.map(pfx)) : chip(gone[0], gone[1], [], r.pd.shipped ? 'Shipped without a commercial invoice for this PO' : 'Expected when the goods ship');
-      const pl = p.pl.length ? chip('ok', '✓ PL', p.pl.map(pfx), '', combNote) : chip(gone[0], gone[1]);
+      const ci = p.ci.length ? chip('ok', '✓ CI', p.ci.map((x) => ({ ...pfx(x), col: 'ci' })), '', combNote) : p.pi.length ? chip('pi', 'PI only', p.pi.map(pfx)) : chip(gone[0], gone[1], [], r.pd.shipped ? 'Shipped without a commercial invoice for this PO' : 'Expected when the goods ship');
+      const pl = p.pl.length ? chip('ok', '✓ PL', p.pl.map((x) => ({ ...pfx(x), col: 'pl' })), '', combNote) : chip(gone[0], gone[1]);
       const nx = nextFu[`${p.sid}|${p.po}`];
       return { ok: (p.ci.length ? 1 : 0) + (p.pl.length ? 1 : 0), html: html`<tr><td class="dx-po"><b>${p.po}</b><small title="${p.supplier}">${p.supplier}</small></td><td class="dx-cc">${ci}</td><td class="dx-cc">${pl}</td>
         <td class="dx-ask">${p.asked ? html`<b>${sh(p.asked)}</b>${nx && p.missing.length ? html`<small>next ${sh(nx)}</small>` : ''}` : html`<span class="sub">—</span>`}</td>
@@ -604,6 +605,7 @@ module.exports = function shipmentRoutes(router, { db, config }) {
         ${poRows.length ? html`<tr class="dx-grp"><td colspan="5">Whole ${r.kind === 'courier' ? 'shipment' : r.kind === 'lcl' ? 'shipment' : 'container'}</td></tr>` : ''}
         ${conRows.map((x) => x.html)}</tbody></table>
       <div class="dx-ft"><span class="sub">Hover a document to see its files · click to open</span>${addPos.length && editable ? html`<button type="button" class="link small" data-open-dialog="dx-add">+ Add file</button>` : ''}</div>
+      ${kindForms.map((k, i) => html`<form id="${`dx-kf-${i}`}" method="post" action="${BASE}/${r.id}/doc/kind" hidden><input type="hidden" name="ref" value="${k.ref}"><input type="hidden" name="to" value="${k.to}"></form>`)}
       ${rmForms.map((rm, i) => html`<form id="${`dx-rm-${i}`}" method="post" action="${BASE}/${r.id}/doc/remove" hidden><input type="hidden" name="src" value="${rm.src}"><input type="hidden" name="ref" value="${rm.ref}"><input type="hidden" name="i" value="${rm.i ?? ''}"><input type="hidden" name="back" value="docs"></form>`)}
     </section>`;
     // ── Add a document: tick the PO(s) it covers (one supplier), pick the type, drop the file; AI reads it and checks ──
@@ -767,6 +769,19 @@ module.exports = function shipmentRoutes(router, { db, config }) {
   }));
 
   // delete a wrong file (supplier document, forwarder attachment or delivery receipt); customs entries are kept
+  // a file filed as "CI + PL" that is really one of them: keep it as that document only
+  router.post(`${BASE}/:id/doc/kind`, G(async (req, res) => {
+    const { r } = await one(req.params.id); const { fields: x } = await parseForm(req);
+    const to = ['Invoice', 'Packing list'].includes(x.to) ? x.to : null; if (!to) throw new HttpError(400, 'Choose CI or PL');
+    const f = await db.get('plan_files', String(x.ref)).catch(() => null);
+    const ofPo = f && r.lines.some((l) => l.supplier_id === f.supplier_id && (f.pos || []).some((p) => PL.normPo(p) === PL.normPo(l.po)));
+    if (!f || (!ofPo && !r.scs.some((s) => s.id === f.shipment_id))) throw new HttpError(404, 'File not found');
+    await db.update('plan_files', { id: f.id }, { kind: to });
+    const sc = r.scs.find((s) => s.id === f.shipment_id);
+    if (sc) { const fresh = await db.get('ship_confirmations', sc.id); const { sailing } = await SD.factsOf(db, fresh);
+      await db.update('ship_confirmations', { id: sc.id }, { missing: SD.missingKinds(SD.checklistOf(fresh, await SD.filesOf(db, fresh), sailing, SD.chinaNow().day)), log: [...(fresh.log || []), { at: now(), text: `${f.name}: ${to} only (${by(req)})` }].slice(-60), updated_at: now() }); }
+    flash(res, 'ok', `${f.name} is now the ${to === 'Invoice' ? 'commercial invoice' : 'packing list'} only`); res.redirect(`${BASE}/${r.id}#docs`);
+  }));
   router.post(`${BASE}/:id/doc/remove`, G(async (req, res) => {
     const { r } = await one(req.params.id); const { fields: x } = await parseForm(req);
     let name = '';
@@ -880,13 +895,19 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const ups = Object.values(files || {}).flat().filter((x) => x.buffer?.length);
     if (!ups.length) throw new HttpError(400, 'Choose a file');
     const kinds = { Invoice: 'Invoice', 'Packing list': 'Packing list', CIPL: 'Invoice & packing list', 'Bill of lading': 'Bill of lading', 'Arrival notice': 'Arrival notice', 'Warehouse receipt': 'Warehouse receipt', 'Loading photos': 'Loading photos', Other: 'Other' };
+    // "CI + PL" with several files: a file named as a packing list or as an invoice is that document only;
+    // a file whose name says both (CI&PL) or neither is the combined one
+    const kindFor = (u) => {
+      if (f.kind !== 'CIPL' || ups.length < 2) return kinds[f.kind] || SD.kindOf(u.name, u.type);
+      const g = SD.kindOf(u.name, u.type); return g === 'Invoice' || g === 'Packing list' ? g : kinds.CIPL;
+    };
     const again = new Set(); const toRead = []; let scs = [];
     for (const sid of sids) {   // filed to each supplier's POs (one copy per supplier, listed once on the shipment)
       const sp = [...new Set(picks.filter((x) => x.sid === sid).map((x) => PL.normPo(x.po)))];
       const mine = r.scs.filter((s) => s.supplier_id === sid && (s.pos || []).some((p) => sp.includes(PL.normPo(p))));
       scs = scs.concat(mine);
       for (const u of ups) {
-        const kind = kinds[f.kind] || SD.kindOf(u.name, u.type);
+        const kind = kindFor(u);
         const out = await PL.storeFiles(db, sid, [u], { pos: sp, kind, by: by(req), shipmentId: mine[0]?.id || null, setKind: !!kinds[f.kind] });
         if (out.skipped.length) again.add(u.name);
         if (out.errors.length) throw new HttpError(400, out.errors.join(' · '));
