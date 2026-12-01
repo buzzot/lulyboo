@@ -4115,3 +4115,9 @@ div.wr-it{grid-template-columns:1fr auto}.wr-it.ok{border-color:#bfe0cb}.wr-it.o
 .rv-ph-h{font-size:12px;font-weight:700;color:#6b665f;margin:10px 0 4px}.rv-ph-h .sub{font-weight:400}
 .rv-docs{display:flex;gap:6px;flex-wrap:wrap}.rv-rep{margin:10px 0 0;font-size:12.5px}
 @media (max-width:1000px){.rv-grid{grid-template-columns:1fr}.rv-side{position:static}.rv-kpis{grid-template-columns:1fr 1fr}.rv-it-h{grid-template-columns:minmax(0,1fr) 110px}.rv-it-bar{display:none}.rv-head{flex-direction:column}}
+/* development projects: picture per project */
+.dp-cell{display:flex;align-items:center;gap:12px}
+.dp-pic{position:relative;flex:none;width:44px;height:44px;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#fff;display:grid;place-items:center;cursor:zoom-in}
+.dp-pic>img{width:100%;height:100%;object-fit:cover;display:block}.dp-pic.none{background:#f6f3ef;color:#c2bab0;cursor:default}
+.dp-pic:focus-visible{outline:2px solid var(--accent,#c8553d);outline-offset:2px}.dp-pic:hover{box-shadow:0 0 0 2px #e9c9c2}
+.pop-card .dp-pc,.dp-pc{gap:6px}.dp-pc img{width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:#f7f5f2;display:block}

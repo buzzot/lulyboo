@@ -6129,3 +6129,17 @@ test('warehouse manager: Warehouse + Receiving + price-free shipment view; adds 
   assert.equal((await req(base, 'POST', `/admin/warehouse/receipts/${rc.id}/delivered`, { cookie: sam, form: {} })).status, 403);
   assert.equal((await req(base, 'GET', '/admin/wh', { cookie: sam })).status, 200);
 });
+
+test('development projects list: a picture per project (photo first) with a bigger preview on hover', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  const a = await db.insert('dev_projects', { ref: 'DP-2001', name: 'Sponge bather', status: 'Draft', current_version: 1 });
+  await db.insert('dev_projects', { ref: 'DP-2002', name: 'Cat headphone', status: 'Draft', current_version: 1 });
+  await db.insert('dev_files', { project_id: a.id, name: 'drawing.pdf', kind: 'drawing', path: 'x', version: 1 });
+  const f = await db.insert('dev_files', { project_id: a.id, name: 'ref.jpg', kind: 'image', path: 'y', version: 1 });
+  const pg = (await req(base, 'GET', '/admin/projects', { cookie })).text;
+  assert.match(pg, new RegExp(`dp-pic" tabindex="0" data-popcard data-wide[^>]*><img src="/admin/dev-files/${f.id}\\?inline=1"`));
+  assert.match(pg, /dp-pic none/, 'placeholder when there is no picture');
+});
