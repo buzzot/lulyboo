@@ -10,6 +10,7 @@ const { sendEmail, staffInviteEmail, emailConfigured } = require('../email');
 const { guard } = require('./admin');
 
 const INVITE_DAYS = 7;
+const NO_EMAIL_ROLES = ['warehouse'];   // roles that may sign in with username + password only (no email)
 const USERNAME_RE = /^[a-z0-9._-]{3,30}$/;
 const TABLE_HELP = 'The staff tables are missing. Run the staff SQL from supabase/schema.sql in the Supabase SQL editor, then reload.';
 
@@ -43,7 +44,7 @@ module.exports = function staffRoutes(router, { db, config }) {
       body: html`<div class="head-row"><div><h1>Users &amp; roles</h1><p class="muted">Everyone who can sign in to the admin. The owner password (set in Railway) always works as a backup.</p></div></div>
       <section class="card"><h2>Team</h2>
         ${users.length ? html`<div class="table-wrap"><table class="list"><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th>Last login</th><th></th></tr></thead><tbody>
-        ${users.map((u) => html`<tr><td><b>${u.name}</b></td><td>${u.username}</td><td>${u.email}</td><td>${rolePill(u.role)}</td>
+        ${users.map((u) => html`<tr><td><b>${u.name}</b></td><td>${u.username}</td><td>${u.email || html`<span class="us-noem" title="Signs in with username and password only. An Admin resets the password.">no email · password only</span>`}</td><td>${rolePill(u.role)}</td>
           <td><span class="pill s-${u.status === 'active' ? 'complete' : u.status === 'invited' ? 'sent' : 'closed'}">${u.status === 'active' ? 'Active' : u.status === 'invited' ? 'Invited' : 'Deactivated'}</span></td>
           <td>${u.last_login ? fmt.date(u.last_login) : '—'}</td><td><a class="btn ghost small nowrap" href="/admin/users/${u.id}">Edit</a></td></tr>`)}
         </tbody></table></div>` : html`<p class="muted">No staff accounts yet. Add yourself first (role Admin), then your team.</p>`}
@@ -52,9 +53,10 @@ module.exports = function staffRoutes(router, { db, config }) {
         <form method="post" action="/admin/users" class="grid">
           <label><span class="lbl">Full name</span><input name="name" required></label>
           <label><span class="lbl">Username</span><input name="username" required autocapitalize="off" pattern="[A-Za-z0-9._\\-]{3,30}" title="3-30 letters, numbers, . _ -"></label>
-          <label><span class="lbl">Email</span><input type="email" name="email" required></label>
-          <label><span class="lbl">Role</span><select name="role">${roleOptions('manager')}</select></label>
-          <label class="span2"><span class="lbl">Temporary password (optional)</span><input type="text" name="password" autocomplete="off" placeholder="Leave empty to email an invitation link instead"><small class="muted">With a temporary password the user must change it at first login.</small></label>
+          <label><span class="lbl">Role</span>${require('./logistics-costs').ddSel('role', 'manager', Object.entries(ST.ROLES))}</label>
+          <label data-us-email><span class="lbl">Email <i class="sub" data-us-opt hidden>optional for Warehouse</i></span><input type="email" name="email" required data-us-noemail="${NO_EMAIL_ROLES.join(',')}"></label>
+          <div class="span2 us-pw"><label><span class="lbl">Temporary password <i class="sub" data-us-pwnote>optional — leave empty to email an invitation link</i></span><span class="us-pwrow"><input type="text" name="password" autocomplete="off" spellcheck="false" placeholder="At least 10 characters"><button type="button" class="btn ghost small" data-us-gen>Generate</button></span></label>
+            <small class="muted">The user must change it at first login. Without an email, only an Admin can reset it — write it down for them.</small></div>
           <div class="span2"><button class="btn small">Add user</button></div>
         </form>
         <h3>What each role can do</h3>
@@ -62,7 +64,7 @@ module.exports = function staffRoutes(router, { db, config }) {
         <li>${rolePill('director')} everything except users, settings and deleting; can read the audit log</li>
         <li>${rolePill('manager')} day-to-day work; pricing and logistics are view-only; no deleting (archive instead)</li>
         <li>${rolePill('whmanager')} the Warehouse page (every shipment heading to the warehouse, delivery plans, LFD), Receiving, and each shipment's dates, cargo and documents without prices; adds documents, can't delete them</li>
-        <li>${rolePill('warehouse')} Receiving only, on a phone or tablet: deliveries, arrival photos, pallet counts, submit the count. Can't see or change orders, prices or payments</li></ul>
+        <li>${rolePill('warehouse')} Receiving only, on a phone or tablet: deliveries, arrival photos, pallet counts, submit the count. Can't see or change orders, prices or payments. Can sign in without an email; signed out after 12 hours</li></ul>
       </section>`,
     }));
   }));
@@ -77,14 +79,16 @@ module.exports = function staffRoutes(router, { db, config }) {
     const back = (type, msg) => { flash(res, type, msg); return res.redirect('/admin/users'); };
     if (!name) return back('error', 'Enter a name');
     if (!USERNAME_RE.test(username) || username === 'owner') return back('error', 'Username: 3-30 letters, numbers, dot, dash or underscore');
-    if (!A.validEmail(email)) return back('error', 'Enter a valid email address');
-    if (users.some((u) => u.username === username || String(u.email).toLowerCase() === email)) return back('error', 'That username or email is already used');
     const temp = String(fields.password || '');
+    const noEmail = !email && NO_EMAIL_ROLES.includes(role);
+    if (!noEmail && !A.validEmail(email)) return back('error', NO_EMAIL_ROLES.includes(role) ? 'Enter a valid email address, or leave it empty' : 'Enter a valid email address (only Warehouse users can be added without one)');
+    if (noEmail && !temp) return back('error', 'Without an email, set a temporary password (use Generate)');
+    if (users.some((u) => u.username === username || (email && String(u.email || '').toLowerCase() === email))) return back('error', 'That username or email is already used');
     if (temp) { const bad = A.passwordProblem(temp); if (bad) return back('error', String(bad).replace(/⟪(.*?)⟫⟦.*?⟧/, '$1')); }
-    const row = { name, username, email, role, status: temp ? 'active' : 'invited', must_change: !!temp, password_hash: temp ? await A.hashPassword(temp) : null, created_by: req.staff.name };
+    const row = { name, username, email: email || null, role, status: temp ? 'active' : 'invited', must_change: !!temp, password_hash: temp ? await A.hashPassword(temp) : null, created_by: req.staff.name };
     const u = await db.insert('staff_users', row);
     await ST.audit(config, 'Added user', `${username} (${ST.ROLES[role]})`);
-    if (temp) return back('ok', `${name} added with a temporary password. They must change it at first login.`);
+    if (temp) return back('ok', `${name} added. Sign-in: username ${username} with the temporary password you set — they choose their own at first login.${noEmail ? ' No email on this account: reset it from their page if it is forgotten.' : ''}`);
     const out = await issueLink(u, { send: true });
     return back(out.emailed ? 'ok' : 'warn', `${name} added. ${linkNote(out, email)}`);
   }));
@@ -99,12 +103,15 @@ module.exports = function staffRoutes(router, { db, config }) {
         <form method="post" action="/admin/users/${u.id}" class="grid">
           <label><span class="lbl">Full name</span><input name="name" value="${u.name}" required></label>
           <label><span class="lbl">Username</span><input name="username" value="${u.username}" required autocapitalize="off"></label>
-          <label><span class="lbl">Email</span><input type="email" name="email" value="${u.email}" required></label>
+          <label><span class="lbl">Email${NO_EMAIL_ROLES.includes(u.role) ? html` <i class="sub">optional for Warehouse</i>` : ''}</span><input type="email" name="email" value="${u.email || ''}" ${NO_EMAIL_ROLES.includes(u.role) ? '' : raw('required')}></label>
           <label><span class="lbl">Role</span><select name="role">${roleOptions(u.role)}</select></label>
           <div class="span2"><button class="btn small">Save</button></div></form></section>
       <section class="card"><h2>Access</h2>
         <p class="muted">Status: <b>${u.status === 'active' ? 'Active' : u.status === 'invited' ? 'Invited (has not set a password yet)' : 'Deactivated'}</b>${u.last_login ? ` · last login ${fmt.date(u.last_login)}` : ''}</p>
-        <form method="post" action="/admin/users/${u.id}/link" class="inline-form"><button class="btn ghost small">${u.status === 'invited' ? 'Send invitation again' : 'Send password reset link'}</button></form>
+        ${u.email ? html`<form method="post" action="/admin/users/${u.id}/link" class="inline-form"><button class="btn ghost small">${u.status === 'invited' ? 'Send invitation again' : 'Send password reset link'}</button></form>` : ''}
+        ${ST.locked(u.username) ? html`<p class="us-lock">🔒 Locked after too many wrong passwords — unlocks ${ST.locked(u.username)}. Setting a new password unlocks it now.</p>` : ''}
+        <form method="post" action="/admin/users/${u.id}/password" class="us-reset" data-confirm="${`Set a new temporary password for ${u.name}? They are signed out everywhere and choose their own at next sign-in.`}"><span class="lbl">Set a new temporary password${u.email ? '' : html` <i class="sub">no email — this is how to reset it</i>`}</span><span class="us-pwrow"><input type="text" name="password" required minlength="10" autocomplete="off" spellcheck="false" placeholder="At least 10 characters"><button type="button" class="btn ghost small" data-us-gen>Generate</button><button class="btn small">Set</button></span></form>
+        <form method="post" action="/admin/users/${u.id}/signout" class="inline-form"><button class="btn ghost small">Sign out on all devices</button></form>
         <form method="post" action="/admin/users/${u.id}/toggle" class="inline-form"><button class="btn ${u.status === 'disabled' ? '' : 'danger-btn'} small">${u.status === 'disabled' ? 'Reactivate' : 'Deactivate'}</button></form>
         <p class="muted small">Deactivated users are signed out immediately. Accounts are never deleted, so the audit log keeps its history.</p>
       </section></div>`,
@@ -121,11 +128,11 @@ module.exports = function staffRoutes(router, { db, config }) {
     const username = String(fields.username || '').trim().toLowerCase();
     const email = A.normEmail(fields.email);
     const role = ST.ROLES[fields.role] ? fields.role : u.role;
-    if (!name || !USERNAME_RE.test(username) || username === 'owner' || !A.validEmail(email)) return back('error', 'Check the name, username and email');
-    if (users.some((x) => x.id !== u.id && (x.username === username || String(x.email).toLowerCase() === email))) return back('error', 'That username or email is already used');
+    if (!name || !USERNAME_RE.test(username) || username === 'owner' || (email ? !A.validEmail(email) : !NO_EMAIL_ROLES.includes(role))) return back('error', email ? 'Check the name, username and email' : 'An email is needed for this role (only Warehouse users can be without one)');
+    if (users.some((x) => x.id !== u.id && (x.username === username || (email && String(x.email || '').toLowerCase() === email)))) return back('error', 'That username or email is already used');
     if (u.role === 'admin' && role !== 'admin' && u.status === 'active' && activeAdmins(users).length < 2) return back('error', 'This is the last active Admin. Make someone else an Admin first.');
     const roleChanged = role !== u.role;
-    await db.update('staff_users', { id: u.id }, { name, username, email, role, session_version: roleChanged ? (u.session_version || 1) + 1 : u.session_version });
+    await db.update('staff_users', { id: u.id }, { name, username, email: email || null, role, session_version: roleChanged ? (u.session_version || 1) + 1 : u.session_version });
     await ST.audit(config, roleChanged ? 'Changed role' : 'Edited user', `${username}${roleChanged ? `: ${ST.ROLES[u.role]} → ${ST.ROLES[role]}` : ''}`);
     return back('ok', 'Saved');
   }));
@@ -145,6 +152,23 @@ module.exports = function staffRoutes(router, { db, config }) {
     await db.update('staff_users', { id: u.id }, { status: u.password_hash ? 'active' : 'invited' });
     await ST.audit(config, 'Reactivated user', u.username);
     return back('ok', 'Reactivated');
+  }));
+
+  // Admin sets a new temporary password (the only reset for users without an email): signs them out, unlocks, forces a change.
+  router.post('/admin/users/:id/password', G(async (req, res) => {
+    const u = await db.get('staff_users', req.params.id); if (!u) throw new HttpError(404, 'User not found');
+    const { fields } = await parseForm(req); const pw = String(fields.password || '');
+    const bad = A.passwordProblem(pw); if (bad) { flash(res, 'error', String(bad).replace(/⟪(.*?)⟫⟦.*?⟧/, '$1')); return res.redirect(`/admin/users/${u.id}`); }
+    await db.update('staff_users', { id: u.id }, { password_hash: await A.hashPassword(pw), must_change: true, status: u.status === 'disabled' ? 'disabled' : 'active', session_version: (u.session_version || 1) + 1, invite_hash: null, invite_expires: null });
+    ST.unlock(u.username);
+    await ST.audit(config, 'Set temporary password', u.username);
+    flash(res, 'ok', `New temporary password set for ${u.name}. They are signed out and choose their own at next sign-in.`); res.redirect(`/admin/users/${u.id}`);
+  }));
+  router.post('/admin/users/:id/signout', G(async (req, res) => {
+    const u = await db.get('staff_users', req.params.id); if (!u) throw new HttpError(404, 'User not found');
+    await db.update('staff_users', { id: u.id }, { session_version: (u.session_version || 1) + 1 });
+    await ST.audit(config, 'Signed out everywhere', u.username);
+    flash(res, 'ok', `${u.name} is signed out on all devices.`); res.redirect(`/admin/users/${u.id}`);
   }));
 
   router.post('/admin/users/:id/link', G(async (req, res) => {
@@ -191,7 +215,7 @@ module.exports = function staffRoutes(router, { db, config }) {
   // ── Forgot password (always the same answer, so it cannot be used to find accounts)
   router.get('/admin/forgot', async (req, res) => res.html(page({
     title: 'Forgot password', admin: true, flash: takeFlash(req, res),
-    body: html`<section class="card narrow"><h1>Forgot password</h1><p class="muted">Enter your email. If it belongs to a team account, we send a link to choose a new password.</p>
+    body: html`<section class="card narrow"><h1>Forgot password</h1><p class="muted">Enter your email. If it belongs to a team account, we send a link to choose a new password. No email on your account? Ask your manager to set a new password for you.</p>
     <form method="post" action="/admin/forgot"><label><span class="lbl">Email</span><input type="email" name="email" required autofocus></label>
     <div class="form-actions"><button class="btn">Send link</button> <a class="muted small" href="/admin/login">Back to login</a></div></form></section>`,
   })));
@@ -200,7 +224,7 @@ module.exports = function staffRoutes(router, { db, config }) {
     const { fields } = await parseForm(req);
     const email = A.normEmail(fields.email);
     try {
-      const u = (await db.list('staff_users')).find((x) => String(x.email).toLowerCase() === email && x.status !== 'disabled');
+      const u = email ? (await db.list('staff_users')).find((x) => x.email && String(x.email).toLowerCase() === email && x.status !== 'disabled') : null;
       if (u) { await issueLink(u, { send: true, reset: u.status !== 'invited' }); await ST.audit(config, 'Requested password reset', u.username, u); }
     } catch (e) { console.error('Staff forgot failed:', e.message); }
     flash(res, 'ok', 'If that email belongs to a team account, a link is on its way.');
@@ -218,7 +242,7 @@ module.exports = function staffRoutes(router, { db, config }) {
       <div class="cols"><section class="card"><h2>Details</h2>
         <form method="post" action="/admin/profile" class="grid">
           <label><span class="lbl">Full name</span><input name="name" value="${u.name}" required></label>
-          <label><span class="lbl">Email</span><input type="email" name="email" value="${u.email}" required></label>
+          <label><span class="lbl">Email${NO_EMAIL_ROLES.includes(u.role) ? html` <i class="sub">optional</i>` : ''}</span><input type="email" name="email" value="${u.email || ''}" ${NO_EMAIL_ROLES.includes(u.role) ? '' : raw('required')}></label>
           <p class="muted small span2">Username: <b>${u.username}</b> (ask an Admin to change it)</p>
           <div class="span2"><button class="btn small">Save</button></div></form></section>
       <section class="card"><h2>Change password</h2>
@@ -234,9 +258,10 @@ module.exports = function staffRoutes(router, { db, config }) {
     const { fields } = await parseForm(req);
     const name = String(fields.name || '').trim().slice(0, 120); const email = A.normEmail(fields.email);
     const users = await all();
-    if (!name || !A.validEmail(email)) flash(res, 'error', 'Check your name and email');
-    else if (users.some((x) => x.id !== req.staff.id && String(x.email).toLowerCase() === email)) flash(res, 'error', 'That email is already used');
-    else { await db.update('staff_users', { id: req.staff.id }, { name, email }); flash(res, 'ok', 'Saved'); }
+    const noEmailOk = !email && NO_EMAIL_ROLES.includes(req.staff.role);
+    if (!name || (!noEmailOk && !A.validEmail(email))) flash(res, 'error', 'Check your name and email');
+    else if (email && users.some((x) => x.id !== req.staff.id && x.email && String(x.email).toLowerCase() === email)) flash(res, 'error', 'That email is already used');
+    else { await db.update('staff_users', { id: req.staff.id }, { name, email: email || null }); flash(res, 'ok', 'Saved'); }
     res.redirect('/admin/profile');
   }));
   router.post('/admin/profile/password', G(async (req, res) => {

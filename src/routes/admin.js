@@ -486,9 +486,17 @@ module.exports = function adminRoutes(router, { db, config }) {
       return res.redirect(dest);
     }
     let user = null;
-    try { user = (await db.list('staff_users')).find((u) => u.username === ident || String(u.email).toLowerCase() === ident) || null; } catch { /* table not created yet */ }
+    try { user = (await db.list('staff_users')).find((u) => u.username === ident || (u.email && String(u.email).toLowerCase() === ident)) || null; } catch { /* table not created yet */ }
+    if (user && ST.locked(user.username)) { await ST.audit(config, 'Failed login', `${user.username} (locked)`, { name: user.username }); flash(res, 'error', `Too many wrong passwords. This account is locked until ${ST.locked(user.username)} — or ask an Admin to set a new password.`); return res.redirect('/admin/login'); }
     const ok = user && user.status === 'active' ? await A.verifyPassword(fields.password, user.password_hash) : (await A.verifyPassword(fields.password, 'scrypt$16384$AAAAAAAAAAAAAAAAAAAAAA==$' + Buffer.alloc(64).toString('base64')), false);
-    if (!ok) return fail(user ? user.status : 'unknown');
+    if (!ok) {
+      if (user && ST.noteFail(user.username)) {   // just locked: tell the admins (Telegram), keep it in the audit log
+        await ST.audit(config, 'Account locked', `${user.username}: 5 wrong passwords`, { name: user.username });
+        try { const tg = require('../telegram'); const st = await require('../crm').settingsRow(db); if (tg.enabled() && st?.telegram_chat_id) await tg.sendMessage(st.telegram_chat_id, `🔒 <b>${tg.escapeHtml(user.name)}</b> (${tg.escapeHtml(user.username)}) is locked for 15 minutes after 5 wrong passwords.`); } catch { /* best effort */ }
+      }
+      return fail(user ? user.status : 'unknown');
+    }
+    ST.unlock(user.username);
     loginAttempts.delete(ip);
     await db.update('staff_users', { id: user.id }, { last_login: new Date().toISOString() });
     ST.startSession(res, config, user);

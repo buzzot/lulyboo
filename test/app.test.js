@@ -6586,3 +6586,39 @@ test('development list: category column (click to filter) and category filter', 
   pg = (await req(base, 'GET', '/admin/projects?category=-', { cookie })).text;
   assert.match(pg, /Cat headphone/); assert.doesNotMatch(pg, /Sponge bather/);
 });
+
+test('users: warehouse account without email — temp password required, sign in by username, lockout after 5, admin reset, 12h session', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  // other roles still need an email; warehouse without email needs a password
+  await req(base, 'POST', '/admin/users', { cookie, form: { name: 'Ana', username: 'ana', email: '', role: 'manager', password: 'ocean-maple-lemon-54' } });
+  assert.equal((await db.list('staff_users')).length, 0);
+  await req(base, 'POST', '/admin/users', { cookie, form: { name: 'Luis', username: 'luis', email: '', role: 'warehouse' } });
+  assert.equal((await db.list('staff_users')).length, 0);
+  await req(base, 'POST', '/admin/users', { cookie, form: { name: 'Luis', username: 'luis', email: '', role: 'warehouse', password: 'ocean-maple-lemon-54' } });
+  const u = (await db.list('staff_users'))[0];
+  assert.equal(u.email, null); assert.equal(u.must_change, true);
+  assert.match((await req(base, 'GET', '/admin/users', { cookie })).text, /no email · password only/);
+  // "null" can't sign in as an account without email
+  let r = await req(base, 'POST', '/admin/login', { form: { username: 'null', password: 'ocean-maple-lemon-54' } });
+  assert.ok(!r.cookies.some((c) => /^lb_admin=[^;]+/.test(c) && !/lb_admin=;/.test(c)));
+  // username + password works, session is 12 hours
+  r = await req(base, 'POST', '/admin/login', { form: { username: 'luis', password: 'ocean-maple-lemon-54' } });
+  const ck = r.cookies.find((c) => c.startsWith('lb_admin='));
+  assert.ok(ck); assert.match(ck, /Max-Age=43200/i);
+  // 5 wrong passwords lock the account; even the right one is refused while locked
+  for (let i = 0; i < 5; i++) await req(base, 'POST', '/admin/login', { form: { username: 'luis', password: `wrong-${i}-password` } });
+  r = await req(base, 'POST', '/admin/login', { form: { username: 'luis', password: 'ocean-maple-lemon-54' } });
+  assert.ok(!r.cookies.some((c) => c.startsWith('lb_admin=') && !/lb_admin=;/.test(c)));
+  assert.match((await req(base, 'GET', `/admin/users/${u.id}`, { cookie })).text, /Locked after too many wrong passwords/);
+  // admin sets a new temporary password: unlocks, signs out (session version up), must change
+  await req(base, 'POST', `/admin/users/${u.id}/password`, { cookie, form: { password: 'willow-tiger-birch-33' } });
+  const u2 = await db.get('staff_users', u.id);
+  assert.equal(u2.must_change, true); assert.equal(u2.session_version, (u.session_version || 1) + 1);
+  r = await req(base, 'POST', '/admin/login', { form: { username: 'luis', password: 'willow-tiger-birch-33' } });
+  assert.ok(r.cookies.some((c) => c.startsWith('lb_admin=') && !/lb_admin=;/.test(c)));
+  await req(base, 'POST', `/admin/users/${u.id}/signout`, { cookie });
+  assert.equal((await db.get('staff_users', u.id)).session_version, u2.session_version + 1);
+});

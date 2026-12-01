@@ -3478,3 +3478,15 @@
   document.addEventListener('dragleave', function (e) { var box = e.target.closest && e.target.closest('[data-sd-drop]'); if (box && !box.contains(e.relatedTarget)) box.classList.remove('over'); });
   document.addEventListener('drop', function (e) { var box = e.target.closest && e.target.closest('[data-sd-drop]'); if (!box) return; e.preventDefault(); box.classList.remove('over'); send(box, e.dataTransfer.files[0]); });
 })();
+
+// Users: email optional for no-email roles; "Generate" makes an easy-to-type temporary password (word-word-word-00).
+(function () {
+  var W = ['amber','basil','cedar','delta','ember','fable','grove','harbor','iris','jade','kite','lemon','maple','north','ocean','pearl','quill','river','stone','tiger','umber','velvet','willow','yarrow','zephyr','coral','birch','comet','dune','flint','glade','hazel','lotus','mango','olive','plume','raven','sage','tulip','wren'];
+  function gen() { var a = new Uint32Array(4); crypto.getRandomValues(a); return [W[a[0] % W.length], W[a[1] % W.length], W[a[2] % W.length]].join('-') + '-' + String(a[3] % 90 + 10); }
+  document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-us-gen]'); if (!b) return; var i = b.parentNode.querySelector('input'); if (i) { i.value = gen(); i.focus(); i.select(); } });
+  var em = document.querySelector('[data-us-noemail]'); if (!em) return;
+  var form = em.form, roles = em.getAttribute('data-us-noemail').split(','), opt = form.querySelector('[data-us-opt]'), note = form.querySelector('[data-us-pwnote]'), pw = form.querySelector('input[name=password]');
+  function sync() { var r = (form.querySelector('input[name=role]') || {}).value || ''; var ok = roles.indexOf(r) >= 0; em.required = !ok; if (opt) opt.hidden = !ok;
+    var need = ok && !em.value.trim(); pw.required = need; if (note) note.textContent = need ? 'required — no email, so no invitation link' : 'optional — leave empty to email an invitation link'; }
+  form.addEventListener('change', sync); em.addEventListener('input', sync); sync();
+})();

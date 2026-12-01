@@ -90,9 +90,18 @@ function setViewAs(res, config, staff, role) {
   res.setCookie('lb_viewas', sign(`viewas:${role}:${staff.id}`, config.sessionSecret), { maxAge: 12 * 3600 });
 }
 
+// Warehouse accounts are often on shared phones / tablets: one shift, not two weeks.
+const SESSION_HOURS = { warehouse: 12 };
 function startSession(res, config, user) {
-  res.setCookie('lb_admin', sign(`staff:${user.id}:${user.session_version || 1}:${Date.now() + SESSION_DAYS * 86400_000}`, config.sessionSecret), { maxAge: SESSION_DAYS * 86400 });
+  const sec = (SESSION_HOURS[user.role] || SESSION_DAYS * 24) * 3600;
+  res.setCookie('lb_admin', sign(`staff:${user.id}:${user.session_version || 1}:${Date.now() + sec * 1000}`, config.sessionSecret), { maxAge: sec });
 }
+
+// Per-account lockout: 5 wrong passwords in 15 minutes lock that username for 15 minutes (on top of the per-IP limit).
+const LOCK_MAX = 5; const LOCK_MS = 15 * 60_000; const fails = new Map();
+function noteFail(username) { const k = String(username || '').toLowerCase(); const now = Date.now(); const f = fails.get(k) || { n: 0, t: now, until: 0 }; if (now - f.t > LOCK_MS) { f.n = 0; f.t = now; } f.n++; if (f.n >= LOCK_MAX) f.until = now + LOCK_MS; fails.set(k, f); return f.n >= LOCK_MAX && f.n === LOCK_MAX; }
+function locked(username) { const f = fails.get(String(username || '').toLowerCase()); if (!f || !f.until || f.until < Date.now()) return null; return new Date(f.until).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Los_Angeles' }); }
+function unlock(username) { fails.delete(String(username || '').toLowerCase()); }
 function startOwnerSession(res, config) {
   res.setCookie('lb_admin', sign(`admin:${Date.now() + SESSION_DAYS * 86400_000}`, config.sessionSecret), { maxAge: SESSION_DAYS * 86400 });
 }
@@ -139,4 +148,4 @@ function autoLabel(path) {
   return 'POST ' + path;
 }
 
-module.exports = { seesLanded, VIEW_ROLES, viewAs, setViewAs, ROLES, CAN, can, deny, current, runAs, currentStaff, startSession, startOwnerSession, audit, autoLabel, OWNER, SESSION_DAYS };
+module.exports = { noteFail, locked, unlock, seesLanded, VIEW_ROLES, viewAs, setViewAs, ROLES, CAN, can, deny, current, runAs, currentStaff, startSession, startOwnerSession, audit, autoLabel, OWNER, SESSION_DAYS };
