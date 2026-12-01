@@ -46,8 +46,13 @@ module.exports = function warehouseRoutes(router, { db, config }) {
     const STATE = { to_confirm: ['To confirm', 'warn'], confirmed: ['Confirmed', 'ok'], planned: ['Planned', 'bk'], unplanned: ['Not booked', ''] };
     const lfdTag = (x) => (x.lfd ? html`<span class="wh-lfd ${x.r.delivered ? '' : x.lfdLeft < 0 ? 'bad' : x.lfdLeft <= 1 ? 'bad' : x.lfdLeft <= 3 ? 'warn' : ''}" title="Last free day at the port">LFD ${sh(x.lfd)}${x.r.delivered ? '' : x.lfdLeft < 0 ? ` · ${-x.lfdLeft}d over` : x.lfdLeft === 0 ? ' · today' : ` · ${x.lfdLeft}d`}</span>` : html`<span class="sub">LFD —</span>`);
     const docTiles = (x) => html`<span class="wh-docs">${WH.DOCS.map(([k, s]) => { const fs = x.docs[k]; const need = x.r.delivered && WH.REQUIRED.includes(k); return html`<span class="wh-doc ${fs.length ? 'ok' : need ? 'miss' : ''}" title="${fs.length ? fs.map((f) => f.name).join('\n') : `${k}: ${need ? 'missing' : 'not yet'}`}">${fs.length ? html`<a href="${fileUrl(x, fs[0].i)}" target="_blank" rel="noopener">${s} ✓</a>` : s}</span>`; })}</span>`;
-    const planDlg = (x) => html`<dialog id="${`wh-plan-${x.r.id}`}" class="rp-modal wh-dlg" aria-labelledby="${`wh-plan-${x.r.id}-t`}"><form method="post" action="${`${BASE}/${x.r.id}/plan`}" data-busy>
+    const planDlg = (x) => html`<dialog id="${`wh-plan-${x.r.id}`}" class="rp-modal wh-dlg" aria-labelledby="${`wh-plan-${x.r.id}-t`}"><form method="post" action="${`${BASE}/${x.r.id}/plan`}" enctype="multipart/form-data" data-busy>
       <div class="rp-top"><h2 id="${`wh-plan-${x.r.id}-t`}">Delivery plan · ${x.r.title}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
+      <div class="wh-ub" data-wh-read="${`${BASE}/${x.r.c.id}/read`}">
+        <div class="mdrop small" data-filebox data-max="6"><div class="mdrop-box"><input type="file" name="file" multiple aria-label="Forwarder or trucker update"><span class="dz-main" data-main><b>Forwarder update?</b> Drop or paste (⌘V) the email screenshot, DO or PDF</span></div></div>
+        <textarea name="up_text" rows="1" placeholder="…or paste the email text" aria-label="Email text"></textarea>
+        <input type="hidden" name="read" value="">
+        <p class="wh-ub-st" data-wh-st role="status" hidden></p></div>
       <div class="wh-g3"><label>Last free day <input type="date" name="lfd" value="${x.d.lfd || x.lfd || ''}"></label><label>Port appointment <input type="date" name="port_appt" value="${x.d.port_appt || ''}"></label><label>Empty return by <input type="date" name="empty_return" value="${x.d.empty_return || ''}"></label>
         <label>Delivery day <input type="date" name="date" value="${x.d.date || ''}"></label><label>Time <input name="time" value="${x.d.time || ''}" placeholder="8:30am"></label><label>Trucker <input name="trucker" value="${x.d.trucker || ''}" placeholder="e.g. AFTY LAX"></label></div>
       <label>Deliver to <input name="warehouse" value="${x.d.warehouse || x.r.c.delivered_to || 'Bake Warehouse, 15041 Bake Pkwy, Irvine'}"></label>
@@ -123,9 +128,27 @@ module.exports = function warehouseRoutes(router, { db, config }) {
     res.redirect(BASE);
   }));
   router.post(`${BASE}/inbox/:item/dismiss`, G(async (req, res) => { await WH.dismiss(db, req.params.item); flash(res, 'ok', 'Removed'); res.redirect(BASE); }));
+  // the plan popup's update box: read a dropped / pasted forwarder update and hand the facts back (nothing saved)
+  router.post(`${BASE}/:id/read`, G(async (req, res) => {
+    const c = await one(req.params.id); const { fields: f, files } = await parseForm(req, { limitBytes: 40 * 1024 * 1024 });
+    const list = (files.file || []).filter((x) => x.buffer?.length); const text = String(f.up_text || '').trim();
+    res.setHeader?.('Content-Type', 'application/json');
+    if (!list.length && !text) return res.end(JSON.stringify({ ok: false, error: 'Nothing to read' }));
+    try {
+      const r = await WH.read({ text, files: list });
+      const other = r.container_no && c.container_no && String(r.container_no).replace(/\W/g, '').toUpperCase() !== String(c.container_no).replace(/\W/g, '').toUpperCase() ? r.container_no : null;
+      res.end(JSON.stringify({ ok: true, r, other }));
+    } catch (e) { res.end(JSON.stringify({ ok: false, error: `Couldn't read it: ${String(e.message).slice(0, 120)}` })); }
+  }));
   router.post(`${BASE}/:id/plan`, G(async (req, res) => {
-    const { fields: f } = await parseForm(req); const c = await one(req.params.id);
-    try { await WH.setPlan(db, c, f, by(req)); flash(res, 'ok', `${titleOf(c)}: plan saved`); } catch (e) { flash(res, 'warn', WH.isMissing(e) ? 'Run supabase/warehouse.sql in Supabase first' : e.message); }
+    const { fields: f, files } = await parseForm(req, { limitBytes: 40 * 1024 * 1024 }); let c = await one(req.params.id);
+    const list = (files?.file || []).filter((x) => x.buffer?.length); const text = String(f.up_text || '').trim();
+    try {
+      // a forwarder update dropped in the popup: file it on the container and log it (read once, in the popup)
+      if (list.length || text) { let pre = null; try { pre = f.read ? JSON.parse(f.read) : null; } catch { pre = null; }
+        await WH.ingest(db, config, { text, files: list, by: by(req), containerId: c.id, pre }); c = await one(c.id); }
+      await WH.setPlan(db, c, f, by(req)); flash(res, 'ok', `${titleOf(c)}: plan saved${list.length || text ? ' · update filed' : ''}`);
+    } catch (e) { flash(res, 'warn', WH.isMissing(e) ? 'Run supabase/warehouse.sql in Supabase first' : e.message); }
     res.redirect(`${BASE}#c-${c.id}`);
   }));
   router.post(`${BASE}/:id/confirm`, G(async (req, res) => {

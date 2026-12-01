@@ -4121,3 +4121,9 @@ div.wr-it{grid-template-columns:1fr auto}.wr-it.ok{border-color:#bfe0cb}.wr-it.o
 .dp-pic>img{width:100%;height:100%;object-fit:cover;display:block}.dp-pic.none{background:#f6f3ef;color:#c2bab0;cursor:default}
 .dp-pic:focus-visible{outline:2px solid var(--accent,#c8553d);outline-offset:2px}.dp-pic:hover{box-shadow:0 0 0 2px #e9c9c2}
 .pop-card .dp-pc,.dp-pc{gap:6px}.dp-pc img{width:100%;max-height:300px;object-fit:contain;border-radius:8px;background:#f7f5f2;display:block}
+/* delivery plan: forwarder update box */
+.wh-ub{display:flex;flex-direction:column;gap:6px;margin:2px 0 14px;padding:10px;border:1px dashed #e2cdc8;border-radius:12px;background:#fdfaf9}
+.wh-ub .mdrop.small .mdrop-box{min-height:0;padding:10px 12px}.wh-ub .dz-main{font-size:13.5px}
+.wh-ub textarea{font-size:13.5px;min-height:34px;resize:vertical}
+.wh-ub-st{margin:2px 2px 0;font-size:13px;line-height:1.45}.wh-ub-st.busy{color:#8a8680}.wh-ub-st.ok{color:#2c6a42}.wh-ub-st.warn{color:#a8611b}
+.wh-filled{background:#fff8e1!important;border-color:#e8c76a!important;box-shadow:0 0 0 2px #f6e7b3}

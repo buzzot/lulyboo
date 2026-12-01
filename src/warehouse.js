@@ -100,10 +100,11 @@ function match(containers, r, text, from = '') {
 }
 
 /** Pasted / dropped update → the container's delivery plan. Returns { c, r } or { c: null } when no match. */
-async function ingest(db, config, { text = '', files = [], by = null, containerId = null, from = '' }) {
+async function ingest(db, config, { text = '', files = [], by = null, containerId = null, from = '', pre = null }) {
   const containers = await db.list('plan_containers').catch(() => []);
   let r = {};
-  try { r = await read({ text, files }); } catch (e) { r = { summary: `Could not read it automatically (${String(e.message).slice(0, 80)}).` }; }
+  if (pre && typeof pre === 'object') r = pre;   // already read in the plan popup — don't read it twice
+  else try { r = await read({ text, files }); } catch (e) { r = { summary: `Could not read it automatically (${String(e.message).slice(0, 80)}).` }; }
   const c = containerId ? containers.find((x) => x.id === containerId) : match(containers, r, `${text} ${files.map((f) => f.name).join(' ')}`, from || (String(text).match(/^from:.*?([^\s<>"]+@[^\s<>"]+)/im) || [])[1] || '');
   if (!c) return { c: null, r };
   const d = { ...(c.delivery || {}) };

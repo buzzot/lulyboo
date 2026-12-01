@@ -356,6 +356,7 @@
         input.files = dt.files;
         note.innerHTML = skipped.length ? L('Skipped: ' + esc(skipped.join(', ')), '已跳过：' + esc(skipped.join('，'))) : '';
         render();
+        try { zone.dispatchEvent(new CustomEvent('filebox:change', { bubbles: true })); } catch (x) { /* old browser */ }
       };
       input.addEventListener('change', function () { var picked = Array.prototype.slice.call(input.files); input.files = dt.files; add(picked); });
       ['dragenter', 'dragover'].forEach(function (ev) { zone.addEventListener(ev, function (e) { if (!hasFiles(e)) return; e.preventDefault(); box.classList.add('over'); }); });
@@ -3388,4 +3389,37 @@
   var m = /[?&]l=([^&#]+)/.exec(location.search); if (!m) return;
   var row = document.getElementById('l-' + decodeURIComponent(m[1])); var inp = row && row.querySelector('[data-wb-in]');
   if (inp && window.matchMedia('(min-width: 900px)').matches) { inp.focus(); }
+})();
+
+// Delivery plan popup: a forwarder update dropped / pasted in the small box is read right away and fills the plan
+(function () {
+  var MAP = { lfd: 'lfd', port_appt: 'port_appt', delivery_date: 'date', delivery_time: 'time', empty_return: 'empty_return', trucker: 'trucker', warehouse: 'warehouse' };
+  var LBL = { lfd: 'LFD', port_appt: 'port appointment', date: 'delivery', time: 'time', empty_return: 'empty return', trucker: 'trucker', warehouse: 'deliver to' };
+  var md = function (v) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ''); return m ? ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2] - 1] + ' ' + (+m[3]) : v; };
+  function read(box) {
+    var form = box.closest('form'), st = box.querySelector('[data-wh-st]'), fd = new FormData();
+    var inp = box.querySelector('input[type=file]'), ta = box.querySelector('textarea');
+    Array.prototype.forEach.call(inp.files || [], function (f) { fd.append('file', f, f.name); });
+    if (ta.value.trim()) fd.append('up_text', ta.value);
+    if (!(inp.files && inp.files.length) && !ta.value.trim()) { st.hidden = true; return; }
+    st.hidden = false; st.className = 'wh-ub-st busy'; st.textContent = 'Reading the update…';
+    var csrf = document.querySelector('meta[name=csrf-token]'); var h = {}; if (csrf) h['x-csrf-token'] = csrf.content;
+    fetch(box.getAttribute('data-wh-read'), { method: 'POST', body: fd, credentials: 'same-origin', headers: h }).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j.ok) throw new Error(j.error || 'Could not read it');
+      var r = j.r || {}, done = [];
+      form.querySelector('[name=read]').value = JSON.stringify(r);
+      Object.keys(MAP).forEach(function (k) {
+        var v = r[k]; if (v == null || v === '') return; var el = form.querySelector('[name=' + MAP[k] + ']'); if (!el) return;
+        v = String(v).trim(); if (el.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+        if (el.value === v) return;
+        var was = el.value; el.value = v; el.classList.add('wh-filled'); el.title = was ? 'Was ' + (el.type === 'date' ? md(was) : was) + ' — from the update' : 'From the update';
+        done.push(LBL[MAP[k]] + ' ' + (el.type === 'date' ? md(v) : v) + (was ? ' (was ' + (el.type === 'date' ? md(was) : was) + ')' : ''));
+      });
+      st.className = 'wh-ub-st ' + (j.other ? 'warn' : 'ok');
+      st.textContent = (j.other ? '⚠ This update is about container ' + j.other + ', not this one. ' : '') + (r.summary ? r.summary + ' ' : '') + (done.length ? '— filled ' + done.join(', ') + '. Check and save.' : '— nothing new for the plan; the files are filed when you save.');
+    }).catch(function (x) { st.className = 'wh-ub-st warn'; st.textContent = x.message + ' — fill the plan by hand; the files are still filed when you save.'; });
+  }
+  document.addEventListener('filebox:change', function (e) { var box = e.target.closest && e.target.closest('[data-wh-read]'); if (box) read(box); });
+  document.addEventListener('paste', function (e) { var ta = e.target; if (ta && ta.name === 'up_text' && ta.closest('[data-wh-read]')) setTimeout(function () { ta.rows = 4; read(ta.closest('[data-wh-read]')); }, 30); });
+  document.addEventListener('change', function (e) { var ta = e.target; if (ta && ta.name === 'up_text' && ta.closest('[data-wh-read]')) read(ta.closest('[data-wh-read]')); });
 })();

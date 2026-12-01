@@ -6143,3 +6143,31 @@ test('development projects list: a picture per project (photo first) with a bigg
   assert.match(pg, new RegExp(`dp-pic" tabindex="0" data-popcard data-wide[^>]*><img src="/admin/dev-files/${f.id}\\?inline=1"`));
   assert.match(pg, /dp-pic none/, 'placeholder when there is no picture');
 });
+
+test('delivery plan popup: a dropped forwarder update is read (no save), then Save plan files it and keeps the plan', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  process.env.ANTHROPIC_API_KEY = 'test'; let calls = 0;
+  const realFetch = global.fetch;
+  global.fetch = async (url, opts) => { if (String(url).startsWith('https://api.anthropic.com')) { calls++; const b = JSON.parse(opts.body); return new Response(JSON.stringify({ model: 'x', usage: {}, content: [{ type: 'tool_use', name: b.tool_choice.name, input: { is_delivery: true, container_no: 'MSKU7730012', lfd: '2026-12-04', delivery_date: '2026-12-03', delivery_time: '9:00am', trucker: 'Armlogi Trucking', documents: [{ file_name: 'DO 90513.pdf', type: 'delivery_order' }], summary: 'Deliver Dec 3 9:00am' } }] }), { status: 200 }); } return realFetch(url, opts); };
+  t.after(() => { global.fetch = realFetch; delete process.env.ANTHROPIC_API_KEY; });
+  const c = await db.insert('plan_containers', { name: 'YN0010', box: '40HQ', status: 'shipped', container_no: 'MSKU7730012', delivery: { lfd: '2026-12-01' } });
+  const pdf = () => new Blob(['%PDF do'], { type: 'application/pdf' });
+  let fd = new FormData(); fd.append('file', pdf(), 'DO 90513.pdf');
+  const j = await (await fetch(`${base}/admin/warehouse/${c.id}/read`, { method: 'POST', headers: { cookie }, body: fd })).json();
+  assert.equal(j.ok, true); assert.equal(j.r.lfd, '2026-12-04'); assert.equal(j.other, null);
+  assert.equal(((await db.get('plan_containers', c.id)).delivery_files || []).length, 0, 'reading saves nothing');
+  // save: the popup's fields (as the AI filled them, the time changed by hand) + the file + what was read
+  fd = new FormData(); for (const [k, v] of Object.entries({ lfd: '2026-12-04', port_appt: '', empty_return: '', date: '2026-12-03', time: '9:30am', trucker: 'Armlogi Trucking', warehouse: 'Bake Warehouse', resp_name: '', resp_email: '', up_text: '', read: JSON.stringify(j.r) })) fd.append(k, v);
+  fd.append('file', pdf(), 'DO 90513.pdf');
+  assert.equal((await fetch(`${base}/admin/warehouse/${c.id}/plan`, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' })).status, 303);
+  const after = await db.get('plan_containers', c.id);
+  assert.equal(after.delivery.lfd, '2026-12-04'); assert.equal(after.delivery.date, '2026-12-03'); assert.equal(after.delivery.time, '9:30am', 'your edit wins');
+  assert.equal(after.delivery_files.length, 1); assert.equal(after.delivery_files[0].kind, 'Delivery order');
+  assert.equal(after.delivery.updates.length, 1); assert.equal(calls, 1, 'read once, not again on save');
+  // a plain plan save (no update) still works
+  assert.equal((await req(base, 'POST', `/admin/warehouse/${c.id}/plan`, { cookie, form: { date: '2026-12-05', time: '8:00am' } })).status, 303);
+  assert.equal((await db.get('plan_containers', c.id)).delivery.date, '2026-12-05');
+});
