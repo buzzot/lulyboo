@@ -153,25 +153,55 @@ function normalize(r) {
   };
 }
 
+/** Same B/L number — also when one side carries the carrier / forwarder SCAC prefix (ANBF + NBAF2610333A). */
+const blSame = (a, b) => { const x = code(a); const y = code(b); if (!x || !y) return false; if (x === y) return true; const [s, l] = x.length < y.length ? [x, y] : [y, x]; return s.length >= 8 && l.endsWith(s); };
+
+/** Which shipment an entry is for — no side effects. Order: house / master B/L (the container's forwarder facts,
+ *  its record files, the suppliers' B/Ls), then the container holding most of the entry's POs, then the container
+ *  holding most of the item codes printed on its lines. → { container, reason } (container null when unsure). */
+function matchContainer(e, { containers = [], scs = [], lines = [], poHint = [], taken = new Set() } = {}) {
+  // dates: an entry is filed after the goods sail and around arrival (sailed − 3 d … arrived + 60 d); unknown dates don't rule out
+  const ed = String(e.entry_date || e.facts?.entry_date || e.facts?.import_date || '').slice(0, 10);
+  const dt = (x) => (x ? Date.parse(String(x).slice(0, 10)) : NaN); const DAY = 864e5;
+  const fits = (c, strict) => { const t = dt(ed); const from = dt(c.fwd?.atd || c.fwd?.etd); const to = dt(c.fwd?.ata || c.fwd?.eta);
+    if (Number.isNaN(t) || (Number.isNaN(from) && Number.isNaN(to))) return !strict;
+    return (Number.isNaN(from) || t >= from - 3 * DAY) && (Number.isNaN(to) || t <= to + 60 * DAY); };
+  const bls = [...(e.hbls || []), e.mbl].filter((x) => code(x).length >= 6);
+  const blsOf = (c) => [c.fwd?.hbl_no, c.fwd?.mbl_no, ...((c.record || {}).files || []).flatMap((x) => [x.ai?.facts?.hbl_no, x.ai?.facts?.mbl_no]),
+    ...scs.filter((s) => s.container_id === c.id).flatMap((s) => [s.bl_no, s.facts?.bl_no])].filter(Boolean);
+  for (const b of bls) {
+    const hit = containers.filter((c) => blsOf(c).some((x) => blSame(x, b)));
+    if (hit.length === 1) return { container: hit[0], reason: `${(e.hbls || []).includes(b) ? 'house' : 'master'} B/L ${b}` };
+  }
+  // the container with most of the POs (a PO split over two containers: the one with more of them wins; a tie stays open)
+  const best = (score) => { const top = Object.entries(score).sort((a, b) => b[1] - a[1]); return top.length && (top.length === 1 || top[0][1] > top[1][1]) ? containers.find((c) => c.id === top[0][0]) : null; };
+  const pos = [...new Set([...(e.pos || []), ...poHint, ...(e.lines || []).flatMap((l) => l.pos || [])].map(PL.normPo))].filter(Boolean);
+  if (pos.length) {
+    const ok = new Set(containers.filter((c) => fits(c, false)).map((c) => c.id));
+    const score = {}; for (const p of pos) for (const id of new Set(lines.filter((l) => ok.has(l.container_id) && PL.normPo(l.po) === p).map((l) => l.container_id))) score[id] = (score[id] || 0) + 1;
+    const c = best(score); if (c) return { container: c, reason: `PO ${pos.join(', ')}` };
+  }
+  const codes = [...new Set((e.lines || []).flatMap((l) => l.codes || (l.products || []).map((p) => p.code)).map(code))].filter((k) => k.length >= 3);
+  if (codes.length) {
+    // the same SKUs come back on reorders: only containers without a 7501 yet, with known dates that fit the entry
+    const ok = new Set(containers.filter((c) => !taken.has(c.id) && fits(c, true)).map((c) => c.id));
+    const score = {}; for (const k of codes) for (const id of new Set(lines.filter((l) => ok.has(l.container_id) && (code(l.sku) === k || code(l.product).startsWith(k))).map((l) => l.container_id))) score[id] = (score[id] || 0) + 1;
+    const c = best(score); if (c && score[c.id] >= Math.min(2, codes.length)) return { container: c, reason: `item codes on the 7501 (${score[c.id]} of ${codes.length})` };
+  }
+  return { container: null, reason: null };
+}
+
 /** Container, PO lines and catalog products for an entry. */
 async function link(db, e, { containerId = null, poHint = [] } = {}) {
   const cs = await db.list('plan_containers').catch(() => []);
-  const scs = await db.list('ship_confirmations').catch(() => []);
   let container = containerId ? cs.find((c) => c.id === containerId) : null; let reason = container ? 'added on this shipment' : null;
-  const same = (a, b) => a && b && code(a) === code(b);
   if (!container) {
-    for (const h of e.hbls) {
-      const c = cs.find((x) => same(x.fwd?.hbl_no, h)) || cs.find((x) => scs.some((s) => s.container_id === x.id && (same(s.bl_no, h) || same(s.facts?.bl_no, h))));
-      if (c) { container = c; reason = `house B/L ${h}`; break; }
-    }
+    const taken = new Set((await db.list('customs_entries').catch(() => [])).filter((x) => x.container_id && ['pending', 'saved'].includes(x.status)).map((x) => x.container_id));
+    const m = matchContainer(e, { containers: cs, scs: await db.list('ship_confirmations').catch(() => []), lines: await db.list('plan_orders').catch(() => []), poHint, taken });
+    container = m.container; reason = m.reason;
   }
-  if (!container && e.mbl) { const c = cs.find((x) => same(x.fwd?.mbl_no, e.mbl)); if (c) { container = c; reason = `master B/L ${e.mbl}`; } }
   const allLines = await db.list('plan_orders').catch(() => []);
   const pos = [...new Set([...e.pos, ...poHint].map(PL.normPo))].filter(Boolean);
-  if (!container && pos.length) {
-    const ids = [...new Set(allLines.filter((l) => l.container_id && pos.includes(PL.normPo(l.po))).map((l) => l.container_id))];
-    if (ids.length === 1) { container = cs.find((c) => c.id === ids[0]); reason = `PO ${e.pos.join(', ')}`; }
-  }
   // order lines in scope: the container's, plus any PO written on the entry
   const scope = allLines.filter((l) => (container && l.container_id === container.id) || pos.includes(PL.normPo(l.po)));
   const prodCache = {};
@@ -476,4 +506,29 @@ async function removeEntry(db, e) {
 /** Effective rate of a line (base + chapter 99), %. */
 const lineRate = (l) => Math.round(((l.rate || 0) + (l.extras || []).reduce((a, x) => a + (x.rate || 0), 0)) * 10) / 10;
 
-module.exports = { removeEntry, setPaid, brokerDraft, TOOL, HTS_TOOL, read, normalize, link, allocate, variants, checks, reviewHts, createEntry, save, confirmHts, lineRate, fmtHts, digits, customsAddress, missingTable };
+/** Entries no shipment claimed yet (read before the B/L was in, or a B/L written differently): match them again
+ *  against what is known now. Pure on the lists given; saves the ones it can place. Skips ones unlinked by hand. */
+async function relink(db, entries, { containers, scs, lines }) {
+  let n = 0;
+  for (const e of entries) {
+    if (e.container_id || !['pending', 'saved'].includes(e.status) || e.match_reason === 'unlinked by hand') continue;
+    const taken = new Set(entries.filter((x) => x.container_id && ['pending', 'saved'].includes(x.status)).map((x) => x.container_id));
+    const m = matchContainer(e, { containers, scs, lines, taken }); if (!m.container) continue;
+    const pos = [...new Map([...(e.pos || []), ...lines.filter((l) => l.container_id === m.container.id).map((l) => l.po)].filter(Boolean).map((p) => [PL.normPo(p), p])).values()];
+    try { await db.update('customs_entries', { id: e.id }, { container_id: m.container.id, match_reason: m.reason, pos }); Object.assign(e, { container_id: m.container.id, match_reason: m.reason, pos }); n++; } catch (err) { console.error('Customs relink failed:', err.message); }
+  }
+  return n;
+}
+
+/** Link an entry to a shipment by hand (or unlink it: containerId empty). */
+async function setContainer(db, e, containerId) {
+  const c = containerId ? await db.get('plan_containers', containerId).catch(() => null) : null;
+  if (containerId && !c) throw Object.assign(new Error('Shipment not found'), { status: 404 });
+  const ls = c ? await db.list('plan_orders', { filters: { container_id: c.id } }).catch(() => []) : [];
+  const pos = c ? [...new Map([...(e.pos || []), ...ls.map((l) => l.po)].filter(Boolean).map((p) => [PL.normPo(p), p])).values()] : (e.pos || []);
+  await db.update('customs_entries', { id: e.id }, { container_id: c ? c.id : null, match_reason: c ? 'linked by hand' : 'unlinked by hand', pos });
+  if (c) { const lines = e.lines || []; await variants(db, lines, c.id).catch(() => null); await db.update('customs_entries', { id: e.id }, { lines }).catch(() => null); }
+  return c;
+}
+
+module.exports = { matchContainer, blSame, relink, setContainer, removeEntry, setPaid, brokerDraft, TOOL, HTS_TOOL, read, normalize, link, allocate, variants, checks, reviewHts, createEntry, save, confirmHts, lineRate, fmtHts, digits, customsAddress, missingTable };

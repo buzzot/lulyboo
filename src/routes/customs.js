@@ -31,6 +31,14 @@ async function brokerEmail(db, e) {
   return prev ? String(prev.from_email).replace(/^.*<([^>]+)>.*$/, '$1').trim() : '';
 }
 
+/** Shipments a 7501 can be linked to: sailed or arrived containers / LCL (newest arrival first), plus record-only ones. */
+async function shipChoices(db, e) {
+  const SN = require('../shipname');
+  const cs = (await db.list('plan_containers').catch(() => [])).filter((c) => c.id === e.container_id || c.record_only || ['shipped', 'arrived', 'delivered'].includes(c.status) || c.fwd?.atd || c.fwd?.hbl_no);
+  const when = (c) => String(c.fwd?.ata || c.fwd?.eta || c.updated_at || c.created_at || '');
+  return cs.sort((a, b) => when(b).localeCompare(when(a))).slice(0, 40).map((c) => ({ id: c.id, name: SN.shipName(c), sub: [c.fwd?.container_no, c.fwd?.hbl_no ? `HBL ${c.fwd.hbl_no}` : '', c.fwd?.eta ? `ETA ${PL.short(String(c.fwd.eta).slice(0, 10))}` : ''].filter(Boolean).join(' · '), on: c.id === e.container_id }));
+}
+
 async function viewOf(db, e) {
   const c = e.container_id ? await db.get('plan_containers', e.container_id).catch(() => null) : null;
   let cname = null;
@@ -46,6 +54,7 @@ async function viewOf(db, e) {
     id: e.id, status: e.status, entry_no: e.entry_no, entry_date: e.entry_date ? PL.short(String(e.entry_date).slice(0, 10)) : '', summary: f.summary || '',
     meta: [e.entry_date ? `Entry ${PL.short(String(e.entry_date).slice(0, 10))}` : '', f.port_code ? `Port ${f.port_code}` : '', f.carrier, f.voyage ? `voyage ${f.voyage}` : '', f.broker ? `Broker ${f.broker}${f.broker_file ? ` (file ${f.broker_file})` : ''}` : '', f.export_date ? `Exported ${PL.short(f.export_date)}` : '', f.importer_last4 ? `Importer ••••${f.importer_last4}` : ''].filter(Boolean),
     container: c ? { id: c.id, name: cname, port: c.port, reason: e.match_reason || '' } : null,
+    ships: await shipChoices(db, e),
     pos: e.pos || [], hbls: e.hbls || [], mbl: e.mbl || '',
     value: e.entered_value, duty: e.duty, fees: e.fees, total: e.total, mpf: f.mpf, hmf: f.hmf, rate: pct(e.duty || 0, e.entered_value), totalRate: pct(e.total || 0, e.entered_value),
     lines, checks: e.checks || [], suggestions, linkSum,
@@ -94,6 +103,7 @@ module.exports = function customsRoutes(router, { db, config }) {
   router.get(BASE, G(async (req, res) => {
     const canDel = ST.can(ST.current()?.role || 'admin', 'delete');
     const { rows, missing } = await entries(db);
+    if (rows.some((r) => !r.container_id)) await CU.relink(db, rows, { containers: await db.list('plan_containers').catch(() => []), scs: await db.list('ship_confirmations').catch(() => []), lines: await db.list('plan_orders').catch(() => []) }).catch(() => 0);
     const s = statsOf(rows);
     const pending = rows.filter((r) => r.status === 'pending');
     const saved = rows.filter((r) => r.status === 'saved');
@@ -141,6 +151,7 @@ module.exports = function customsRoutes(router, { db, config }) {
   // hover card for an HTS code anywhere in the portal: GET /admin/logistics/customs/hts?code=9603.21.0000
   router.get(`${BASE}/hts`, J(async (req) => ({ hts: await require('../duty').explainHts(String(req.query.code || '')) })));
   router.get(`${BASE}/:id/view`, J(async (req) => ({ view: await viewOf(db, await getE(req.params.id)) })));
+  router.post(`${BASE}/:id/container`, J(async (req) => { const e = await getE(req.params.id); const { fields } = await parseForm(req); await CU.setContainer(db, e, String(fields.container || '') || null); return { view: await viewOf(db, await getE(e.id)) }; }));
   router.post(`${BASE}/:id/save`, J(async (req) => { const e = await getE(req.params.id); await CU.save(db, e, { by: by(req) }); return { view: await viewOf(db, await getE(e.id)) }; }));
   router.post(`${BASE}/:id/delete`, G(async (req, res) => {
     await parseForm(req).catch(() => null);

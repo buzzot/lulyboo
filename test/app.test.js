@@ -6243,3 +6243,80 @@ test('development: quotes in supplier replies — read with the email, second ch
   assert.equal(db.tables.dev_quotes.length, 1); assert.equal((await db.get('dev_messages', m1.id)).email.quote_id, db.tables.dev_quotes[0].id);
   assert.doesNotMatch((await req(base, 'GET', `/admin/projects/${p.id}?tab=quotes`, { cookie })).text, /Quotes found in replies/);
 });
+
+test('customs: a 7501 finds its shipment (SCAC-prefixed B/L, most POs, item codes), orphans re-match, link / unlink by hand, add a 7501 on the shipment', async (t) => {
+  const CU = require('../src/customs');
+  // matching rules, no database
+  const cs = [{ id: 'A', fwd: { hbl_no: 'NBAF2610333A' } }, { id: 'B', fwd: { mbl_no: 'ONEYNGBG01234500' } }, { id: 'C', fwd: {} }];
+  const ls = [{ container_id: 'A', po: '600018', sku: 'BB 01' }, { container_id: 'A', po: '600020', sku: 'BB 02' }, { container_id: 'C', po: '600020', sku: 'CC 09' }, { container_id: 'C', po: '700001', sku: 'CC 10' }];
+  assert.equal(CU.matchContainer({ hbls: ['ANBF NBAF2610333A'] }, { containers: cs, lines: ls }).container.id, 'A');   // SCAC prefix
+  assert.equal(CU.matchContainer({ hbls: [], mbl: 'ONEY NGBG01234500' }, { containers: cs, lines: ls }).container.id, 'B');
+  assert.equal(CU.matchContainer({ pos: ['PO#600018', '600020'] }, { containers: cs, lines: ls }).container.id, 'A');   // 600020 split over A and C: A has more
+  assert.equal(CU.matchContainer({ pos: ['600020'] }, { containers: cs, lines: ls }).container, null);                // a tie stays open
+  cs[2].fwd = { atd: '2026-10-01', eta: '2026-11-01' };
+  const byCode = { entry_date: '2026-11-03', lines: [{ codes: ['CC 09'] }, { codes: ['CC 10'] }] };
+  assert.equal(CU.matchContainer(byCode, { containers: cs, lines: ls }).container.id, 'C');
+  assert.equal(CU.matchContainer({ ...byCode, entry_date: '2026-08-01' }, { containers: cs, lines: ls }).container, null);   // a reorder's older 7501
+  assert.equal(CU.matchContainer(byCode, { containers: cs, lines: ls, taken: new Set(['C']) }).container, null);         // C has its 7501
+  assert.equal(CU.matchContainer({ entry_date: '2026-08-01', pos: ['700001'] }, { containers: cs, lines: ls }).container, null);
+  assert.equal(CU.blSame('NBAF26', 'XNBAF26'), false);   // too short to match on the tail
+
+  process.env.ANTHROPIC_API_KEY = 'sk-test';
+  const realFetch = global.fetch;
+  global.fetch = async (url, opts = {}) => {
+    if (String(url).includes('api.anthropic.com')) {
+      const b = JSON.parse(opts.body); const name = b.tool_choice?.name || b.tools?.[0]?.name;
+      const input = name === 'review_hts' ? { lines: [] } : { is_entry_summary: true, entry_no: '9T2-0091204-1', entry_date: '2026-11-28', hbls: [], entered_value: 20000, duty: 2500, mpf: 70, hmf: 25, total: 2595, lines: [{ line_no: '001', description: 'Toys', hts: '9503.00.0073', rate: 'FREE', duty: 2500, value: 20000, qty: 100, qty_unit: 'NO' }] };
+      return new Response(JSON.stringify({ model: 'm', content: [{ type: 'tool_use', name, input }] }), { status: 200 });
+    }
+    return realFetch(url, opts);
+  };
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => { global.fetch = realFetch; delete process.env.ANTHROPIC_API_KEY; server.close(); });
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const PL = require('../src/planning'); const d = (n) => PL.addDays(PL.today(), n);
+  const s = await db.insert('suppliers', { name: 'Ningbo Coooko Import&Export' });
+  const c = await db.insert('plan_containers', { port: 'CNNGB', box: '40HQ', status: 'shipped', created_at: '2026-01-01T00:00:00Z', fwd: { hbl_no: 'NBAF2610333A', atd: d(-30), eta: d(-3), ata: d(-3) } });
+  for (const po of ['600018', '600020', '6101']) await db.insert('plan_orders', { supplier_id: s.id, po, sku: `SK ${po}`, product: `Item ${po}`, qty: 100, unit_price: 2, container_id: c.id, shipped: true });
+  const c2 = await db.insert('plan_containers', { port: 'CNYTN', box: '20GP', status: 'shipped', created_at: '2026-01-02T00:00:00Z', fwd: { hbl_no: 'SZXA0000111', atd: d(-20), eta: d(5) } });
+
+  // a 7501 read in Customs before the B/L was on the shipment (no container) — B/L printed with the forwarder's SCAC
+  const orphan = await db.insert('customs_entries', { entry_no: '9T2-0091204-1', entry_date: d(-1), status: 'pending', container_id: null, hbls: ['ANBFNBAF2610333A'], pos: [], duty: 2500, fees: 95, facts: {}, lines: [], files: [] });
+  let det = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.equal((await db.get('customs_entries', orphan.id)).container_id, c.id);
+  assert.match((await db.get('customs_entries', orphan.id)).match_reason, /house B\/L/);
+  assert.deepEqual((await db.get('customs_entries', orphan.id)).pos.sort(), ['600018', '600020', '6101']);
+  assert.match(det, /Record →/);
+
+  // unlink by hand (Customs review) → stays unlinked; the shipment offers it to link back
+  let v = JSON.parse((await req(base, 'GET', `/admin/logistics/customs/${orphan.id}/view`, { cookie })).text).view;
+  assert.ok(v.ships.some((x) => x.id === c.id && x.on)); assert.ok(v.ships.some((x) => x.id === c2.id));
+  v = JSON.parse((await req(base, 'POST', `/admin/logistics/customs/${orphan.id}/container`, { cookie, form: { container: '' } })).text).view;
+  assert.equal(v.container, null);
+  det = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.equal((await db.get('customs_entries', orphan.id)).container_id, null);
+  assert.match(det, /Link a 7501 ▾/); assert.match(det, /9T2-0091204-1/); assert.match(det, /\+ Add 7501/);
+  let r = await req(base, 'POST', `/admin/orders/shipments/${c.id}/customs-link`, { cookie, form: { entry: orphan.id } });
+  assert.equal(r.status, 303);
+  assert.equal((await db.get('customs_entries', orphan.id)).container_id, c.id);
+  assert.equal((await db.get('customs_entries', orphan.id)).match_reason, 'linked by hand');
+  // change to another shipment from the review
+  v = JSON.parse((await req(base, 'POST', `/admin/logistics/customs/${orphan.id}/container`, { cookie, form: { container: c2.id } })).text).view;
+  assert.equal(v.container.id, c2.id);
+  await db.update('customs_entries', { id: orphan.id }, { status: 'discarded' });
+
+  // add the 7501 from the shipment: the file name says 7501 → type set; no PO needed; read into Customs, linked here
+  det = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.match(det, /value="Customs entry"/);
+  const fd0 = new FormData(); fd0.append('file', new Blob([Buffer.from('%PDF-1.4 7501')], { type: 'application/pdf' }), '9T2-0091204-1-7501 (002) (3).pdf');
+  const sc = await (await fetch(`${base}/admin/orders/shipments/${c.id}/upload/scan`, { method: 'POST', body: fd0, headers: { cookie } })).json();
+  assert.equal(sc.kind, 'Customs entry');
+  const fd = new FormData(); fd.append('kind', 'Customs entry'); fd.append('file', new Blob([Buffer.from('%PDF-1.4 7501')], { type: 'application/pdf' }), '9T2-0091204-1-7501.pdf');
+  const up = await fetch(`${base}/admin/orders/shipments/${c.id}/upload`, { method: 'POST', body: fd, headers: { cookie }, redirect: 'manual' });
+  assert.equal(up.status, 303); assert.match(up.headers.get('location'), /\/admin\/logistics\/customs\?review=/);
+  const made = (await db.list('customs_entries')).find((e) => e.status === 'pending' && e.id !== orphan.id);
+  assert.equal(made.container_id, c.id); assert.equal(made.match_reason, 'added on this shipment');
+  det = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.match(det, /Record →/); assert.match(det, /9T2-0091204-1-7501\.pdf/);
+});

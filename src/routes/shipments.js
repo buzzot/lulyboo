@@ -38,6 +38,8 @@ async function load(db) {
   const entries = (await db.list('customs_entries').catch(() => [])).filter((e) => ['saved', 'pending'].includes(e.status));
   const sups = {}; for (const s of await db.list('suppliers').catch(() => [])) sups[s.id] = s;
   const fwdUps = await db.list('fwd_updates').catch(() => []);
+  // a 7501 read before the shipment's B/L was known (or with the B/L written differently) is matched again here
+  if (entries.some((e) => !e.container_id)) await require('../customs').relink(db, entries, { containers: all, scs, lines }).catch(() => 0);
   const pfiles = await db.list('plan_files').catch(() => []);
   const PD = require('../podocs');
   const out = [];
@@ -571,17 +573,20 @@ module.exports = function shipmentRoutes(router, { db, config }) {
         <td class="dx-ask">${p.asked ? html`<b>${sh(p.asked)}</b>${nx && p.missing.length ? html`<small>next ${sh(nx)}</small>` : ''}` : html`<span class="sub">—</span>`}</td>
         <td class="dx-act">${p.missing.length ? html`<button type="button" class="link small" data-open-dialog="${`pd-po-${pi}`}">Request</button>` : html`<button type="button" class="dx-ok" data-open-dialog="${`pd-po-${pi}`}" title="Both documents in — click to ask for something else">✓</button>`}</td></tr>` };
     });
+    const addPos = [...new Map(r.lines.map((l) => [`${l.supplier_id}|${PL.normPo(l.po)}`, l])).values()];
+    // no 7501 on this shipment yet: entries in Customs that no shipment claimed can be linked from here
+    const orphans = r.c && r.kind !== 'courier' && !r.entries.length ? (await db.list('customs_entries', { order: 'created_at.desc' }).catch(() => [])).filter((e) => !e.container_id && ['pending', 'saved'].includes(e.status)).slice(0, 15) : [];
+    const ceLink = !orphans.length && !(addPos.length && editable) ? '' : html`${orphans.length ? html`<details class="dd dx-lk" data-dd><summary class="link small">Link a 7501 ▾</summary><div class="dd-menu dx-lkm"><span class="dx-lkh">In Customs, not linked to a shipment</span>${orphans.map((e) => html`<form method="post" action="${`${BASE}/${r.id}/customs-link`}"><input type="hidden" name="entry" value="${e.id}"><button><b>${e.entry_no || 'Entry'}</b><small>${[e.entry_date ? sh(String(e.entry_date).slice(0, 10)) : '', e.duty != null ? `duty ${usd(e.duty)}` : '', (e.hbls || []).length ? `HBL ${e.hbls.join(', ')}` : '', (e.pos || []).length ? `PO ${e.pos.slice(0, 4).join(', ')}` : '', e.status === 'saved' ? 'saved' : 'to review'].filter(Boolean).join(' · ')}</small></button></form>`)}</div></details>` : ''}${addPos.length && editable ? html`<button type="button" class="link small" data-open-dialog="dx-add" data-adk="Customs entry">+ Add 7501</button>` : ''}`;
     const conRows = docs.map((d) => {
       const ok = d.files.length > 0 || !!d.okIf;
       const files = d.files.map((x) => ({ ...x, meta: '' }));
       const c = files.length ? chip('ok', html`✓ ${files.length === 1 ? 'on file' : `${files.length} files`}`, files) : ok ? chip('ok', '✓ recorded', [], d.note || '') : d.optional ? chip('soft', 'optional') : chip('soft', 'Not yet');
-      return { ok, optional: !!d.optional || (!ok && /delivery receipt/i.test(d.l) && r.stage !== 'delivered'), html: html`<tr><td class="dx-po"><b>${d.l}</b>${d.note ? html`<small class="cu-mono">${d.note}</small>` : ''}</td><td colspan="4"><span class="dx-cw">${c}${d.customs && r.entries.length ? html`<a class="link small" href="/admin/logistics/customs?review=${r.entries[0].id}" title="${`Entry ${r.entries[0].entry_no || ''} · duty ${usd(r.entries[0].duty, 2)} + fees ${usd(r.entries[0].fees, 2)}`}">Record →</a>` : ''}</span></td></tr>` };
+      return { ok, optional: !!d.optional || (!ok && /delivery receipt/i.test(d.l) && r.stage !== 'delivered'), html: html`<tr><td class="dx-po"><b>${d.l}</b>${d.note ? html`<small class="cu-mono">${d.note}</small>` : ''}</td><td colspan="4"><span class="dx-cw">${c}${d.customs && r.entries.length ? html`<a class="link small" href="/admin/logistics/customs?review=${r.entries[0].id}" title="${`Entry ${r.entries[0].entry_no || ''} · duty ${usd(r.entries[0].duty, 2)} + fees ${usd(r.entries[0].fees, 2)}`}">Record →</a>`  : d.customs ? ceLink : ''}</span></td></tr>` };
     });
     const nItems = poRows.length * 2 + conRows.filter((x) => !x.optional).length;
     const nReady = poRows.reduce((a, x) => a + x.ok, 0) + conRows.filter((x) => !x.optional && x.ok).length;
     const nMiss = (r.pd?.open || []).reduce((a, p) => a + p.missing.length, 0);
     const bEta = day(f.eta); const bSent = r.c?.broker_docs_sent_at; const bDue = bEta ? PL.addDays(bEta, -5) : null;
-    const addPos = [...new Map(r.lines.map((l) => [`${l.supplier_id}|${PL.normPo(l.po)}`, l])).values()];
     const docsPanel = html`<section class="dx" id="docs">
       <div class="dx-hd"><h3>Documents</h3><span class="dx-prog" title="${`${nReady} of ${nItems} required documents in`}"><span class="dx-bar"><i class="${nReady >= nItems ? 'full' : ''}" style="width:${nItems ? Math.round((nReady / nItems) * 100) : 0}%"></i></span>${nReady} of ${nItems}</span>
         <span class="dx-btns">${r.c && r.kind !== 'courier' ? html`<a class="btn ghost small" href="${`${BASE}/${r.id}/customs-draft`}" title="Our own 7501: HTS codes, duty and lower-duty options before the broker files">Customs draft</a>` : ''}${r.c && r.kind !== 'courier' ? html`<button type="button" class="btn ghost small" data-open-dialog="broker">${bSent ? 'Broker ✓' : 'Send to broker…'}</button>` : ''}${nMiss ? html`<button type="button" class="btn small" data-open-dialog="pd-req">Request ${nMiss} missing…</button>` : ''}</span></div>
@@ -598,7 +603,7 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const supName = {}; for (const sid of new Set(addPos.map((l) => l.supplier_id))) supName[sid] = (r.pd?.pos || []).find((p) => p.sid === sid)?.supplier || (await db.get('suppliers', sid).catch(() => null))?.name || 'Supplier';
     const bySup = {}; for (const l of addPos) (bySup[l.supplier_id] = bySup[l.supplier_id] || []).push(l);
     const needOf = (l) => { const p = (r.pd?.pos || []).find((x) => x.sid === l.supplier_id && PL.normPo(x.po) === PL.normPo(l.po)); if (!p) return ''; return p.missing.length ? `${p.missing.join(' · ')} missing` : '✓ CI & PL'; };
-    const ADD_KINDS = [['', 'Detect'], ['Invoice', 'Commercial invoice'], ['Packing list', 'Packing list'], ['CIPL', 'CI + PL'], ['Bill of lading', 'Bill of lading'], ['Arrival notice', 'Arrival notice'], ['Warehouse receipt', 'Warehouse receipt'], ['Loading photos', 'Photos'], ['Other', 'Other']];
+    const ADD_KINDS = [['', 'Detect'], ['Invoice', 'Commercial invoice'], ['Packing list', 'Packing list'], ['CIPL', 'CI + PL'], ['Bill of lading', 'Bill of lading'], ['Arrival notice', 'Arrival notice'], ...(r.c && r.kind !== 'courier' ? [['Customs entry', 'Customs entry (7501)']] : []), ['Warehouse receipt', 'Warehouse receipt'], ['Loading photos', 'Photos'], ['Other', 'Other']];
     const addDlg = addPos.length && editable ? html`<dialog id="dx-add" class="rp-modal ad-dlg" aria-labelledby="dx-add-t"><form method="post" action="${BASE}/${r.id}/upload" enctype="multipart/form-data" data-busy data-adddoc="${`${BASE}/${r.id}/upload/scan`}">
       <div class="rp-top"><h2 id="dx-add-t">Add a document</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
       <p class="sub">A file you got another way — WeChat, the forwarder, a download. One file can cover several POs; it's stored once. An invoice or packing list is from one supplier; a bill of lading or arrival notice can cover the whole container.${AI.enabled() ? ' AI reads it, checks the quantities and suggests the POs.' : ''}</p>
@@ -820,6 +825,7 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const ups = Object.values(files || {}).flat().filter((x) => x.buffer?.length);
     if (!ups.length) return res.json({ ok: false });
     const guess = SD.kindOf(ups[0].name, ups[0].type);
+    if (r.c && /7501|entry[\s_-]*summary/i.test(ups.map((u) => u.name).join(' '))) return res.json({ ok: true, ai: false, kind: 'Customs entry' });
     if (!AI.enabled() || guess === 'Arrival notice' || /photos/i.test(guess) && ups.every((u) => /^image\//.test(u.type || ''))) return res.json({ ok: true, ai: false, kind: guess === 'Other' ? '' : guess });
     const planned = r.lines.map((l) => ({ id: l.id, sid: l.supplier_id, po: PL.normPo(l.po), product: l.product || '', qty: l.qty, cartons: l.cartons, cbm: l.cbm }));
     let facts = {};
@@ -848,6 +854,17 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const { r } = await one(req.params.id); const { fields: f, files } = await parseForm(req, { limitBytes: 40 * 1024 * 1024 });
     const picks = [].concat(f.pos || f.po || []).flatMap((x) => String(x).split(',')).map((x) => { const [sid, po] = x.split('|'); return { sid, po }; })
       .filter((x) => x.sid && x.po && r.lines.some((l) => l.supplier_id === x.sid && PL.normPo(l.po) === PL.normPo(x.po)));
+    // a CBP 7501: read into Customs, linked to this shipment (the POs come from the container)
+    if (f.kind === 'Customs entry') {
+      if (!r.c) throw new HttpError(400, 'Customs entries are for containers and LCL shipments');
+      const ups = Object.values(files || {}).flat().filter((x) => x.buffer?.length); if (!ups.length) throw new HttpError(400, 'Choose a file');
+      const CU = require('../customs');
+      try {
+        const e = await CU.createEntry(db, config, { files: ups, source: 'upload', containerId: r.c.id, poHint: picks.map((x) => x.po), by: by(req) });
+        flash(res, 'ok', `Customs entry ${e.entry_no || ''} read and linked to this shipment — check it and save.`);
+        return res.redirect(`/admin/logistics/customs?review=${e.id}`);
+      } catch (err) { if (err.status !== 400 && !CU.missingTable(err)) throw err; flash(res, 'warn', CU.missingTable(err) ? 'Run the customs SQL in Supabase first.' : err.message); return res.redirect(`${BASE}/${r.id}#docs`); }
+    }
     if (!picks.length) throw new HttpError(400, 'Choose the PO(s) this file is for');
     // a commercial invoice / packing list / photos come from one seller; a bill of lading can cover the whole container
     const WHOLE = ['Bill of lading', 'Arrival notice'];
@@ -884,6 +901,17 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     }
     flash(res, 'ok', `Added ${ups.length === 1 ? ups[0].name : `${ups.length} files`} to PO ${pos.join(', ')}${sids.length > 1 ? ` (${sids.length} suppliers)` : ''}${again.size ? ` · ${again.size === ups.length && ups.length === 1 ? 'this file was' : `${again.size} were`} already on file — linked${kinds[f.kind] ? ` and set to ${kinds[f.kind].toLowerCase()}` : ''}` : ''}${upd ? ' · B/L read — check the values and accept to fill in the shipment' : ''}`);
     res.redirect(upd ? `${BASE}/${r.id}#fwd-${upd.id}` : `${BASE}/${r.id}#docs`);
+  }));
+
+  // a 7501 already in Customs but not matched to this shipment → link it by hand
+  router.post(`${BASE}/:id/customs-link`, G(async (req, res) => {
+    const { r } = await one(req.params.id); const { fields: f } = await parseForm(req);
+    if (!r.c) throw new HttpError(400, 'Only for containers and LCL shipments');
+    const CU = require('../customs'); const e = await db.get('customs_entries', String(f.entry || '')).catch(() => null);
+    if (!e) throw new HttpError(404, 'Customs entry not found');
+    await CU.setContainer(db, e, r.c.id);
+    flash(res, 'ok', `Customs entry ${e.entry_no || ''} linked to this shipment${e.status === 'saved' ? '' : ' — review and save it in Customs'}.`);
+    res.redirect(`${BASE}/${r.id}#docs`);
   }));
 
   router.post(`${BASE}/:id/request-docs`, G(async (req, res) => {

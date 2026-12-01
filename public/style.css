@@ -4143,3 +4143,10 @@ div.wr-it{grid-template-columns:1fr auto}.wr-it.ok{border-color:#bfe0cb}.wr-it.o
 .wh-dpc{display:none}.pop-card .wh-dpc,.wh-dpc{flex-direction:column;gap:5px;line-height:1.45}
 .wh-dpc b{font-size:13px}.wh-dpc-st{font-size:12px;font-weight:600;color:#6b665f;border-top:1px solid var(--line);padding-top:5px;margin-top:2px}
 .wh-dpc-st.ok{color:#2c6a42}.wh-dpc-st.miss{color:#b3412f}
+/* shipment documents: link / add a 7501 · Add-document dialog in customs-entry mode */
+.dx-cw .dx-lk{margin-left:2px}.dx-lk>summary{font-size:13px;white-space:nowrap}.dx-cw [data-adk]{white-space:nowrap}
+.dx-lkm{min-width:300px;right:0;left:auto}.dx-lkm form{margin:0}
+.dx-lkm button{flex-direction:column;align-items:flex-start;gap:1px;width:100%}.dx-lkm button small{color:#857e74;font-size:12px}
+.dx-lkh{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#9a9288;padding:6px 9px 4px}
+form.ad-cust .ad-pos{opacity:.4;pointer-events:none}
+.cu-ct{margin-left:6px}.cu-ct>summary{font-size:13px}.cu-ctm{min-width:280px}.cu-ctm button{flex-direction:column;align-items:flex-start;gap:1px}.cu-ctm button small{color:#857e74;font-size:12px}.cu-ctm button.un{color:#a33}

@@ -2751,7 +2751,7 @@
     }).join('');
     dl.innerHTML = '<div class="lp-fd">' + top('Entry ' + esc(v.entry_no || '') + ' · CBP 7501', v.status === 'saved' ? '<span class="cp-tag ok">Saved</span>' : probs ? '<span class="cp-tag wait">' + probs + ' to check</span>' : '<span class="cp-tag ok">All checks pass</span>') +
       '<div class="sub cu-meta">' + v.meta.map(esc).join(' · ') + '</div>' +
-      '<div class="cu-links">' + (v.container ? '<span class="cu-ok">✓ ' + esc(v.container.name) + (v.container.reason ? ' — by ' + esc(v.container.reason) : '') + '</span>' : '<span class="cu-no">No container matched' + (v.hbls.length ? ' (house B/L ' + esc(v.hbls.join(', ')) + ')' : '') + '</span>') + (v.pos.length ? '<span class="cu-ok">✓ POs ' + esc(v.pos.join(', ')) + '</span>' : '') + '</div>' +
+      '<div class="cu-links">' + (v.container ? '<span class="cu-ok">✓ ' + esc(v.container.name) + (v.container.reason ? ' — by ' + esc(v.container.reason) : '') + '</span>' : '<span class="cu-no">No container matched' + (v.hbls.length ? ' (house B/L ' + esc(v.hbls.join(', ')) + ')' : '') + '</span>') + ((v.ships || []).length ? '<details class="dd cu-ct" data-dd><summary class="link small">' + (v.container ? 'Change ▾' : 'Link to a shipment ▾') + '</summary><div class="dd-menu cu-ctm">' + v.ships.map(function (x) { return '<button type="button" data-cu-ct="' + esc(x.id) + '"' + (x.on ? ' class="on"' : '') + '><b>' + esc(x.name) + '</b>' + (x.sub ? '<small>' + esc(x.sub) + '</small>' : '') + '</button>'; }).join('') + (v.container ? '<button type="button" class="un" data-cu-ct="">Unlink from ' + esc(v.container.name) + '</button>' : '') + '</div></details>' : '') + (v.pos.length ? '<span class="cu-ok">✓ POs ' + esc(v.pos.join(', ')) + '</span>' : '') + '</div>' +
       '<div class="cu-kp"><div><span>Entered value</span><b>' + usd(v.value, 0) + '</b></div><div><span>Duty</span><b>' + usd(v.duty) + '</b><small>' + (v.rate != null ? v.rate + '% of value' : '') + '</small></div><div><span>MPF + HMF</span><b>' + usd(v.fees) + '</b><small>' + (v.mpf != null ? 'MPF ' + usd(v.mpf) + ' · HMF ' + usd(v.hmf) : '') + '</small></div><div><span>Total</span><b>' + usd(v.total) + '</b><small>' + (v.totalRate != null ? v.totalRate + '% of value' : '') + '</small></div></div>' +
       (alerts ? '<div class="lp-fd-al">' + alerts + '</div>' : '') +
       (v.broker ? '<div class="cu-ask"><span>Something here doesn\'t match? Ask the broker.</span><button type="button" class="btn ghost small" data-cu-mail>✉ Draft email to broker</button></div>' : '') +
@@ -2789,6 +2789,7 @@
       fetch(C.base + '/read', { method: 'POST', body: fd, credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) { if (!j.ok) throw new Error(j.error); S.view = j.view; S.changed = true; view(); }).catch(function (x) { input(); var n = dl.querySelector('.lp-fd-acts .sub'); if (n) { n.textContent = x.message; n.classList.add('cu-err'); } });
       return;
     }
+    if ((b = e.target.closest('[data-cu-ct]'))) { if (b.classList.contains('on')) return; b.disabled = true; post(C.base + '/' + S.view.id + '/container', { container: b.getAttribute('data-cu-ct') }).then(function (j) { S.view = j.view; S.changed = true; view(); }).catch(function (x) { b.disabled = false; alertMsg(x.message); }); return; }
     if ((b = e.target.closest('[data-cu-hts]'))) { b.disabled = true; post(C.base + '/' + S.view.id + '/hts', { line: b.getAttribute('data-cu-hts'), use: b.getAttribute('data-use') }).then(function (j) { S.view = j.view; S.changed = true; view(); }).catch(function (x) { b.disabled = false; alertMsg(x.message); }); return; }
     if ((b = e.target.closest('[data-cu-rm]'))) { b.disabled = true; post(C.base + '/' + S.view.id + '/link', { line: b.getAttribute('data-line'), i: b.getAttribute('data-i'), remove: '1' }).then(function (j) { S.view = j.view; S.changed = true; view(); }).catch(function (x) { b.disabled = false; alertMsg(x.message); }); return; }
     if ((b = e.target.closest('[data-cu-confirm]'))) { b.disabled = true; post(C.base + '/' + S.view.id + '/link', { line: b.getAttribute('data-line'), i: b.getAttribute('data-i') }).then(function (j) { S.view = j.view; S.changed = true; view(); }).catch(function (x) { alertMsg(x.message); }); return; }
@@ -3007,10 +3008,11 @@
   var touched = false, seq = 0;
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
   var fmt = function (n) { return n == null ? '—' : Number(n).toLocaleString('en-US'); };
-  var KN = { '': 'detected type', Invoice: 'commercial invoice', 'Packing list': 'packing list', CIPL: 'CI + PL', 'Bill of lading': 'bill of lading', 'Arrival notice': 'arrival notice', 'Warehouse receipt': 'warehouse receipt', 'Loading photos': 'photos', Other: 'document' };
+  var KN = { '': 'detected type', Invoice: 'commercial invoice', 'Packing list': 'packing list', CIPL: 'CI + PL', 'Bill of lading': 'bill of lading', 'Arrival notice': 'arrival notice', 'Customs entry': 'customs entry (7501)', 'Warehouse receipt': 'warehouse receipt', 'Loading photos': 'photos', Other: 'document' };
   var kind = function () { var k = form.querySelector('input[name=kind]:checked'); return k ? k.value : ''; };
   // a bill of lading can cover the whole container (several suppliers); everything else is from one seller
-  var WHOLE = { 'Bill of lading': 1, 'Arrival notice': 1 }, whole = function () { return !!WHOLE[kind()]; };
+  var WHOLE = { 'Bill of lading': 1, 'Arrival notice': 1, 'Customs entry': 1 }, whole = function () { return !!WHOLE[kind()]; };
+  var cust = function () { return kind() === 'Customs entry'; };   // a 7501 is for the whole shipment: no PO to tick
   var allBtn = form.querySelector('[data-allpos]'), suggest = [];
   var sync = function () {
     var on = boxes.filter(function (b) { return b.checked; });
@@ -3024,14 +3026,17 @@
     if (allBtn) allBtn.hidden = !whole();
     var n = input.files ? input.files.length : 0, pos = on.map(function (b) { return b.getAttribute('data-po'); });
     var nSup = {}; on.forEach(function (b) { nSup[b.getAttribute('data-sid')] = 1; }); nSup = Object.keys(nSup).length;
-    btn.disabled = !(on.length && n);
-    btn.textContent = on.length > 1 ? 'Add to ' + on.length + ' POs' : 'Add';
+    btn.disabled = !((on.length || cust()) && n);
+    btn.textContent = cust() ? 'Read 7501' : on.length > 1 ? 'Add to ' + on.length + ' POs' : 'Add';
+    form.classList.toggle('ad-cust', cust());
+    if (cust()) { sum.innerHTML = !n ? 'Drop the 7501 (the broker\'s entry summary).' : 'Will read <b>' + esc(input.files[0].name) + '</b> as the <b>customs entry (7501)</b> for this shipment — it opens in Customs to check and save.'; return; }
     // the AI found other POs than the ones ticked → say so before saving
     var miss = suggest.filter(function (x) { return !on.some(function (b) { return b.getAttribute('data-sid') === x.sid && b.getAttribute('data-po') === x.po; }); }).map(function (x) { return x.po; });
     var warn = suggest.length && on.length && miss.length ? '<span class="ad-mis">⚠ AI found PO ' + esc(miss.join(', ')) + ' in this file, which is not ticked — check the POs before adding.</span>' : '';
     sum.innerHTML = !on.length ? 'Tick the PO(s) this file is for.' : !n ? 'Now drop the file.'
       : 'Will add <b>' + (n === 1 ? esc(input.files[0].name) : n + ' files') + '</b> as <b>' + esc(KN[kind()] || 'document') + '</b> to <b>PO ' + esc(pos.join(', ')) + '</b>' + (nSup > 1 ? ' of ' + nSup + ' suppliers' : '') + (on.length > 1 ? ' — one file, linked to all' : '') + '.' + warn;
   };
+  document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-adk]'); if (!b) return; var k = form.querySelector('input[name=kind][value="' + b.getAttribute('data-adk') + '"]'); if (k) { k.checked = true; sync(); } });
   if (allBtn) allBtn.addEventListener('click', function () { touched = true; boxes.forEach(function (b) { b.checked = true; }); sync(); });
   boxes.forEach(function (b) { b.addEventListener('change', function () { touched = true; sync(); }); });
   Array.prototype.forEach.call(form.querySelectorAll('[data-allsup]'), function (a) {
@@ -3052,6 +3057,7 @@
         (j.suggest || []).forEach(function (s) { boxes.forEach(function (b) { if (b.getAttribute('data-sid') === s.sid && b.getAttribute('data-po') === s.po) { var m = b.parentNode.querySelector('.ad-sug'); if (m) m.hidden = false; } }); });
         suggest = j.suggest || [];
         if (!touched && suggest.length) { var sid = suggest[0].sid; boxes.forEach(function (b) { b.checked = (whole() || b.getAttribute('data-sid') === sid) && suggest.some(function (s) { return s.sid === b.getAttribute('data-sid') && s.po === b.getAttribute('data-po'); }); }); }
+        if (!j.ai && j.kind === 'Customs entry') { ai.className = 'ad-ai good'; ai.innerHTML = '<b>Customs entry (7501)</b> — it will be read into Customs and linked to this shipment. No PO to tick.'; sync(); return; }
         if (!j.ai) { ai.className = 'ad-ai'; ai.innerHTML = j.error ? esc(j.error) + ' — choose the PO(s) and type yourself.' : 'Type set from the file name' + (j.kind ? ': <b>' + esc(KN[j.kind] || j.kind) + '</b>' : '') + '.'; sync(); return; }
         var rows = (j.checks || []).map(function (c) {
           var ok = c.diff != null && Math.abs(c.diff) <= 2, cls = c.diff == null ? '' : ok ? 'ok' : 'bad';
