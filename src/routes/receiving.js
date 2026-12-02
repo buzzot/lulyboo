@@ -33,7 +33,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back ? html`<a class="wr-back" href="${back}"><span aria-hidden="true">‹</span> Back</a>` : ''}${body}</div>` }));
   const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
   const stamp = (v) => (v ? new Date(v).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/, (\d{4}),/, ', $1 ·') : '');
-  const palCap = (p) => raw(` data-cap="${html`${p.loose ? 'Loose cartons' : `Pallet #${p.n}`}`}" data-cap-sub="${html`${stamp(p.at)}`}"`);
+  const palCap = (p) => raw(` data-cap="${html`${p.loose ? 'Loose' : `Pallet #${p.n}`} · ${fmtN(p.ctns)} carton${Number(p.ctns) === 1 ? '' : 's'}`}" data-cap-sub="${html`${stamp(p.at)}`}"`);
   const expSeal = (c) => String(c.fwd?.seal_no || c.seal_no || '').trim();
 
   async function rowOf(cid) {

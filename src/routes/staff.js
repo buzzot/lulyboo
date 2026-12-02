@@ -97,7 +97,7 @@ module.exports = function staffRoutes(router, { db, config }) {
     const u = await db.get('staff_users', req.params.id);
     if (!u) throw new HttpError(404, 'User not found');
     res.html(page({
-      title: u.name, nav: adminNav(''), flash: takeFlash(req, res),
+      title: u.name, nav: adminNav(''), flash: takeFlash(req, res), wide: true,
       body: html`<p><a href="/admin/users">← Users</a></p><h1>${u.name} ${rolePill(u.role)}</h1>
       <div class="cols"><section class="card"><h2>Details</h2>
         <form method="post" action="/admin/users/${u.id}" class="grid">
