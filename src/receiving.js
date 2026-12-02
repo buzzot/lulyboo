@@ -133,22 +133,44 @@ async function submit(db, { rc, notes = {}, photos = {}, note = '', by = '' }) {
   const report = { at: now(), by, note: String(note || '').trim().slice(0, 2000), expected: sm.expected, got: sm.got, pallets: sm.pallets,
     diffs: sm.diffs.map((l) => ({ id: l.id, po: l.po, sku: l.sku, name: l.name, expected: l.expected, got: l.got, diff: l.diff, note: l.note, photos: l.photos })) };
   await db.update('wh_receipts', { id: rc.id }, { lines, status: 'submitted', report, submitted_at: now(), submitted_by: by, log: [...(rc.log || []), { at: now(), by, text: `Submitted — ${sm.got} of ${sm.expected} cartons${sm.diffs.length ? `, ${sm.diffs.length} item${sm.diffs.length > 1 ? 's' : ''} different` : ', all match'}` }], updated_at: now() });
-  // the receiving report is our warehouse receipt
-  try {
-    const pdf = await reportPdf(db, { ...done, report });
-    const path = `receiving/${rc.container_id}/${Date.now().toString(36)}-receiving-report.pdf`; await db.docs.upload(path, pdf, 'application/pdf');
-    const c = await db.get('plan_containers', rc.container_id);
-    await db.update('plan_containers', { id: c.id }, { delivery_files: [...(c.delivery_files || []), { name: `Receiving report ${rc.title || ''} ${PL.today()}.pdf`.replace(/\s+/g, ' '), path, type: 'application/pdf', kind: 'Warehouse receipt', by, at: now(), note: 'Made from the warehouse count' }], updated_at: now() });
-  } catch (e) { console.error('Receiving report PDF failed:', e.message); }
+  // the receiving report is our warehouse receipt — made again on every submit, replacing the earlier one
+  await fileReport(db, await db.get('wh_receipts', rc.id).catch(() => ({ ...done, report, status: 'submitted' })), by);
   const P = require('./placement');
   await P.notify(db, { kind: 'receiving', ref: rc.id, link: `/admin/warehouse/receipts/${rc.id}`,
     title: `${rc.title || 'Container'} received — ${sm.diffs.length ? `${sm.diffs.length} item${sm.diffs.length > 1 ? 's' : ''} different` : 'all cartons match'}`,
     body: `${sm.got} of ${sm.expected} cartons on ${sm.pallets} pallets${sm.diffs.length ? ` · ${sm.diffs.slice(0, 4).map((l) => `${l.sku || l.name} ${l.diff > 0 ? '+' : ''}${l.diff}`).join(', ')}` : ''}. Review and mark delivered.` });
   return { ...done, status: 'submitted', report };
 }
+// the receiving report(s) this receipt filed on the container (not a receipt the trucker / warehouse sent)
+const isAuto = (cid) => (f) => f.kind === 'Warehouse receipt' && String(f.path || '').startsWith(`receiving/${cid}/`) && /receiving-report\.pdf$/.test(f.path);
+async function dropReports(db, cid) {
+  const c = await db.get('plan_containers', cid).catch(() => null); if (!c) return null;
+  const old = (c.delivery_files || []).filter(isAuto(cid));
+  if (old.length) {
+    await db.update('plan_containers', { id: c.id }, { delivery_files: (c.delivery_files || []).filter((f) => !isAuto(cid)(f)), updated_at: now() });
+    await Promise.resolve(db.docs.remove(old.map((f) => f.path))).catch(() => null);
+  }
+  return old.length;
+}
+/** (Re)make the receiving report from the current count and file it as the Warehouse receipt — the earlier version goes. */
+async function fileReport(db, rc, by = '') {
+  try {
+    const rev = (rc.log || []).filter((g) => /^Submitted/.test(g.text || '')).length || 1;
+    const pdf = await reportPdf(db, { ...rc, rev });
+    await dropReports(db, rc.container_id);
+    const path = `receiving/${rc.container_id}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}-receiving-report.pdf`; await db.docs.upload(path, pdf, 'application/pdf');
+    const c = await db.get('plan_containers', rc.container_id);
+    const name = `Receiving report ${rc.title || ''} ${PL.today()}${rev > 1 ? ` rev ${rev}` : ''}.pdf`.replace(/\s+/g, ' ');
+    await db.update('plan_containers', { id: c.id }, { delivery_files: [...(c.delivery_files || []), { name, path, type: 'application/pdf', kind: 'Warehouse receipt', by, at: now(), rev, note: rc.status === 'reviewed' ? 'Made from the warehouse count · reviewed' : 'Made from the warehouse count' }], updated_at: now() });
+    return true;
+  } catch (e) { console.error('Receiving report PDF failed:', e.message); return false; }
+}
+
 /** Admin: back to unloading (recount). */
 async function reopen(db, rc, by = '') {
-  await db.update('wh_receipts', { id: rc.id }, { status: 'unloading', log: [...(rc.log || []), { at: now(), by, text: 'Sent back for a recount' }], updated_at: now() });
+  // the receipt from the earlier count no longer holds — it is made again when the recount is submitted
+  const n = await dropReports(db, rc.container_id);
+  await db.update('wh_receipts', { id: rc.id }, { status: 'unloading', log: [...(rc.log || []), { at: now(), by, text: `Sent back for a recount${n ? ' — the receiving report is withdrawn until it is submitted again' : ''}` }], updated_at: now() });
 }
 /** Admin: start receiving again — the receipt, its counts and the files it filed on the container are removed. */
 async function reset(db, rc) {
@@ -167,6 +189,8 @@ async function reset(db, rc) {
 }
 async function reviewed(db, rc, by = '') {
   await db.update('wh_receipts', { id: rc.id }, { status: 'reviewed', reviewed_at: now(), reviewed_by: by, log: [...(rc.log || []), { at: now(), by, text: 'Reviewed — shipment marked delivered' }], updated_at: now() });
+  // the final receipt: the same count, now marked reviewed
+  await fileReport(db, await db.get('wh_receipts', rc.id).catch(() => ({ ...rc, status: 'reviewed', reviewed_at: now(), reviewed_by: by })), by);
   await require('./placement').clearFor(db, rc.id);
 }
 
@@ -178,6 +202,8 @@ async function reportPdf(db, rc) {
   d.text(40, 46, 'RECEIVING REPORT', { size: 18, bold: true });
   d.text(40, 72, `Container ${c?.container_no || c?.fwd?.container_no || rc.title || ''}${rc.seal_no ? `    Seal ${rc.seal_no}` : ''}`, { size: 11, bold: true });
   d.text(40, 88, `Date ${PL.short(String(rc.report?.at || now()).slice(0, 10))}    Arrived ${rc.arrival?.time || t(rc.arrival?.at)}    Finished ${t(rc.report?.at || now())}`, { size: 10, color: '#555555' });
+  d.text(576, 46, rc.status === 'reviewed' ? `FINAL · reviewed ${PL.short(String(rc.reviewed_at || now()).slice(0, 10))}${rc.reviewed_by ? ` by ${rc.reviewed_by}` : ''}` : 'SUBMITTED · to review', { size: 9, bold: true, color: rc.status === 'reviewed' ? '#1d7a43' : '#8a5a00', align: 'right' });
+  if (rc.rev > 1) d.text(576, 60, `Revision ${rc.rev} — replaces the earlier report (recounted)`, { size: 8, color: '#777777', align: 'right' });
   d.text(40, 104, `${s.got} of ${s.expected} cartons  ·  ${s.pallets} pallets  ·  ${s.diffs.length ? `${s.diffs.length} item(s) different` : 'all items match the packing list'}`, { size: 10 });
   const per = 10; let y = 132; const X = { item: 40, ps: 150, tot: 455, list: 495, diff: 540 }; const w = (X.tot - X.ps - 6) / per;
   const head = () => { d.rect(36, y - 4, 540, 18, { fill: '#f3efec' }); d.text(X.item, y, 'ITEM', { size: 8, bold: true }); for (let k = 0; k < per; k++) d.text(X.ps + k * w + 4, y, 'CS', { size: 8, bold: true }); d.text(X.tot, y, 'TOTAL', { size: 8, bold: true }); d.text(X.list, y, 'LIST', { size: 8, bold: true }); d.text(X.diff, y, 'DIFF', { size: 8, bold: true }); y += 20; };

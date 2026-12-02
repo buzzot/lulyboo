@@ -6786,3 +6786,26 @@ test('shipment documents: a split PO only counts its own CI / PL (earlier part f
   st = await PD.check(db, c); assert.equal(st.pos.find((p) => p.po === '600017').ci.length, 1);
   assert.ok((db.tables.plan_files.find((f) => f.name === 'CI 600017 part 2.pdf').containers || []).includes(c.id));
 });
+
+test('warehouse receiving: the receiving report (warehouse receipt) is made again on every submit, withdrawn on a recount and finalised when delivered — never two', async () => {
+  const db = seedDb(); const RV = require('../src/receiving'); const PL = require('../src/planning'); const T = PL.today();
+  const c = await db.insert('plan_containers', { name: 'NB0025', port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'TCLU9707538', fwd: { eta: PL.addDays(T, -3), arrived: true }, delivery_files: [{ name: 'WR from forwarder.pdf', path: 'delivery/x/wr.pdf', kind: 'Warehouse receipt' }] });
+  const l = await db.insert('plan_orders', { po: '600014', sku: 'A', product: 'Bib', cartons: 10, qty: 100, container_id: c.id });
+  const img = { name: 'a.jpg', type: 'image/jpeg', buffer: Buffer.from('x') };
+  const auto = async () => (await db.get('plan_containers', c.id)).delivery_files.filter((f) => /receiving-report\.pdf$/.test(f.path));
+  let rc = await RV.start(db, { r: { c, title: 'NB0025', lines: [l] }, container: [img], papers: [img], by: 'Jess' });
+  rc = await RV.addPallet(db, rc, l.id, { ctns: 8 });
+  await RV.submit(db, { rc, notes: { [l.id]: '2 short' }, by: 'Jess' });
+  let a = await auto(); assert.equal(a.length, 1); const first = a[0].path; assert.ok(db.files.has?.('docs/' + first) ?? true);
+  // recount: the old report is withdrawn
+  await RV.reopen(db, await db.get('wh_receipts', rc.id), 'Marsel');
+  assert.equal((await auto()).length, 0); assert.match((await db.get('wh_receipts', rc.id)).log.at(-1).text, /withdrawn/);
+  rc = await RV.addPallet(db, await db.get('wh_receipts', rc.id), l.id, { ctns: 2 });
+  await RV.submit(db, { rc, by: 'Jess' });
+  a = await auto(); assert.equal(a.length, 1, 'one report, the new one'); assert.notEqual(a[0].path, first); assert.equal(a[0].rev, 2); assert.match(a[0].name, /rev 2/);
+  // delivered: made again as the final one
+  await RV.reviewed(db, await db.get('wh_receipts', rc.id), 'Marsel');
+  const fin = await auto(); assert.equal(fin.length, 1); assert.notEqual(fin[0].path, a[0].path); assert.match(fin[0].note, /reviewed/);
+  // the forwarder's own warehouse receipt stays
+  assert.ok((await db.get('plan_containers', c.id)).delivery_files.some((f) => f.name === 'WR from forwarder.pdf'));
+});
