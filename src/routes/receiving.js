@@ -249,6 +249,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
   const A = '/admin/warehouse/receipts';
   router.get(`${A}/:rid`, G(async (req, res) => {
     const rc = await db.get('wh_receipts', req.params.rid).catch(() => null); if (!rc) throw new HttpError(404, 'Receiving not found');
+    await RV.ensureReport(db, rc).catch(() => false);
     const x = await rowOf(rc.container_id); const s = RV.summary(rc); const r = x.r;
     const live = rc.status === 'unloading'; const wm = req.staff?.role === 'whmanager';
     const pct = s.expected ? Math.min(100, Math.round((s.got / s.expected) * 100)) : 0;

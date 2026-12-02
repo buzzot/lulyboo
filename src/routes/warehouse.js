@@ -35,6 +35,9 @@ module.exports = function warehouseRoutes(router, { db, config }) {
     const today = WH.laNow().day; const tmr = PL.addDays(today, 1); const wkEnd = PL.addDays(today, 7);
     const rows = await WH.board(db, today);
     const RV = require('../receiving'); const rcs = await RV.all(db); const rcOf = (x) => rcs.find((r) => r.container_id === x.r.c.id) || null;
+    // a receiving report filed before reports were kept in step (an old copy, no revision / FINAL) is remade here
+    let fixed = 0; for (const rc of rcs) if (['submitted', 'reviewed'].includes(rc.status) && await RV.ensureReport(db, rc).catch(() => false)) fixed++;
+    if (fixed) rows.splice(0, rows.length, ...(await WH.board(db, today)));
     const rcCell = (x) => { const rc = rcOf(x); if (!rc) return isWM() ? html`<a class="link small" href="${`/admin/wh/${x.r.c.id}`}">Receive →</a>` : html`<a class="link small" href="${shpUrl(x)}" title="Mark received with the counts on the shipment page">Receive →</a>`;
       const sm = RV.summary(rc);
       return rc.status === 'submitted' ? html`<a class="btn small wh-rv" href="${`/admin/warehouse/receipts/${rc.id}`}">Review count${sm.diffs.length ? html` <span class="wh-rvn">${sm.diffs.length}</span>` : ''}</a>`
@@ -59,7 +62,7 @@ module.exports = function warehouseRoutes(router, { db, config }) {
       const card = html`<span class="or-pc-card wh-dpc"><b>${k} <span class="sub">(${s})</span></b><span>${WH.DOC_INFO[k]}</span>
         <span class="wh-dpc-st ${fs.length ? 'ok' : need ? 'miss' : ''}">${fs.length ? html`✓ Filed: ${fs.map((f) => f.name).join(', ')}${fs[fs.length - 1].at ? ` · ${sh(fs[fs.length - 1].at)}` : ''}` : need ? 'Missing — needed now the container is delivered' : WH.REQUIRED.includes(k) ? 'Not yet — needed after delivery' : 'Not yet — nice to have'}</span></span>`;
       const pod = k === 'Proof of delivery' ? podGallery(x) : null;
-      return html`<span class="wh-doc ${fs.length || pod ? 'ok' : need ? 'miss' : ''}" tabindex="0" data-popcard>${pod ? pod : fs.length ? html`<a href="${fileUrl(x, fs[0].i)}" target="_blank" rel="noopener">${s} ✓</a>` : s}${card}</span>`; })}</span>`;
+      return html`<span class="wh-doc ${fs.length || pod ? 'ok' : need ? 'miss' : ''}" tabindex="0" data-popcard>${pod ? pod : fs.length ? html`<a href="${fileUrl(x, fs[fs.length - 1].i)}" target="_blank" rel="noopener">${s} ✓</a>` : s}${card}</span>`; })}</span>`;
     const planDlg = (x) => html`<dialog id="${`wh-plan-${x.r.id}`}" class="rp-modal wh-dlg" aria-labelledby="${`wh-plan-${x.r.id}-t`}"><form method="post" action="${`${BASE}/${x.r.id}/plan`}" enctype="multipart/form-data" data-busy>
       <div class="rp-top"><h2 id="${`wh-plan-${x.r.id}-t`}">Delivery plan · ${x.r.title}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
       <div class="wh-ub" data-wh-read="${`${BASE}/${x.r.c.id}/read`}">

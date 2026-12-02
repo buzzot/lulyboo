@@ -166,6 +166,22 @@ async function fileReport(db, rc, by = '') {
   } catch (e) { console.error('Receiving report PDF failed:', e.message); return false; }
 }
 
+/**
+ * Keep the filed receiving report in step with the count: exactly one, made after the last submit / review, marked
+ * with its revision and FINAL once reviewed. Reports filed before this rule (several, or without the revision and
+ * status) are replaced the next time the receipt is looked at.
+ */
+async function ensureReport(db, rc, c = null) {
+  if (!rc || !['submitted', 'reviewed'].includes(rc.status)) return false;
+  c = c || await db.get('plan_containers', rc.container_id).catch(() => null); if (!c) return false;
+  const autos = (c.delivery_files || []).filter(isAuto(rc.container_id));
+  const last = autos[autos.length - 1];
+  const since = String((rc.status === 'reviewed' ? rc.reviewed_at : rc.submitted_at) || '');
+  const stale = autos.length !== 1 || !last.rev || String(last.at || '') < since || (rc.status === 'reviewed') !== /reviewed/.test(last.note || '');
+  if (!stale) return false;
+  return fileReport(db, rc, rc.reviewed_by || rc.submitted_by || '');
+}
+
 /** Admin: back to unloading (recount). */
 async function reopen(db, rc, by = '') {
   // the receipt from the earlier count no longer holds — it is made again when the recount is submitted
@@ -244,4 +260,4 @@ async function remind(db, la) {
   return out;
 }
 
-module.exports = { counted, summary, forContainer, all, start, addArrival, removeArrival, addPallet, removePallet, submit, reopen, reset, reviewed, reportPdf, remind, linesFrom, isMissing };
+module.exports = { counted, summary, forContainer, all, start, ensureReport, addArrival, removeArrival, addPallet, removePallet, submit, reopen, reset, reviewed, reportPdf, remind, linesFrom, isMissing };

@@ -6809,3 +6809,28 @@ test('warehouse receiving: the receiving report (warehouse receipt) is made agai
   // the forwarder's own warehouse receipt stays
   assert.ok((await db.get('plan_containers', c.id)).delivery_files.some((f) => f.name === 'WR from forwarder.pdf'));
 });
+
+test('warehouse receiving: receipts filed before reports were kept in step (two copies, no revision, not FINAL) are remade when the page is opened', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const PL = require('../src/planning'); const T = PL.today();
+  const c = await db.insert('plan_containers', { name: 'NB0025', port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'TCLU9707538', fwd: { booking_no: 'NB0025', eta: PL.addDays(T, -3), arrived: true }, delivered_at: T,
+    delivery_files: [{ name: 'Receiving report NB0025 old.pdf', path: `receiving/${'X'}/a-receiving-report.pdf`, kind: 'Warehouse receipt', at: '2026-12-02T17:00:00Z' }] });
+  await db.update('plan_containers', { id: c.id }, { delivery_files: [
+    { name: 'Receiving report NB0025 v1.pdf', path: `receiving/${c.id}/a-receiving-report.pdf`, kind: 'Warehouse receipt', at: '2026-12-02T17:00:00Z', note: 'Made from the warehouse count' },
+    { name: 'Receiving report NB0025 v2.pdf', path: `receiving/${c.id}/b-receiving-report.pdf`, kind: 'Warehouse receipt', at: '2026-12-02T21:00:00Z', note: 'Made from the warehouse count' },
+    { name: 'POD.jpg', path: `receiving/${c.id}/p-papers-pod.jpg`, kind: 'Proof of delivery' }] });
+  const l = await db.insert('plan_orders', { po: '600014', sku: 'A', product: 'Bib', cartons: 10, qty: 100, container_id: c.id });
+  const rc = await db.insert('wh_receipts', { container_id: c.id, status: 'reviewed', title: 'NB0025', lines: [{ id: l.id, po: '600014', sku: 'A', name: 'Bib', expected: 10, pallets: [{ n: 1, ctns: 10 }] }],
+    arrival: { container: [], papers: [], at: '2026-12-02T17:26:00Z' }, started_at: '2026-12-02T17:26:00Z', submitted_at: '2026-12-02T21:00:00Z', submitted_by: 'Chase', reviewed_at: '2026-12-02T22:00:00Z', reviewed_by: 'Marsel',
+    log: [{ at: '2026-12-02T20:00:00Z', text: 'Submitted — 8 of 10' }, { at: '2026-12-02T20:30:00Z', text: 'Sent back for a recount' }, { at: '2026-12-02T21:00:00Z', text: 'Submitted — 10 of 10' }], report: { at: '2026-12-02T21:00:00Z', by: 'Chase' } });
+  const pg = (await req(base, 'GET', '/admin/warehouse', { cookie })).text;
+  const autos = (await db.get('plan_containers', c.id)).delivery_files.filter((f) => /receiving-report\.pdf$/.test(f.path));
+  assert.equal(autos.length, 1); assert.equal(autos[0].rev, 2); assert.match(autos[0].note, /reviewed/); assert.match(autos[0].name, /rev 2/);
+  assert.ok((await db.get('plan_containers', c.id)).delivery_files.some((f) => f.name === 'POD.jpg'), 'other files stay');
+  const idx = (await db.get('plan_containers', c.id)).delivery_files.findIndex((f) => f.path === autos[0].path);
+  assert.ok(pg.includes(`/file/${idx}?inline=1`), 'Receipt opens the new report');
+  // opened again: nothing to do
+  const before = autos[0].path; await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie });
+  assert.equal((await db.get('plan_containers', c.id)).delivery_files.filter((f) => /receiving-report\.pdf$/.test(f.path))[0].path, before);
+});
