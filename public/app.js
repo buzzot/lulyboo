@@ -1352,7 +1352,7 @@
     var flags = (noVol.length ? '<span class="lp-flag warn">' + (multi ? noVol.length + ' needs m³' : 'needs m³') + '</span>' : '') + (loaded.length ? '<span class="lp-flag blue">' + loaded.length + ' of ' + all.length + ' loaded</span>' : '');
     return '<div class="lp-po' + (open ? ' open' : '') + (ready.length ? '' : ' nocbm') + '" style="--c:' + o.color + '"' + (ready.length ? ' draggable="true" data-po="' + esc(pk) + '"' : '') + (multi ? '' : ' title="' + esc(tip(o)) + '"') + '>' +
       '<div class="lp-pm"><div class="lp-r1"><a class="lp-polink" draggable="false" href="/admin/orders/view?supplier=' + encodeURIComponent(pk.split('|')[0]) + '&amp;po=' + encodeURIComponent(o.po) + '" title="Open PO ' + esc(o.po) + '">' + esc(o.po) + '</a><span class="lp-v">' + (ready.length ? vol(tot, est) : '<em>m³ ?</em>') + '</span>' +
-        (D.containers.length && ready.length ? '<button type="button" class="lp-ld-btn" data-lp-loadmenu="' + esc(pk) + '" aria-haspopup="true" aria-label="Load ' + esc(o.po) + ' into a container">Load ▾</button>' : '') + '</div>' +
+        (D.containers.length && ready.length ? '<button type="button" class="lp-ld-btn" data-lp-loadmenu="' + esc(pk) + '" aria-haspopup="true" aria-expanded="false" aria-label="Load ' + esc(o.po) + ' into a container">Load ▾</button>' : '') + '</div>' +
       '<div class="lp-sup">' + sub + '</div>' +
       '<div class="lp-r3">' + whenChip(ls) + flags + (!multi ? (o.part ? '<span class="lp-flag vio">part ' + o.part + '</span>' : '') + partActs(o) : '') + (multi ? '<button type="button" class="lp-pbtn" data-lp-open="' + esc(pk) + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + all.length + ' products <span class="lp-car">▾</span></button>' : '') + '</div></div>' +
       (!multi && !o.cbm ? '<div class="lp-prs single">' + row(o) + '</div>' : '') +
@@ -1381,17 +1381,23 @@
       var t = D.box[c.box], free = t.lcl ? '' : n2(Math.max(0, t.cap - usedOf(c))) + ' m³ free';
       return '<button type="button" role="menuitem" data-lp-to="' + c.id + '" data-pk="' + esc(pk) + '"><span>' + esc(cName(c)) + '</span><small>' + esc(t.lcl ? 'LCL' : t.name + ' · ' + free) + '</small></button>';
     }).join('');
-    var r = btn.getBoundingClientRect();
-    menu.style.top = (r.bottom + window.scrollY + 4) + 'px'; menu.style.left = Math.max(8, r.right + window.scrollX - 220) + 'px';
-    menu.hidden = false; var f = menu.querySelector('button'); if (f) f.focus();
+    closeMenu(); menu.hidden = false; menuBtn = btn; btn.setAttribute('aria-expanded', 'true');
+    // under the button, right edges lined up, kept inside the window (opens upward near the bottom)
+    var r = btn.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight, vw = document.documentElement.clientWidth;
+    var left = Math.min(Math.max(8, r.right - w), vw - w - 8), top = r.bottom + 6;
+    if (top + h > window.innerHeight - 8 && r.top - h - 6 > 8) top = r.top - h - 6;
+    menu.style.left = (left + window.scrollX) + 'px'; menu.style.top = (top + window.scrollY) + 'px';
+    var f = menu.querySelector('button'); if (f) f.focus({ preventScroll: true });
   }
+  var menuBtn = null;
+  function closeMenu() { menu.hidden = true; if (menuBtn) { menuBtn.setAttribute('aria-expanded', 'false'); if (!document.body.contains(menuBtn)) menuBtn = null; } }
   document.addEventListener('click', function (e) {
     var it = e.target.closest('[data-lp-to]');
-    if (it && menu.contains(it)) { menu.hidden = true; loadPo(it.getAttribute('data-pk'), it.getAttribute('data-lp-to')); return; }
-    if (!e.target.closest('[data-lp-loadmenu]')) menu.hidden = true;
+    if (it && menu.contains(it)) { closeMenu(); loadPo(it.getAttribute('data-pk'), it.getAttribute('data-lp-to')); return; }
+    if (!e.target.closest('[data-lp-loadmenu]') && !menu.contains(e.target)) closeMenu();
   });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') menu.hidden = true; });
-  window.addEventListener('scroll', function () { menu.hidden = true; }, true);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !menu.hidden) { var b = menuBtn; closeMenu(); if (b && document.body.contains(b)) b.focus(); } });
+  window.addEventListener('scroll', function (e) { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); }, true);
   function renderPool() {
     var list = D.orders.filter(function (o) { return !o.container; }), groups = groupBy(list);
     var tot = list.reduce(function (a, o) { return a + (o.cbm || 0); }, 0), miss = list.filter(function (o) { return !o.cbm; }).length;
@@ -1713,7 +1719,7 @@
     if ((id = b.getAttribute('data-lp-out'))) { unload(id); return; }
     if ((id = b.getAttribute('data-lp-outpo'))) { unloadPo(id, b.getAttribute('data-from')); return; }
     if ((id = b.getAttribute('data-lp-open'))) { opened[id] = !opened[id]; renderPool(); return; }
-    if (b.hasAttribute('data-lp-loadmenu')) { if (!menu.hidden) { menu.hidden = true; return; } openMenu(b); return; }
+    if (b.hasAttribute('data-lp-loadmenu')) { var same = !menu.hidden && menuBtn === b; closeMenu(); if (!same) openMenu(b); return; }
     if ((id = b.getAttribute('data-lp-split'))) { openSplit({ container: id }); return; }
     if ((id = b.getAttribute('data-lp-splitone'))) { openSplit({ line: id }); return; }
     if ((id = b.getAttribute('data-lp-merge'))) {

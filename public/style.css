@@ -2369,11 +2369,11 @@ svg.dragging .pm-port.empty{display:inline;opacity:.55}
 .lp-v{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .lp-v em{font-style:normal;color:#a0670a}
 .lp-est{color:#a19e99;font-weight:500;cursor:help}
-.lp-ld-btn{position:absolute;right:-4px;top:-3px;display:none;border:1px solid var(--line,#e6e4e1);background:#fff;border-radius:7px;height:26px;padding:0 9px;font:inherit;font-size:12px;font-weight:600;color:#444;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.lp-ld-btn{align-self:center;margin:-4px -4px -4px 2px;display:none;border:1px solid var(--line,#e6e4e1);background:#fff;border-radius:7px;height:26px;padding:0 9px;font:inherit;font-size:12px;font-weight:600;color:#444;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.06)}
 .lp-ld-btn:hover{border-color:#cfcac4}
-.lp-po:hover .lp-ld-btn,.lp-ld-btn:focus{display:block}
-.lp-po:hover>.lp-pm .lp-v{visibility:hidden}
-@media (hover:none){.lp-ld-btn{display:block;position:static;margin-left:6px}.lp-po:hover>.lp-pm .lp-v{visibility:visible}}
+.lp-po:hover .lp-ld-btn,.lp-ld-btn:focus,.lp-ld-btn[aria-expanded="true"]{display:block}
+.lp-ld-btn[aria-expanded="true"]{background:#f6f4f1;border-color:#cfcac4}
+@media (hover:none){.lp-ld-btn{display:block}}
 .lp-sup{color:#74726e;font-size:12.5px;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lp-po .lp-r3{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:nowrap}
 .lp-when{font-size:12px;font-weight:600;border-radius:6px;padding:2px 7px;white-space:nowrap}
