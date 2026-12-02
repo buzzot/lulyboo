@@ -1522,7 +1522,7 @@
   }
   function footHTML(c, items, sail, canReq, why) {
     var sups = {}; items.forEach(function (o) { sups[o.supplier] = 1; });
-    return ldHTML(c, sail) + '<div class="lp-foot"><span class="sub">' + (items.length ? '<b>' + groupBy(items).length + ' PO' + (groupBy(items).length > 1 ? 's' : '') + '</b>' + (groupBy(items).length !== items.length ? ' (' + items.length + ' products)' : '') + ' · ' + Object.keys(sups).length + ' supplier' + (Object.keys(sups).length > 1 ? 's' : '') + ' · ' + int(items.reduce(function (a, o) { return a + o.qty; }, 0)) + ' pcs' + (sail ? ' · ' + esc(sail.label.split(' · ')[1] || '') : '') : 'Empty — drag POs from the left') + '</span>' +
+    return ldHTML(c, sail) + '<div class="lp-foot"><span class="sub">' + (items.length ? '<b>' + groupBy(items).length + ' PO' + (groupBy(items).length > 1 ? 's' : '') + '</b>' + (groupBy(items).length !== items.length ? ' (' + items.length + ' products)' : '') + ' · ' + Object.keys(sups).length + ' supplier' + (Object.keys(sups).length > 1 ? 's' : '') + ' · ' + int(items.reduce(function (a, o) { return a + o.qty; }, 0)) + ' pcs' + (function (t) { return t ? ' · <b>' + int(t) + ' ctns</b>' : ''; })(items.reduce(function (a, o) { return a + (ctnOf(o) || 0); }, 0)) + (sail ? ' · ' + esc(sail.label.split(' · ')[1] || '') : '') : 'Empty — drag POs from the left') + '</span>' +
       '<div class="lp-acts"><button type="button" class="btn ghost small" data-lp-fwd="' + c.id + '" title="Paste or drop an email from the forwarder — AI compares it with this container">＋ Forwarder update</button><button type="button" class="btn ghost small" data-lp-ship="' + c.id + '"' + (items.length ? '' : ' disabled') + '>Mark shipped</button>' +
       (items.length ? '<button type="button" class="btn ' + (c.status === 'requested' ? '' : 'ghost ') + 'small" data-lp-book="' + c.id + '" title="The forwarder confirmed space and cargo: record it and lock this container">Confirm booking</button>' : '') +
       '<button type="button" class="btn ' + (c.status === 'requested' ? 'ghost ' : '') + 'small" data-lp-request="' + c.id + '"' + (canReq ? '' : ' disabled title="' + esc(why) + '"') + '>' + (c.quotes && c.quotes.length ? 'Ask more forwarders' : 'Request quotes') + '</button></div></div>';
@@ -3554,5 +3554,23 @@
     if (!last || !document.body.contains(last) || !last.matches(':hover, :focus')) return;
     var fs = [].map.call(e.clipboardData && e.clipboardData.items || [], function (it) { return it.kind === 'file' ? it.getAsFile() : null; }).filter(Boolean);
     if (fs.length) { e.preventDefault(); send(last, fs); }
+  });
+})();
+
+// Shipment documents: "Upload…" from a PO's CI / PL opens "Add a document" with that PO ticked and the type chosen
+(function () {
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-ad-pre]'); if (!b) return;
+    var d = document.getElementById(b.getAttribute('data-open-dialog') || 'dx-add'); if (!d) return;
+    var pre = b.getAttribute('data-ad-pre').split('|'), kind = b.getAttribute('data-ad-kind') || '';
+    setTimeout(function () {
+      Array.prototype.forEach.call(d.querySelectorAll('input[name=pos]'), function (i) {
+        var on = i.getAttribute('data-sid') === pre[0] && i.getAttribute('data-po') === pre[1];
+        if (i.checked !== on) { i.checked = on; i.dispatchEvent(new Event('change', { bubbles: true })); }
+      });
+      var r = d.querySelector('input[name=kind][value="' + kind + '"]');
+      if (r && !r.checked) { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); }
+      var box = d.querySelector('input[type=file]'); if (box) box.focus({ preventScroll: true });
+    }, 0);
   });
 })();

@@ -49,17 +49,49 @@ async function check(db, c, pre = {}) {
   const sups = pre.sups || Object.fromEntries((await db.list('suppliers', { select: 'id,name,email' }).catch(() => [])).map((s) => [s.id, s]));
   const map = new Map();
   for (const l of lines) { const k = `${l.supplier_id}|${PL.normPo(l.po)}`; if (!map.has(k)) map.set(k, { sid: l.supplier_id, supplier: sups[l.supplier_id]?.name || 'Supplier', email: sups[l.supplier_id]?.email || '', po: l.po, lines: [] }); map.get(k).lines.push(l); }
-  const pos = [...map.values()].map((p) => {
+  const allLines = pre.lines || await db.list('plan_orders').catch(() => []);
+  let conts = pre.containers || null;
+  const contOf = async (id) => { if (!conts) conts = await db.list('plan_containers').catch(() => []); return conts.find((x) => x.id === id) || null; };
+  const scById = Object.fromEntries(scs.map((s) => [s.id, s]));
+  const pos = [];
+  for (const p of map.values()) {
     const mineSc = scs.filter((s) => s.supplier_id === p.sid && (s.pos || []).some((x) => PL.normPo(x) === PL.normPo(p.po)));
     const scIds = new Set(mineSc.map((s) => s.id));
     const fs = files.filter((f) => f.supplier_id === p.sid && ((f.pos || []).some((x) => PL.normPo(x) === PL.normPo(p.po)) || (scIds.has(f.shipment_id) && !(f.pos || []).length)));
-    const ci = []; const pl = []; const pi = [];
-    for (const f of fs) { const t = classify(f); if (t === 'CI') ci.push(f); else if (t === 'PL' || t === 'PIPL') pl.push(f); else if (t === 'CIPL') { ci.push(f); pl.push(f); } else if (t === 'PI') pi.push(f); }
+    // Split PO: part of it travels in another container. Its documents only count when they belong to THIS shipment —
+    // a CI / PL from the earlier part has the earlier quantities.
+    const otherIds = [...new Set(allLines.filter((l) => l.container_id && l.container_id !== c.id && l.supplier_id === p.sid && PL.normPo(l.po) === PL.normPo(p.po)).map((l) => l.container_id))];
+    const others = []; for (const id of otherIds) { const oc = await contOf(id); if (oc) others.push(oc); }
+    const split = others.length > 0;
+    const homeOf = (f) => {   // 'here' | container id of another shipment | null (unknown)
+      const cs = f.containers || [];
+      if (cs.includes(c.id)) return 'here';
+      if (cs.length) return cs[0];
+      const sc = f.shipment_id && scById[f.shipment_id];
+      if (sc?.container_id) return sc.container_id === c.id ? 'here' : sc.container_id;
+      return null;
+    };
+    const ci = []; const pl = []; const pi = []; const chk = []; const prev = [];
+    for (const f of fs) {
+      const t = classify(f); if (!t) continue;
+      const home = split ? homeOf(f) : 'here';
+      if (split && home !== 'here') {
+        const from = home ? others.find((o) => o.id === home) || await contOf(home) : null;
+        const shipped = (o) => String(o?.fwd?.atd || o?.loading_date || o?.fwd?.etd || '').slice(0, 10) || null;
+        const before = !from && others.some((o) => shipped(o) && String(f.created_at || '').slice(0, 10) <= shipped(o));
+        const fx = { ...f, t, from: from || (before ? others.find((o) => shipped(o)) : null), sure: !!from };
+        (from ? prev : chk).push(fx); continue;
+      }
+      if (t === 'CI') ci.push(f); else if (t === 'PL' || t === 'PIPL') pl.push(f); else if (t === 'CIPL') { ci.push(f); pl.push(f); } else if (t === 'PI') pi.push(f);
+    }
+    const has = (k) => (k === 'CI' ? ['CI', 'CIPL'] : ['PL', 'PIPL', 'CIPL']);
+    const ciChk = ci.length ? [] : chk.filter((f) => has('CI').includes(f.t)); const plChk = pl.length ? [] : chk.filter((f) => has('PL').includes(f.t));
     const missing = [...(ci.length ? [] : ['CI']), ...(pl.length ? [] : ['PL'])];
     const sc = mineSc.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))[0] || null;
     const asked = mineSc.flatMap((s) => (s.log || []).filter((x) => /Follow-up|Request sent|Reminder|Asked for/i.test(x.text || '')).map((x) => x.at)).sort().pop() || null;
-    return { ...p, ci, pl, pi, missing, sc, asked };
-  }).sort((a, b) => a.supplier.localeCompare(b.supplier) || String(a.po).localeCompare(String(b.po)));
+    pos.push({ ...p, ci, pl, pi, missing, sc, asked, split, others, ciChk, plChk, prev });
+  }
+  pos.sort((a, b) => a.supplier.localeCompare(b.supplier) || String(a.po).localeCompare(String(b.po)));
   const f = c.fwd || {};
   const shipped = c.status === 'shipped' || !!f.atd || !!c.delivered_at;
   const open = pos.filter((p) => p.missing.length);
@@ -87,7 +119,9 @@ async function request(db, config, c, items, { by = null, any = false, note = ''
       if (!sc) sc = await SD.createFor(db, { supplierId: sid, po: list[0].p.po });
       if (sc && !sc.id) sc = (await db.list('ship_confirmations', { filters: { supplier_id: sid } })).find((x) => x.status !== 'cancelled' && (x.pos || []).some((q) => PL.normPo(q) === PL.normPo(list[0].p.po)));
       if (!sc) throw new Error('no shipping-document request for this PO');
-      const asks = list.map((x) => (x.kind === 'OTHER' ? x.text : ASK[x.kind](x.p.po)));
+      const partOf = (p) => { const ctn = p.lines.reduce((a, l) => a + (Number(l.cartons) || 0), 0); const pcs = p.lines.reduce((a, l) => a + (Number(l.qty) || 0), 0);
+        return p.split && (ctn || pcs) ? ` — only for the part in this shipment: ${[ctn ? `${ctn.toLocaleString('en-US')} cartons` : '', pcs ? `${pcs.toLocaleString('en-US')} pcs` : ''].filter(Boolean).join(', ')} (the earlier shipment's document has other quantities)` : ''; };
+      const asks = list.map((x) => (x.kind === 'OTHER' ? x.text : ASK[x.kind](x.p.po) + (x.kind === 'CI' || x.kind === 'PL' ? partOf(x.p) : '')));
       const perPo = list.some((x) => x.kind === 'CI' || x.kind === 'PL');
       const pos = [...new Set(list.map((x) => x.p.po))];
       const kind = ['received', 'complete', 'sent'].includes(sc.status) ? 'missing' : 'request';

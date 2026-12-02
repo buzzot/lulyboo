@@ -14,6 +14,7 @@ const SC = require('../schedules');
 const FW = require('../forwarding');
 const SD = require('../shipdocs');
 const AI = require('../ai');
+const { shipName, shipRef } = require('../shipname');
 
 const BASE = '/admin/orders/shipments';
 const now = () => new Date().toISOString();
@@ -83,7 +84,7 @@ async function load(db) {
     for (const s of cs) for (const k of s.missing || []) missing.push({ kind: k, po: (s.pos || [])[0] || '' });
     const docsOk = cs.length && cs.every((s) => s.status === 'complete' && !(s.missing || []).length);
     // each PO's own commercial invoice + packing list
-    const pd = await PD.check(db, c, { lines, scs, files: pfiles, sups });
+    const pd = await PD.check(db, c, { lines, scs, files: pfiles, sups, containers: all });
     const other = missing.filter((m) => !/invoice|packing/i.test(m.kind));
     const flags = [];
     if (stage !== 'delivered') {
@@ -562,26 +563,53 @@ module.exports = function shipmentRoutes(router, { db, config }) {
     const kindForms = []; const kfId = (ref, to) => { kindForms.push({ ref, to }); return `dx-kf-${kindForms.length - 1}`; };
     const fileCard = (list) => html`${list.map((x) => { const see = canSee(x.type); const u = `${x.url}?inline=1`;
       return html`<div class="dx-pf" data-armbox><div class="dx-pn"><b title="${x.name}">${x.name}</b>${x.meta ? html`<small>${x.meta}</small>` : ''}</div>
-        <div class="dx-pa">${see ? html`<a href="${u}" data-preview="${u}" data-type="${/image/.test(x.type) ? 'image' : 'doc'}" data-dl="${x.dl}">Open</a>` : ''}<a href="${x.dl}" download>Download</a>${x.comb && x.col && editable ? html`<button class="dx-split" form="${kfId(x.fid, x.col === 'ci' ? 'Packing list' : 'Invoice')}" title="${x.col === 'ci' ? 'This file is only the packing list — take it off the CI' : 'This file is only the commercial invoice — take it off the PL'}">${x.col === 'ci' ? 'Only a PL' : 'Only a CI'}</button>` : ''}${x.rm && editable ? html`<button type="button" class="bd-del" data-arm aria-label="${`Delete ${x.name}`}" title="${x.comb ? 'Deletes the file — it goes from both CI and PL' : 'Delete this file'}">Delete</button><button class="bd-yes" form="${rmId(x.rm)}">${x.comb ? '✓ Delete from CI and PL' : '✓ Delete'}</button>` : ''}</div></div>`; })}`;
-    const chip = (cls, label, list = [], tip = '', note = '') => {
+        <div class="dx-pa">${see ? html`<a href="${u}" data-preview="${u}" data-type="${/image/.test(x.type) ? 'image' : 'doc'}" data-dl="${x.dl}">Open</a>` : ''}<a href="${x.dl}" download>Download</a>${x.comb && x.col && editable ? html`<button class="dx-split" form="${kfId(x.fid, x.col === 'ci' ? 'Packing list' : 'Invoice')}" title="${x.col === 'ci' ? 'This file is only the packing list — take it off the CI' : 'This file is only the commercial invoice — take it off the PL'}">${x.col === 'ci' ? 'Only a PL' : 'Only a CI'}</button>` : ''}${x.rm && editable ? html`<button type="button" class="bd-del" data-arm aria-label="${`Delete ${x.name}`}" title="${x.comb ? 'Deletes the file — it goes from both CI and PL' : 'Delete this file'}">Delete</button><button class="bd-yes" form="${rmId(x.rm)}">${x.comb ? '✓ Delete from CI and PL' : '✓ Delete'}</button>` : ''}</div>
+        ${x.cov && x.cov.length > 1 && editable ? html`<div class="dx-cov"><span class="dx-covl">Covers PO</span>${x.cov.map((c) => html`<button class="${`dx-cv ${c.on ? 'on' : ''}`}" form="${covId(x.fid)}" name="po" value="${c.po}" title="${c.on ? (c.only ? 'The only PO on this file' : `Take PO ${c.po} off this file`) : `This file also covers PO ${c.po}`}" ${c.on && c.only ? raw('disabled') : ''}>${c.on ? '✓ ' : '+ '}${c.po}</button>`)}</div>` : ''}
+        ${x.chk && editable ? html`<div class="dx-ck"><button class="btn small" form="${hereId(x.fid, 'here')}" title="It shows this shipment's cartons and pieces">✓ It's for this shipment</button>${x.chk.from ? html`<button class="btn ghost small" form="${hereId(x.fid, x.chk.from.id)}" title="${`File it under ${x.chk.fromName} — it stops counting here`}">It's from ${x.chk.fromRef}</button>` : ''}</div>` : ''}</div>`; })}`;
+    const covForms = []; const covId = (fid) => { let i = covForms.indexOf(fid); if (i < 0) { covForms.push(fid); i = covForms.length - 1; } return `dx-cov-${i}`; };
+    const hereForms = []; const hereId = (fid, to) => { hereForms.push({ fid, to }); return `dx-hr-${hereForms.length - 1}`; };
+    const chip = (cls, label, list = [], tip = '', note = '', extra = '') => {
+      if (!list.length && extra) return html`<span class="dx-chip ${cls}" tabindex="0" role="button" data-popcard title="${tip}">${label}<span class="or-pc-card dx-card">${note ? html`<div class="dx-pnote">${note}</div>` : ''}${extra}</span></span>`;
       if (!list.length) return html`<span class="dx-chip ${cls}" title="${tip}">${label}</span>`;
       const x = list[0]; const see = canSee(x.type); const u = `${x.url}?inline=1`;
-      return html`<span class="dx-chip ${cls}" tabindex="0" role="button" data-popcard ${see ? raw(`data-preview="${u}" data-type="${/image/.test(x.type) ? 'image' : 'doc'}" data-dl="${x.dl}"`) : raw(`data-href="${x.dl}"`)}>${label}${list.length > 1 ? html` <em>${list.length}</em>` : ''}<span class="or-pc-card dx-card">${note ? html`<div class="dx-pnote">${note}</div>` : ''}${fileCard(list)}</span></span>`;
+      return html`<span class="dx-chip ${cls}" tabindex="0" role="button" data-popcard ${see ? raw(`data-preview="${u}" data-type="${/image/.test(x.type) ? 'image' : 'doc'}" data-dl="${x.dl}"`) : raw(`data-href="${x.dl}"`)}>${label}${list.length > 1 ? html` <em>${list.length}</em>` : ''}<span class="or-pc-card dx-card">${note ? html`<div class="${`dx-pnote ${cls === 'chk' ? 'warn' : ''}`}">${note}</div>` : ''}${fileCard(list)}${extra}</span></span>`;
     };
     const nextFu = {};
     for (const p of r.pd?.pos || []) if (p.sc && p.missing.length) { try { const fr = await db.get('ship_confirmations', p.sc.id); const { sailing: sl } = await SD.factsOf(db, fr); nextFu[`${p.sid}|${p.po}`] = SD.nextFollowup(fr, SD.checklistOf(fr, await SD.filesOf(db, fr), sl, SD.chinaNow().day)); } catch { /* no follow-up shown */ } }
-    const poRows = (r.pd?.pos || []).map((p, pi) => {
+    const addPos = [...new Map(r.lines.map((l) => [`${l.supplier_id}|${PL.normPo(l.po)}`, l])).values()];
+    const pdPos = r.pd?.pos || [];
+    const posOfSup = (sid) => pdPos.filter((q) => q.sid === sid).map((q) => PL.normPo(q.po));
+    // which POs of this shipment a file counts for: one packing list often covers all of a supplier's POs
+    const covOf = (f) => { const on = new Set((f.pos || []).map((x) => PL.normPo(x))); const mine = posOfSup(f.supplier_id); const n = mine.filter((po) => on.has(po)).length; return mine.map((po) => ({ po, on: on.has(po), only: on.has(po) && n === 1 && on.size === 1 })); };
+    const sharedN = (f) => covOf(f).filter((c) => c.on).length;
+    const shareTag = (fs) => { const n = Math.max(0, ...fs.map(sharedN)); return n > 1 ? html` <em class="dx-sh" title="${`One file for ${n} POs of this supplier`}">⧉${n}</em>` : ''; };
+    const qtyOf = (p) => { const ls = r.lines.filter((l) => l.supplier_id === p.sid && PL.normPo(l.po) === PL.normPo(p.po)); return { ctns: ls.reduce((a, l) => a + (Number(l.cartons) || 0), 0), pcs: ls.reduce((a, l) => a + (Number(l.qty) || 0), 0) }; };
+    const n0 = (v) => Number(v || 0).toLocaleString('en-US');
+    const shipOn = (o) => sh(String(o?.fwd?.atd || o?.loading_date || o?.fwd?.etd || '').slice(0, 10) || null);
+    const pfxC = (x, col) => ({ ...pfx(x), col, cov: covOf(x) });
+    const poRows = pdPos.map((p, pi) => {
       const comb = p.ci.some((x) => x.kind === 'Invoice & packing list');
       const gone = r.pd.shipped ? ['miss', 'Missing'] : ['soft', 'Not yet'];
       const combNote = comb ? 'Combined CI & PL — one file for both' : '';
-      const ci = p.ci.length ? chip('ok', '✓ CI', p.ci.map((x) => ({ ...pfx(x), col: 'ci' })), '', combNote) : p.pi.length ? chip('pi', 'PI only', p.pi.map(pfx)) : chip(gone[0], gone[1], [], r.pd.shipped ? 'Shipped without a commercial invoice for this PO' : 'Expected when the goods ship');
-      const pl = p.pl.length ? chip('ok', '✓ PL', p.pl.map((x) => ({ ...pfx(x), col: 'pl' })), '', combNote) : chip(gone[0], gone[1]);
+      const q = qtyOf(p); const oRef = (o) => shipRef(o) || shipName(o);
+      const prevBlock = p.prev.length ? html`<div class="dx-prev"><span>From the earlier shipment — not counted here</span>${p.prev.map((x) => html`<a href="${`/admin/logistics/planning/files/${x.id}?inline=1`}" data-preview="${`/admin/logistics/planning/files/${x.id}?inline=1`}" data-type="doc">${x.name}<small>${oRef(x.from)}</small></a>`)}</div>` : '';
+      // a split PO: a CI / PL that isn't tied to this shipment may be the earlier part's — ask to check it
+      const chkNote = (x) => html`<b>PO ${p.po} is split.</b> ${p.others.map((o) => `${oRef(o)}${shipOn(o) ? ` (shipped ${shipOn(o)})` : ''}`).join(', ')} carried another part. ${x.from ? html`This file came in ${sh(x.created_at)}, before that part shipped — it likely shows the earlier quantities.` : html`It isn't clear which part this file is for.`} This shipment: <b>${n0(q.ctns)} ctns · ${n0(q.pcs)} pcs</b>.`;
+      const chkChip = (list, col, kindName) => chip('chk', '⚠ Check', list.map((x) => ({ ...pfx(x), col, chk: { from: x.from, fromRef: x.from ? oRef(x.from) : '', fromName: x.from ? shipName(x.from) : '' } })), '', chkNote(list[0]),
+        html`${editable ? html`<div class="dx-ck dx-ck2"><button type="button" class="link small" data-open-dialog="dx-add" data-ad-pre="${`${p.sid}|${PL.normPo(p.po)}`}" data-ad-kind="${kindName}">Upload the new ${kindName === 'Invoice' ? 'invoice' : 'packing list'}…</button></div>` : ''}${prevBlock}`);
+      // nothing yet: one packing list (or invoice) of this supplier may already cover it
+      const sameAs = (col) => { const kinds = col === 'ci' ? ['ci'] : ['pl'];
+        const seen = new Set(); const cands = pdPos.filter((o) => o !== p && o.sid === p.sid).flatMap((o) => kinds.flatMap((k) => o[k])).filter((f) => !seen.has(f.id) && seen.add(f.id));
+        return cands.length && editable ? html`<div class="dx-same"><span>One ${col === 'ci' ? 'invoice' : 'packing list'} for several POs? Use:</span>${cands.map((f) => html`<button class="dx-sa" form="${covId(f.id)}" name="po" value="${PL.normPo(p.po)}"><b>${f.name}</b><small>${covOf(f).filter((c) => c.on).map((c) => c.po).join(', ')}</small></button>`)}</div>` : ''; };
+      const upNew = (kindName) => (editable && addPos.length ? html`<div class="dx-ck dx-ck2"><button type="button" class="link small" data-open-dialog="dx-add" data-ad-pre="${`${p.sid}|${PL.normPo(p.po)}`}" data-ad-kind="${kindName}">Upload…</button></div>` : '');
+      const missChip = (col, tip) => { const ex = html`${sameAs(col)}${upNew(col === 'ci' ? 'Invoice' : 'Packing list')}${prevBlock}`; return chip(gone[0], gone[1], [], tip, '', String(ex) ? ex : ''); };
+      const ci = p.ci.length ? chip('ok', html`✓ CI${shareTag(p.ci)}`, p.ci.map((x) => pfxC(x, 'ci')), '', combNote) : p.ciChk.length ? chkChip(p.ciChk, 'ci', 'Invoice') : p.pi.length ? chip('pi', 'PI only', p.pi.map(pfx)) : missChip('ci', r.pd.shipped ? 'Shipped without a commercial invoice for this PO' : 'Expected when the goods ship');
+      const pl = p.pl.length ? chip('ok', html`✓ PL${shareTag(p.pl)}`, p.pl.map((x) => pfxC(x, 'pl')), '', combNote) : p.plChk.length ? chkChip(p.plChk, 'pl', 'Packing list') : missChip('pl', '');
       const nx = nextFu[`${p.sid}|${p.po}`];
-      return { ok: (p.ci.length ? 1 : 0) + (p.pl.length ? 1 : 0), html: html`<tr><td class="dx-po"><b>${p.po}</b><small title="${p.supplier}">${p.supplier}</small></td><td class="dx-cc">${ci}</td><td class="dx-cc">${pl}</td>
+      return { ok: (p.ci.length ? 1 : 0) + (p.pl.length ? 1 : 0), html: html`<tr class="${p.ciChk.length || p.plChk.length ? 'dx-chkrow' : ''}"><td class="dx-po"><b>${p.po}</b>${p.split ? html`<span class="dx-spl" title="${`Split PO — another part in ${p.others.map((o) => shipName(o)).join(', ')}`}">split</span>` : ''}<small title="${p.supplier}">${p.supplier}</small></td><td class="dx-cc">${ci}</td><td class="dx-cc">${pl}</td>
         <td class="dx-ask">${p.asked ? html`<b>${sh(p.asked)}</b>${nx && p.missing.length ? html`<small>next ${sh(nx)}</small>` : ''}` : html`<span class="sub">—</span>`}</td>
         <td class="dx-act">${p.missing.length ? html`<button type="button" class="link small" data-open-dialog="${`pd-po-${pi}`}">Request</button>` : html`<button type="button" class="dx-ok" data-open-dialog="${`pd-po-${pi}`}" title="Both documents in — click to ask for something else">✓</button>`}</td></tr>` };
     });
-    const addPos = [...new Map(r.lines.map((l) => [`${l.supplier_id}|${PL.normPo(l.po)}`, l])).values()];
     // no 7501 on this shipment yet: entries in Customs that no shipment claimed can be linked from here
     const orphans = r.c && r.kind !== 'courier' && !r.entries.length ? (await db.list('customs_entries', { order: 'created_at.desc' }).catch(() => [])).filter((e) => !e.container_id && ['pending', 'saved'].includes(e.status)).slice(0, 15) : [];
     const ceLink = !orphans.length && !(addPos.length && editable) ? '' : html`${orphans.length ? html`<details class="dd dx-lk" data-dd><summary class="link small">Link a 7501 ▾</summary><div class="dd-menu dx-lkm"><span class="dx-lkh">In Customs, not linked to a shipment</span>${orphans.map((e) => html`<form method="post" action="${`${BASE}/${r.id}/customs-link`}"><input type="hidden" name="entry" value="${e.id}"><button><b>${e.entry_no || 'Entry'}</b><small>${[e.entry_date ? sh(String(e.entry_date).slice(0, 10)) : '', e.duty != null ? `duty ${usd(e.duty)}` : '', (e.hbls || []).length ? `HBL ${e.hbls.join(', ')}` : '', (e.pos || []).length ? `PO ${e.pos.slice(0, 4).join(', ')}` : '', e.status === 'saved' ? 'saved' : 'to review'].filter(Boolean).join(' · ')}</small></button></form>`)}</div></details>` : ''}${addPos.length && editable ? html`<button type="button" class="link small" data-open-dialog="dx-add" data-adk="Customs entry">+ Add 7501</button>` : ''}`;
@@ -605,6 +633,8 @@ module.exports = function shipmentRoutes(router, { db, config }) {
         ${poRows.length ? html`<tr class="dx-grp"><td colspan="5">Whole ${r.kind === 'courier' ? 'shipment' : r.kind === 'lcl' ? 'shipment' : 'container'}</td></tr>` : ''}
         ${conRows.map((x) => x.html)}</tbody></table>
       <div class="dx-ft"><span class="sub">Hover a document to see its files · click to open</span>${addPos.length && editable ? html`<button type="button" class="link small" data-open-dialog="dx-add">+ Add file</button>` : ''}</div>
+      ${covForms.map((fid, i) => html`<form id="${`dx-cov-${i}`}" method="post" action="${BASE}/${r.id}/doc/pos" hidden><input type="hidden" name="ref" value="${fid}"></form>`)}
+      ${hereForms.map((h, i) => html`<form id="${`dx-hr-${i}`}" method="post" action="${BASE}/${r.id}/doc/home" hidden><input type="hidden" name="ref" value="${h.fid}"><input type="hidden" name="to" value="${h.to}"></form>`)}
       ${kindForms.map((k, i) => html`<form id="${`dx-kf-${i}`}" method="post" action="${BASE}/${r.id}/doc/kind" hidden><input type="hidden" name="ref" value="${k.ref}"><input type="hidden" name="to" value="${k.to}"></form>`)}
       ${rmForms.map((rm, i) => html`<form id="${`dx-rm-${i}`}" method="post" action="${BASE}/${r.id}/doc/remove" hidden><input type="hidden" name="src" value="${rm.src}"><input type="hidden" name="ref" value="${rm.ref}"><input type="hidden" name="i" value="${rm.i ?? ''}"><input type="hidden" name="back" value="docs"></form>`)}
     </section>`;
@@ -782,6 +812,32 @@ module.exports = function shipmentRoutes(router, { db, config }) {
       await db.update('ship_confirmations', { id: sc.id }, { missing: SD.missingKinds(SD.checklistOf(fresh, await SD.filesOf(db, fresh), sailing, SD.chinaNow().day)), log: [...(fresh.log || []), { at: now(), text: `${f.name}: ${to} only (${by(req)})` }].slice(-60), updated_at: now() }); }
     flash(res, 'ok', `${f.name} is now the ${to === 'Invoice' ? 'commercial invoice' : 'packing list'} only`); res.redirect(`${BASE}/${r.id}#docs`);
   }));
+  // one invoice / packing list for several POs: tick (or untick) the POs of this shipment a file covers
+  const ownFile = async (r, ref) => { const f = await db.get('plan_files', String(ref || '')).catch(() => null);
+    const ofPo = f && r.lines.some((l) => l.supplier_id === f.supplier_id && (f.pos || []).some((p) => PL.normPo(p) === PL.normPo(l.po)));
+    if (!f || (!ofPo && !r.scs.some((s) => s.id === f.shipment_id))) throw new HttpError(404, 'File not found'); return f; };
+  router.post(`${BASE}/:id/doc/pos`, G(async (req, res) => {
+    const { r } = await one(req.params.id); const { fields: x } = await parseForm(req); const f = await ownFile(r, x.ref);
+    const po = PL.normPo(x.po); if (!r.lines.some((l) => l.supplier_id === f.supplier_id && PL.normPo(l.po) === po)) throw new HttpError(400, 'That PO is not from this supplier on this shipment');
+    const cur = (f.pos || []).map((p) => String(p)); const on = cur.some((p) => PL.normPo(p) === po);
+    if (on && cur.length < 2) { flash(res, 'warn', 'A file needs at least one PO'); return res.redirect(`${BASE}/${r.id}#docs`); }
+    const pos = on ? cur.filter((p) => PL.normPo(p) !== po) : [...cur, po];
+    await db.update('plan_files', { id: f.id }, { pos });
+    for (const sc of r.scs.filter((y) => y.supplier_id === f.supplier_id)) await db.update('ship_confirmations', { id: sc.id }, { log: [...(sc.log || []), { at: now(), text: `${f.name}: ${on ? 'no longer covers' : 'also covers'} PO ${po} (${by(req)})` }].slice(-60) }).catch(() => null);
+    flash(res, 'ok', `${f.name} ${on ? 'no longer covers' : 'now also covers'} PO ${po}`); res.redirect(`${BASE}/${r.id}#docs`);
+  }));
+  // a split PO: say which shipment a CI / PL belongs to (this one, or the earlier part's)
+  router.post(`${BASE}/:id/doc/home`, G(async (req, res) => {
+    const { r } = await one(req.params.id); if (!r.c) throw new HttpError(400, 'Only for containers and LCL shipments');
+    const { fields: x } = await parseForm(req); const f = await ownFile(r, x.ref);
+    const to = String(x.to || ''); const other = to !== 'here' ? await db.get('plan_containers', to).catch(() => null) : null;
+    if (to !== 'here' && !other) throw new HttpError(400, 'Unknown shipment');
+    const keep = (f.containers || []).filter((id) => id !== r.c.id && id !== to);
+    try { await db.update('plan_files', { id: f.id }, { containers: to === 'here' ? [...keep, r.c.id] : [...keep, to] }); }
+    catch (e) { flash(res, 'warn', 'Run supabase/plan-files-containers.sql in Supabase first'); return res.redirect(`${BASE}/${r.id}#docs`); }
+    flash(res, 'ok', to === 'here' ? `${f.name} confirmed for this shipment` : `${f.name} filed under ${shipRef(other) || shipName(other)} — upload this shipment's own document`);
+    res.redirect(`${BASE}/${r.id}#docs`);
+  }));
   router.post(`${BASE}/:id/doc/remove`, G(async (req, res) => {
     const { r } = await one(req.params.id); const { fields: x } = await parseForm(req);
     let name = '';
@@ -915,6 +971,10 @@ module.exports = function shipmentRoutes(router, { db, config }) {
       }
     }
     const pos = [...new Set(picks.map((x) => PL.normPo(x.po)))];
+    // uploaded on this shipment's page → it belongs to this shipment (matters for a split PO: the other part has its own CI / PL)
+    if (r.c) { const fl = await db.list('plan_files').catch(() => []);
+      for (const sid of sids) for (const u of ups) { const row = fl.find((y) => y.supplier_id === sid && y.name === String(u.name).slice(0, 200) && Number(y.size) === u.buffer.length);
+        if (row && !(row.containers || []).includes(r.c.id)) await db.update('plan_files', { id: row.id }, { containers: [...(row.containers || []), r.c.id] }).catch(() => null); } }
     // a B/L (or the forwarder's warehouse receipt) also carries the shipment's facts — B/L numbers, container, vessel, dates:
     // read it like a forwarder update so its values can be accepted into the Container & booking tiles
     let upd = null;

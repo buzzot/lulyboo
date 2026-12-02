@@ -6741,3 +6741,48 @@ test('warehouse receiving: arrival photos can be added after unloading starts (p
   assert.doesNotMatch((await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text, /data-ap-drop/);
   await send(owner, 'papers', ''); assert.equal((await db.get('wh_receipts', rc.id)).arrival.papers.length, 1);
 });
+
+test('shipment documents: a split PO only counts its own CI / PL (earlier part flagged to check); one packing list can cover several POs', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const PD = require('../src/podocs');
+  const s = await db.insert('suppliers', { name: 'Ningbo Coooko', email: 'lin@coooko.cn' });
+  const old = await db.insert('plan_containers', { port: 'CNNGB', box: '40HQ', status: 'shipped', loading_date: '2026-11-12', fwd: { booking_no: 'NB0028', atd: '2026-11-12' } });
+  const c = await db.insert('plan_containers', { port: 'CNNGB', box: '40HQ', status: 'shipped', fwd: { booking_no: 'NB0031', atd: '2026-12-02' } });
+  const L = (cid, po, ctns, qty) => db.insert('plan_orders', { supplier_id: s.id, po, sku: 'X', product: 'P', cartons: ctns, qty, cbm: 1, container_id: cid, shipped: true });
+  await L(old.id, '600017', 40, 1680); await L(c.id, '600017', 36, 1512); await L(c.id, '600018', 36, 2880); await L(c.id, '600024', 60, 1200);
+  const F = (o) => db.insert('plan_files', { supplier_id: s.id, path: 'x/' + o.name, size: 10, content_type: 'application/pdf', ...o });
+  const ci17 = await F({ name: 'CI 600017.pdf', kind: 'Invoice', pos: ['600017'], created_at: '2026-11-10T10:00:00Z' });
+  await F({ name: 'CI 600018.pdf', kind: 'Invoice', pos: ['600018', '600024'], created_at: '2026-12-01T10:00:00Z' });
+  const pl = await F({ name: 'PL NB0031.xlsx', kind: 'Packing list', pos: ['600018'], created_at: '2026-12-01T10:00:00Z' });
+  let st = await PD.check(db, c); let p17 = st.pos.find((p) => p.po === '600017');
+  assert.equal(p17.split, true); assert.equal(p17.ci.length, 0, 'earlier file does not count'); assert.equal(p17.ciChk.length, 1); assert.ok(p17.missing.includes('CI'));
+  assert.equal(st.pos.find((p) => p.po === '600018').split, false);
+  let pg = (await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text;
+  assert.match(pg, /⚠ Check/); assert.match(pg, /PO 600017 is split/); assert.match(pg, /36 ctns · 1,512 pcs/); assert.match(pg, /It&#39;s from NB0028|It's from NB0028/);
+  assert.match(pg, /One packing list for several POs\? Use:/);
+  // the same packing list also covers 600024
+  assert.equal((await req(base, 'POST', `/admin/orders/shipments/${c.id}/doc/pos`, { cookie, form: { ref: pl.id, po: '600024' } })).status, 303);
+  assert.deepEqual((await db.get('plan_files', pl.id)).pos, ['600018', '600024']);
+  st = await PD.check(db, c); assert.equal(st.pos.find((p) => p.po === '600024').pl.length, 1);
+  assert.match((await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text, /⧉2/);
+  // can't take the last PO off; untick works
+  assert.equal((await req(base, 'POST', `/admin/orders/shipments/${c.id}/doc/pos`, { cookie, form: { ref: pl.id, po: '600024' } })).status, 303);
+  assert.deepEqual((await db.get('plan_files', pl.id)).pos, ['600018']);
+  await req(base, 'POST', `/admin/orders/shipments/${c.id}/doc/pos`, { cookie, form: { ref: pl.id, po: '600018' } });
+  assert.deepEqual((await db.get('plan_files', pl.id)).pos, ['600018'], 'last PO stays');
+  // confirm the earlier file is for this shipment → counts; or move it to the earlier shipment → missing
+  await req(base, 'POST', `/admin/orders/shipments/${c.id}/doc/home`, { cookie, form: { ref: ci17.id, to: 'here' } });
+  st = await PD.check(db, c); p17 = st.pos.find((p) => p.po === '600017'); assert.equal(p17.ci.length, 1);
+  assert.equal((await PD.check(db, old)).pos[0].ci.length, 0, 'not counted for the earlier shipment any more');
+  await req(base, 'POST', `/admin/orders/shipments/${c.id}/doc/home`, { cookie, form: { ref: ci17.id, to: old.id } });
+  st = await PD.check(db, c); p17 = st.pos.find((p) => p.po === '600017'); assert.equal(p17.ci.length, 0); assert.equal(p17.ciChk.length, 0); assert.equal(p17.prev.length, 1);
+  assert.equal((await PD.check(db, old)).pos[0].ci.length, 1);
+  // a file uploaded on this shipment's page belongs to it
+  const fd = new FormData(); fd.append('pos', `${s.id}|600017`); fd.append('kind', 'Invoice'); fd.append('file', new Blob(['new'], { type: 'application/pdf' }), 'CI 600017 part 2.pdf');
+  assert.equal((await fetch(`${base}/admin/orders/shipments/${c.id}/upload`, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' })).status, 303);
+  st = await PD.check(db, c); assert.equal(st.pos.find((p) => p.po === '600017').ci.length, 1);
+  assert.ok((db.tables.plan_files.find((f) => f.name === 'CI 600017 part 2.pdf').containers || []).includes(c.id));
+});
