@@ -4360,3 +4360,8 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
 .wr-arrm>summary{cursor:pointer;font-weight:600;font-size:14px;list-style:none}.wr-arrm>summary::-webkit-details-marker{display:none}
 .wr-arrm>summary::after{content:"▾";float:right;color:#8a8379}.wr-arrm[open]>summary::after{content:"▴"}
 .wr-arrm .ap-add,.wr-arrm .ap-ph .wr-ph img{width:72px;height:72px}
+/* lightbox: a text mark on the photo (pallet number + date/time) */
+.lb-fig{position:relative;display:inline-block;line-height:0}
+.lb-mark{position:absolute;left:12px;bottom:12px;display:grid;gap:2px;line-height:1.2;padding:7px 11px;border-radius:8px;background:rgba(0,0,0,.6);color:#fff;pointer-events:none;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.lb-mark b{font-size:16px;font-weight:700;letter-spacing:.01em}
+.lb-mark small{font-size:11.5px;opacity:.85;font-variant-numeric:tabular-nums}

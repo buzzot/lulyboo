@@ -461,7 +461,16 @@
     var show = function (b) {
       var url = b.getAttribute('data-preview'), body = dlg.querySelector('.lb-body');
       body.innerHTML = '';
-      if (b.getAttribute('data-type') === 'image') { var im = document.createElement('img'); im.src = url; im.alt = ''; body.appendChild(im); dlg.classList.remove('doc'); }
+      if (b.getAttribute('data-type') === 'image') {
+        var im = document.createElement('img'); im.src = url; im.alt = ''; dlg.classList.remove('doc');
+        var cap = b.getAttribute('data-cap');
+        if (cap) { // a text mark on the photo (e.g. pallet number + date/time)
+          var fig = document.createElement('div'); fig.className = 'lb-fig'; fig.appendChild(im);
+          var m = document.createElement('div'); m.className = 'lb-mark'; var t = document.createElement('b'); t.textContent = cap; m.appendChild(t);
+          var sub = b.getAttribute('data-cap-sub'); if (sub) { var sm = document.createElement('small'); sm.textContent = sub; m.appendChild(sm); }
+          fig.appendChild(m); body.appendChild(fig);
+        } else body.appendChild(im);
+      }
       else { var fr = document.createElement('iframe'); fr.src = url; fr.title = 'Preview'; body.appendChild(fr); dlg.classList.add('doc'); }
       dlg.querySelector('.lb-dl').href = b.getAttribute('data-dl') || url;
       dlg.querySelector('.lb-open').href = url;

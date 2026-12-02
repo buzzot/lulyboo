@@ -32,6 +32,8 @@ module.exports = function receivingRoutes(router, { db, config }) {
   const wpage = (req, res, { title, body, back = '', wide = false }) => res.html(page({ title, req, nav: adminNav('wh'), flash: takeFlash(req, res), wide,
     body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back ? html`<a class="wr-back" href="${back}"><span aria-hidden="true">‹</span> Back</a>` : ''}${body}</div>` }));
   const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
+  const stamp = (v) => (v ? new Date(v).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/, (\d{4}),/, ', $1 ·') : '');
+  const palCap = (p) => raw(` data-cap="${html`${p.loose ? 'Loose cartons' : `Pallet #${p.n}`}`}" data-cap-sub="${html`${stamp(p.at)}`}"`);
   const expSeal = (c) => String(c.fwd?.seal_no || c.seal_no || '').trim();
 
   async function rowOf(cid) {
@@ -278,7 +280,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
               <div class="rv-it-t"><b>${l.sku || l.name}</b><span>${l.sku ? l.name : ''}</span><span class="sub">PO ${l.po}</span></div>
               <div class="rv-it-bar"><span class="wr-prog ${state === 'ok' ? 'ok' : state === 'over' || state === 'short' ? 'over' : ''}"><span style="${`width:${lp}%`}"></span></span><span class="sub">${fmtN(l.got)} / ${fmtN(l.expected)}</span></div>
               <div class="rv-it-d">${state === 'ok' ? html`<span class="rv-pill ok">✓ match</span>` : state === 'todo' ? html`<span class="rv-pill">not started</span>` : live && l.diff < 0 ? html`<span class="rv-pill">${fmtN(-l.diff)} to go</span>` : html`<span class="rv-pill ${l.diff > 0 ? 'warn' : 'bad'}">${sign(l.diff)}</span>`}</div></div>
-              ${(l.pallets || []).length ? html`<div class="rv-pals">${(l.pallets || []).map((p) => html`<span class="rv-pal ${p.loose ? 'loose' : ''}" title="${`${tm(p.at)}${p.by ? ` · ${p.by}` : ''}`}"><i>${p.loose ? 'L' : `#${p.n}`}</i>${p.ctns}${p.photo ? html`<a href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" data-preview="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" data-type="image" data-gallery="${`pal-${l.id}`}" aria-label="${`Photo of ${p.loose ? 'loose cartons' : `pallet ${p.n}`}`}">📷</a>` : ''}</span>`)}</div>` : ''}
+              ${(l.pallets || []).length ? html`<div class="rv-pals">${(l.pallets || []).map((p) => html`<span class="rv-pal ${p.loose ? 'loose' : ''}" title="${`${tm(p.at)}${p.by ? ` · ${p.by}` : ''}`}"><i>${p.loose ? 'L' : `#${p.n}`}</i>${p.ctns}${p.photo ? html`<a href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" data-preview="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" data-type="image" data-gallery="${`pal-${l.id}`}"${palCap(p)} aria-label="${`Photo of ${p.loose ? 'loose cartons' : `pallet ${p.n}`}`}">📷</a>` : ''}</span>`)}</div>` : ''}
               ${l.note || (l.photos || []).length ? html`<div class="rv-why">${l.note ? html`<p>${l.note}</p>` : ''}${(l.photos || []).length ? html`<div class="rv-phs">${ph(l.photos)}</div>` : ''}</div>` : ''}</div>`; })}
           ${rc.report?.note ? html`<p class="rv-note"><b>Note from the warehouse:</b> ${rc.report.note}</p>` : ''}
         </section>
@@ -304,7 +306,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     return html`<section class="card"><h2 class="sec">History</h2><ul class="plain small rv-hist">
       ${[...main].reverse().slice(0, -1).map(li)}
       ${recs.length ? html`<li class="rv-sub"><details><summary><span class="rv-t">${tm(first)} – ${tm(last)}</span><b>${recs.filter((x) => x.add).length} pallet record${recs.filter((x) => x.add).length === 1 ? '' : 's'}</b> <span class="sub">${fmtN(s.got)} cartons · ${dur(first, last)}${recs.some((x) => !x.add) ? ` · ${recs.filter((x) => !x.add).length} removed` : ''}</span></summary>
-        <table class="rv-pt"><tbody>${recs.map((x) => html`<tr class="${x.add ? '' : 'rm'}"><td class="rv-t">${tm(x.at)}</td>${x.add ? html`<td><b>${x.l.sku || x.l.name}</b></td><td>${x.p.loose ? 'Loose' : `P${x.p.n}`}</td><td class="r"><b>${x.p.ctns}</b> ctns</td><td>${x.p.photo ? html`<a href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(x.p.photo.path)}`}" data-preview="${`${B}/photo/${rc.id}?path=${encodeURIComponent(x.p.photo.path)}`}" data-type="image" data-gallery="hist">photo</a>` : ''}</td>` : html`<td colspan="4">${x.text}</td>`}<td class="sub">${x.by || ''}</td></tr>`)}</tbody></table></details></li>` : ''}
+        <table class="rv-pt"><tbody>${recs.map((x) => html`<tr class="${x.add ? '' : 'rm'}"><td class="rv-t">${tm(x.at)}</td>${x.add ? html`<td><b>${x.l.sku || x.l.name}</b></td><td>${x.p.loose ? 'Loose' : `P${x.p.n}`}</td><td class="r"><b>${x.p.ctns}</b> ctns</td><td>${x.p.photo ? html`<a href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(x.p.photo.path)}`}" data-preview="${`${B}/photo/${rc.id}?path=${encodeURIComponent(x.p.photo.path)}`}" data-type="image" data-gallery="hist"${palCap(x.p)}>photo</a>` : ''}</td>` : html`<td colspan="4">${x.text}</td>`}<td class="sub">${x.by || ''}</td></tr>`)}</tbody></table></details></li>` : ''}
       ${[...main].slice(0, 1).map(li)}</ul></section>`;
   }
 
