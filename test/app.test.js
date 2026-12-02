@@ -2970,8 +2970,9 @@ test('supplier holidays: AI read, save, calendar bands, portal page, confirm, re
   assert.equal(sv.status, 303); assert.match(sv.location, /m=2027-01/);
   const h = db.tables.supplier_holidays[0];
   assert.equal(h.year, 2027); assert.equal(h.source, 'lulyboo');
-  assert.equal(db.tables.crm_tasks.filter((x) => /Order cut-off 2026-12-01/.test(x.title)).length, 1);
-  { const due = db.tables.crm_tasks.find((x) => /Order cut-off/.test(x.title)).due_date; const today = new Date().toISOString().slice(0, 10); assert.equal(due, today > '2026-11-24' ? due : '2026-11-24'); assert.ok(due >= '2026-11-24'); }   // 7 days before the cut-off, or today once that day has passed
+  if (new Date().toISOString().slice(0, 10) > '2026-12-01') assert.equal((db.tables.crm_tasks || []).filter((x) => /Order cut-off/.test(x.title)).length, 0, 'cut-off already passed → no reminder');
+  else { assert.equal(db.tables.crm_tasks.filter((x) => /Order cut-off 2026-12-01/.test(x.title)).length, 1);
+  const due = db.tables.crm_tasks.find((x) => /Order cut-off/.test(x.title)).due_date; const today = new Date().toISOString().slice(0, 10); assert.equal(due, today > '2026-11-24' ? due : '2026-11-24'); assert.ok(due >= '2026-11-24'); }   // 7 days before the cut-off, or today once that day has passed
   assert.equal((await req(base, 'POST', '/admin/crm/holidays', { cookie: admin, form: { supplier_id: sup.id, name: 'Empty' } })).status, 303);
   assert.equal(db.tables.supplier_holidays.length, 1, 'no dates → not saved');
 

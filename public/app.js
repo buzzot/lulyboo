@@ -1350,7 +1350,7 @@
     };
     var sub = esc(o.supplier) + (!multi && o.product ? ' · ' + esc(o.product) : '');
     var flags = (noVol.length ? '<span class="lp-flag warn">' + (multi ? noVol.length + ' needs m³' : 'needs m³') + '</span>' : '') + (loaded.length ? '<span class="lp-flag blue">' + loaded.length + ' of ' + all.length + ' loaded</span>' : '');
-    return '<div class="lp-po' + (open ? ' open' : '') + (ready.length ? '' : ' nocbm') + '" style="--c:' + o.color + '"' + (ready.length ? ' draggable="true" data-po="' + esc(pk) + '"' : '') + ' title="' + esc(multi ? all.map(tip).join('\n') : tip(o)) + '">' +
+    return '<div class="lp-po' + (open ? ' open' : '') + (ready.length ? '' : ' nocbm') + '" style="--c:' + o.color + '"' + (ready.length ? ' draggable="true" data-po="' + esc(pk) + '"' : '') + (multi ? '' : ' title="' + esc(tip(o)) + '"') + '>' +
       '<div class="lp-pm"><div class="lp-r1"><a class="lp-polink" draggable="false" href="/admin/orders/view?supplier=' + encodeURIComponent(pk.split('|')[0]) + '&amp;po=' + encodeURIComponent(o.po) + '" title="Open PO ' + esc(o.po) + '">' + esc(o.po) + '</a><span class="lp-v">' + (ready.length ? vol(tot, est) : '<em>m³ ?</em>') + '</span>' +
         (D.containers.length && ready.length ? '<button type="button" class="lp-ld-btn" data-lp-loadmenu="' + esc(pk) + '" aria-haspopup="true" aria-label="Load ' + esc(o.po) + ' into a container">Load ▾</button>' : '') + '</div>' +
       '<div class="lp-sup">' + sub + '</div>' +
