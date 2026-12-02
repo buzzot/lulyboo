@@ -80,10 +80,14 @@ module.exports = function warehouseRoutes(router, { db, config }) {
     const arrived = (x) => !!(x.r.arrivedOn || x.r.c.fwd?.ata || x.r.c.fwd?.arrived);   // the bell is for containers at the port
     const bell = (x) => { if (!arrived(x)) return ''; const a = ((x.r.c.fwd || {}).asked || []).at(-1); return html`<button type="button" class="${`wh-bell ${a ? 'asked' : ''}`}" data-open-dialog="${`wh-ask-${x.r.c.id}`}" title="${a ? `Ask forwarder for status — last asked ${sh(a.at)}` : 'Ask forwarder for status, customs and delivery'}" aria-label="Ask forwarder for status">${require('../views/icons').icon('bell', 16)}${a ? html`<i>${sh(a.at)}</i>` : ''}</button>`; };
     const upd = (x) => { const u = (x.d.updates || []).at(-1); return u ? html`<span class="wh-upd" tabindex="0" data-popcard>${sh(u.at)} update<span class="or-pc-card" data-wide><b class="ht-h">Updates</b><div class="rc-rows">${[...x.d.updates].reverse().slice(0, 5).map((v) => html`<div><span>${sh(v.at)}</span><span>${v.summary || v.subject || 'update'}${v.from ? html` <i class="sub">${v.from}</i>` : ''}</span></div>`)}</div></span></span>` : ''; };
+    const rcUrl = (x) => { const rc = rcOf(x); return rc ? (isWM() ? `/admin/wh/${x.r.c.id}` : `/admin/warehouse/receipts/${rc.id}`) : null; };
+    const contCell = (x) => { const ref = x.r.title.split('·')[0].trim(); const ru = rcUrl(x);
+      return html`<div class="wh-cl"><a class="wh-cm" href="${ru || shpUrl(x)}" title="${ru ? `Warehouse receiving · ${ref}` : `Shipment ${ref}`}"><b>${ref}</b></a><span class="sub"> · ${x.r.c.box || ''}</span>${ru ? html`<a class="wh-shp" href="${shpUrl(x)}" title="${`Shipment ${ref} — documents, customs, costs`}" aria-label="${`Open shipment ${ref}`}">${require('../views/icons').icon('ship', 14)}</a>` : ''}
+        ${cno(x) && ref.replace(/\s/g, '') === cno(x) ? '' : html`<div class="wh-cno">${cno(x) ? html`<span class="cu-mono">${fmtC(cno(x))}</span>` : html`<span class="sub">no container no. yet</span>`}</div>`}</div>`; };
     const row = (x) => { const s = STATE[x.state] || STATE.unplanned; const c = x.r.c;
       return html`<tr id="${`c-${c.id}`}" class="${x.risk ? 'risk' : ''}">
         <td class="wh-when">${x.d.date ? html`<b>${x.d.time || '—'}</b><div class="sub">${wk(x.d.date)} ${sh(x.d.date)}</div>` : html`<span class="sub">—</span>`}</td>
-        <td><a href="${shpUrl(x)}"><b>${x.r.title.split('·')[0].trim()}</b></a><span class="sub"> · ${c.box || ''}</span><div class="wh-cno">${cno(x) ? html`<span class="cu-mono">${fmtC(cno(x))}</span>` : html`<span class="sub">no container no. yet</span>`}</div></td>
+        <td>${contCell(x)}</td>
         <td class="r">${x.r.cartons ? html`${x.r.cartons}<span class="sub"> ctns</span>` : '—'}<div class="sub">${x.r.cbm ? `${x.r.cbm.toFixed(1)} m³` : ''}</div></td>
         <td>${lfdTag(x)}<div class="sub">${x.r.arrivedOn ? `arrived ${sh(x.r.arrivedOn)}` : x.r.eta ? `ETA ${sh(x.r.eta)}` : ''}${x.d.port_appt ? ` · port appt ${sh(x.d.port_appt)}` : ''}</div></td>
         <td><span class="cp-tag ${x.risk && x.state === 'unplanned' ? 'bad' : s[1]}">${x.risk && x.state === 'unplanned' ? 'Book now' : s[0]}</span>${x.d.trucker ? html`<div class="sub">${x.d.trucker}</div>` : ''}${upd(x)}</td>
@@ -94,6 +98,21 @@ module.exports = function warehouseRoutes(router, { db, config }) {
       return html`<div class="wh-dr" id="${`c-${x.r.c.id}`}"><div><a href="${shpUrl(x)}"><b>${x.r.title.split('·')[0].trim()}</b></a> <span class="sub">delivered ${sh(x.r.delivered)}${cno(x) ? ` · ${cno(x)}` : ''}</span><div>${x.missing.map((k) => html`<span class="wh-doc miss">${k} missing</span> `)}<span class="sub">${asked.length ? `asked ${asked.map(sh).join(', ')}${x.d.resp_email ? ` · ${x.d.resp_email}` : ''}` : 'not asked yet'}</span></div></div>
         <form method="post" action="${`${BASE}/${x.r.c.id}/files`}" enctype="multipart/form-data" data-busy class="wh-up"><div class="mdrop small" data-filebox><div class="mdrop-box"><input type="file" name="file" multiple aria-label="${`Documents for ${x.r.title}`}"><span class="dz-main" data-main>Drop or paste POD / receipt</span></div><ul class="dz-list" data-list></ul></div>${ddSel('kind', '', [['', 'Detect'], ...WH.DOCS.map(([k]) => [k, k])])}<button class="btn small ghost">Add</button></form>
         <form method="post" action="${`${BASE}/${x.r.c.id}/ask`}" class="inline"><button class="link small" data-confirm="Email the person receiving it to upload the missing documents?">${asked.length ? 'Ask again' : 'Ask to upload'}</button></form></div>`; };
+    const hm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
+    const mins = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+    const doneRow = (x) => { const rc = rcOf(x); const sm = rc ? RV.summary(rc) : null;
+      const short = sm ? sm.diffs.filter((l) => l.diff < 0).reduce((a, l) => a + l.diff, 0) : 0; const over = sm ? sm.diffs.filter((l) => l.diff > 0).reduce((a, l) => a + l.diff, 0) : 0;
+      const count = !rc ? html`<span class="sub">no warehouse count</span>` : rc.status === 'submitted' ? html`<span class="cp-tag warn">To review</span>${sm.diffs.length ? html`<div class="sub">${sm.diffs.length} item${sm.diffs.length > 1 ? 's' : ''} different</div>` : ''}`
+        : !sm.diffs.length ? html`<span class="cp-tag ok">✓ All match</span>` : html`${short ? html`<span class="cp-tag bad">${short} ctns short</span> ` : ''}${over ? html`<span class="cp-tag warn">+${over} over</span>` : ''}`;
+      return html`<tr id="${`c-${x.r.c.id}`}">
+        <td class="wh-when"><b>${rc?.started_at ? hm(rc.started_at) : '—'}</b><div class="sub">${wk(String(x.r.delivered || "").slice(0, 10))} ${sh(x.r.delivered)}</div></td>
+        <td>${contCell(x)}</td>
+        <td class="r wh-nw">${sm ? html`${sm.got}<span class="sub"> / ${sm.expected} ctns</span>` : x.r.cartons ? html`${x.r.cartons}<span class="sub"> ctns</span>` : '—'}<div class="sub">${sm ? `${sm.pallets} pallet${sm.pallets === 1 ? '' : 's'}` : x.r.cbm ? `${x.r.cbm.toFixed(1)} m³` : ''}</div></td>
+        <td>${rc?.started_at ? html`${hm(rc.started_at)} – ${rc.submitted_at ? hm(rc.submitted_at) : '…'}<div class="sub">${rc.submitted_at ? mins(rc.started_at, rc.submitted_at) : 'unloading'}${rc.seal_off ? ' · seal ≠' : ''}</div>` : html`<span class="sub">—</span>`}</td>
+        <td>${count}</td>
+        <td>${docTiles(x)}</td>
+        <td class="sub">${rc?.submitted_by || rc?.started_by || x.d.resp_name || '—'}</td>
+        <td class="r wh-act">${rc ? rcCell(x) : ''}</td></tr>`; };
     const kpi = (label, n, sub, cls = '') => html`<div class="d-kpi wh-k ${n && cls ? cls : ''}"><span>${label}</span><b>${n}</b><small>${sub}</small></div>`;
     const done = rows.filter((x) => x.state === 'done');
     const st = (await db.list('settings', { limit: 1 }).catch(() => []))[0];
@@ -112,7 +131,9 @@ module.exports = function warehouseRoutes(router, { db, config }) {
           ${open.length ? html`<div class="ss-wrap"><table class="ss-t wh-t"><thead><tr><th>Delivery</th><th>Container</th><th class="r">Cargo</th><th>Port</th><th>Plan</th><th>Documents</th><th>Receives</th><th></th></tr></thead>
             ${groups.map(([g, fn]) => { const xs = open.filter(fn).sort((a, b) => String(a.d.date || a.r.eta || '').localeCompare(String(b.d.date || b.r.eta || '')) || String(a.d.time || '').localeCompare(String(b.d.time || ''))); return xs.length ? html`<tbody><tr class="wh-grp"><th colspan="8">${g} <span class="sub">${xs.length}</span></th></tr>${xs.map(row)}</tbody>` : ''; })}</table></div>` : html`<p class="d-empty">Nothing on its way to the warehouse.</p>`}</section>
         ${docs.length ? html`<section class="card"><div class="in-sh"><h3 class="in-h">Documents to collect</h3><span class="sub">Delivered — POD and warehouse receipt still missing</span></div>${docs.map(docRow)}</section>` : ''}
-        ${done.length ? html`<section class="card"><div class="in-sh"><h3 class="in-h">Received · last 3 weeks</h3></div><div class="wh-done">${done.map((x) => html`<div class="wh-dn"><a href="${shpUrl(x)}"><b>${x.r.title.split('·')[0].trim()}</b></a><span class="sub">${sh(x.r.delivered)}${cno(x) ? ` · ${cno(x)}` : ''}</span>${docTiles(x)}</div>`)}</div></section>` : ''}
+        ${done.length ? html`<section class="card"><div class="in-sh"><h3 class="in-h">Received · last 3 weeks</h3><span class="sub">The container opens the warehouse count · ${require('../views/icons').icon('ship', 13)} opens the shipment</span></div>
+          <div class="ss-wrap"><table class="ss-t wh-t wh-rt"><thead><tr><th>Received</th><th>Container</th><th class="r">Cargo</th><th>Unloading</th><th>Count</th><th>Documents</th><th>Received by</th><th></th></tr></thead>
+          <tbody>${[...done].sort((a, b) => String(b.r.delivered || '').localeCompare(String(a.r.delivered || ''))).map(doneRow)}</tbody></table></div></section>` : ''}
         ${open.map(planDlg)}${open.filter(arrived).map(askDlg)}${open.filter((x) => x.state === 'to_confirm').map(confDlg)}
         <dialog id="wh-add" class="rp-modal wh-dlg" aria-labelledby="wh-add-t"><form method="post" action="${`${BASE}/update`}" enctype="multipart/form-data" data-busy>
           <div class="rp-top"><h2 id="wh-add-t">Add a delivery update</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>

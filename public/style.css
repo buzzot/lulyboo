@@ -4386,3 +4386,12 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
 .dx-pnote b{font-weight:700}
 .dx-pnote.warn{background:#fff6e5;color:#7a5200}
 .dx-chip em.dx-sh{background:none;padding:0;margin-left:4px;font-size:10.5px}
+/* warehouse: container cell — big link = warehouse receiving record, small ship = the shipment */
+.wh-cno{display:flex;align-items:center;gap:6px}
+.wh-shp{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;color:#8a8379;border:1px solid transparent;transition:color .12s,background .12s,border-color .12s}
+.wh-shp:hover,.wh-shp:focus-visible{color:#b3412e;background:#fdf6f4;border-color:#f0d6d0;outline:none}
+.in-sh .ico{vertical-align:-2px;color:#8a8379}
+.wh-rt td{vertical-align:top}
+.wh-nw{white-space:nowrap}
+.wh-cl .wh-shp{vertical-align:middle;margin-left:4px}
+.wh-rt td.wh-nw>span.sub{display:inline}.wh-rt td.wh-nw>div.sub{display:block}

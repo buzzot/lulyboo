@@ -6350,7 +6350,7 @@ test('warehouse: container number found wherever it was recorded (forwarder fact
   assert.equal((await db.get('plan_containers', b.id)).container_no, undefined);   // not written back
 
   const pg = (await req(base, 'GET', '/admin/warehouse', { cookie })).text;
-  assert.match(pg, /<span class="cu-mono">EGHU 3571618<\/span>/); assert.match(pg, /<span class="cu-mono">TGHU 8812345<\/span>/);
+  assert.match(pg, /EGHU 3571618/); assert.match(pg, /TGHU 8812345/);   // the title, or the line under it when the title is the booking no.
   assert.doesNotMatch(pg, /no container no\. yet/);
   const wl = (await req(base, 'GET', '/admin/wh', { cookie })).text;
   assert.match(wl, /EGHU3571618/); assert.match(wl, /TGHU8812345/);
