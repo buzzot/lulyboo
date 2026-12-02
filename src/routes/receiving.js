@@ -43,6 +43,18 @@ module.exports = function receivingRoutes(router, { db, config }) {
   const snap = (name, label, sub, multiple = true, req = false) => html`<label class="wr-snap" data-snap ${req ? raw('data-snap-req') : ''}><input type="file" name="${name}" accept="image/*" capture="environment" ${multiple ? raw('multiple') : ''}><span class="wr-cam" aria-hidden="true">📷</span><b>${label}</b><span class="sub">${sub}</span><span class="wr-thumbs" data-snap-thumbs></span>${multiple ? html`<span class="wr-more" data-snap-more hidden>+ Tap to add more</span>` : ''}</label>`;
   const photo = (rid, f, cls = '') => (f ? html`<a class="wr-ph ${cls}" href="${`${B}/photo/${rid}?path=${encodeURIComponent(f.path)}`}" target="_blank" rel="noopener"><img src="${`${B}/photo/${rid}?path=${encodeURIComponent(f.path)}`}" alt="${f.name}" loading="lazy"></a>` : '');
 
+  // Arrival photos stay editable after unloading starts: "+" tile per kind (tap = camera, or drop / paste), × for an Admin
+  const ARRK = [['container', 'Container', 'number, seal, doors'], ['papers', "Driver's papers", 'filed as POD']];
+  function arrPhotos(rc, req, { size = '', back = '' } = {}) {
+    const open = rc.status !== 'reviewed'; const admin = ST.can(req.staff?.role || ST.current()?.role, 'delete');
+    return html`<div class="ap">${ARRK.map(([k, label, sub]) => { const list = rc.arrival?.[k] || [];
+      return html`<div class="ap-k"><div class="ap-h">${label} <span class="sub">${sub}</span>${list.length ? html`<span class="ap-n">${list.length}</span>` : ''}</div><div class="ap-row">
+        ${list.map((f) => html`<span class="ap-ph ${size}">${photo(rc.id, f, size)}${admin && open && list.length > 1 ? html`<form method="post" action="${`${B}/${rc.container_id}/arrival/remove`}" data-confirm="Delete this photo? This cannot be undone."><input type="hidden" name="path" value="${f.path}"><input type="hidden" name="back" value="${back}"><button class="ap-x" aria-label="Delete photo" title="Delete photo">×</button></form>` : ''}${f.late ? html`<i class="ap-late" title="${`Added later${f.by ? ` by ${f.by}` : ''}`}">+</i>` : ''}</span>`)}
+        ${open ? html`<form method="post" action="${`${B}/${rc.container_id}/arrival`}" enctype="multipart/form-data" class="ap-addf"><input type="hidden" name="kind" value="${k}"><input type="hidden" name="back" value="${back}">
+          <label class="ap-add ${size}" data-ap-drop tabindex="0" title="${`Add ${label.toLowerCase()} photos — tap for the camera, or drop / paste`}"><input type="file" name="photos" accept="image/*" capture="environment" multiple><span aria-hidden="true">+</span><em>Add</em></label></form>` : ''}
+      </div></div>`; })}</div>`;
+  }
+
   // ── list ───────────────────────────────────────────────────────────────────
   router.get(B, G(async (req, res) => {
     const today = WH.laNow().day; const rows = await WH.board(db, today); const rcs = await RV.all(db);
@@ -103,8 +115,9 @@ module.exports = function receivingRoutes(router, { db, config }) {
       <div class="wr-mob">
         <div class="wr-tot"><div><b>${fmtN(s.got)}</b><span>of ${fmtN(s.expected)} cartons</span></div><div><b>${s.pallets}</b><span>pallets</span></div><div><b>${s.started}/${s.lines.length}</b><span>items started</span></div></div>
         ${lineList(rc, s, x.r.c.id, true)}
+        <details class="wr-arrm"><summary>Arrival photos <span class="sub">${(rc.arrival?.container || []).length + (rc.arrival?.papers || []).length} · add more</span></summary>${arrPhotos(rc, req, { back: `${B}/${x.r.c.id}` })}</details>
         <div class="wr-sticky"><a class="btn wr-big" href="${`${B}/${x.r.c.id}/check`}">Finished unloading — check</a></div></div>
-      ${board(rc, s, x)}` });
+      ${board(rc, s, x, req)}` });
   }));
   function lineList(rc, s, cid, live) {
     return html`<div class="wr-items">${s.lines.map((l) => {
@@ -117,7 +130,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
   }
 
   // Desktop / tablet: the tally sheet — one row per item, a box per pallet, total; type a number + Enter to add a pallet
-  function board(rc, s, x) {
+  function board(rc, s, x, req) {
     const cid = x.r.c.id; const pct = s.expected ? Math.min(100, Math.round((s.got / s.expected) * 100)) : 0;
     return html`<div class="wr-desk"><div class="wb-main"><div class="wb-t" role="table" aria-label="Tally sheet">
       <div class="wb-r wb-hd" role="row"><span>Item</span><span>Pallets <span class="sub">— type the cartons, Enter</span></span><span class="r">Counted</span><span class="r">List</span><span class="r">Diff</span></div>
@@ -135,7 +148,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
         <div class="wb-stats"><div><b>${s.pallets}</b><span>pallets</span></div><div><b>${s.started}/${s.lines.length}</b><span>items started</span></div><div><b>${s.lines.filter((l) => l.got && !l.diff).length}</b><span>match</span></div></div>
         <a class="btn wr-big" href="${`${B}/${cid}/check`}">Finished — check &amp; submit</a>
         <div class="wb-box"><div class="wb-bh">Arrival <span class="sub">${tm(rc.arrival?.at)}${rc.arrival?.time ? ` (arrived ${rc.arrival.time})` : ''}</span></div>
-          <div class="wb-phs">${[...(rc.arrival?.container || []), ...(rc.arrival?.papers || [])].slice(0, 6).map((f) => photo(rc.id, f, 'sm'))}</div>
+          ${arrPhotos(rc, req, { size: 'sm', back: `${B}/${cid}` })}
           <dl><dt>Seal</dt><dd>${rc.seal_no || '—'}${expSeal(x.r.c) && rc.seal_no && expSeal(x.r.c).replace(/\W/g, '').toUpperCase() !== String(rc.seal_no).replace(/\W/g, '').toUpperCase() ? html` <span class="cp-tag bad">should be ${expSeal(x.r.c)}</span>` : ''}</dd><dt>Started</dt><dd>${tm(rc.started_at)} · ${rc.started_by || ''}</dd></dl></div>
       </aside></div>`;
   }
@@ -146,6 +159,21 @@ module.exports = function receivingRoutes(router, { db, config }) {
     try { await RV.start(db, { r: x.r, container: flat(files?.container), papers: flat(files?.papers), seal: f.seal, arrived: f.arrived, expectedSeal: expSeal(x.r.c), by: by(req) }); }
     catch (e) { if (RV.isMissing(e)) throw new HttpError(400, 'Run supabase/warehouse-receiving.sql in Supabase first'); flash(res, 'warn', e.message); return res.redirect(`${B}/${x.r.c.id}`); }
     flash(res, 'ok', 'Photos saved — start unloading'); res.redirect(`${B}/${x.r.c.id}`);
+  }));
+
+  const backTo = (v, cid) => (/^\/admin\/(wh|warehouse\/receipts)\/[\w-]+(\?[\w=&-]*)?$/.test(String(v || '')) ? String(v) : `${B}/${cid}`);
+  router.post(`${B}/:cid/arrival`, G(async (req, res) => {
+    const rc = await openRc(req.params.cid);
+    const { fields: f, files } = await parseForm(req, { limitBytes: 80 * 1024 * 1024 });
+    try { const got = await RV.addArrival(db, rc, { kind: f.kind, files: flat(files?.photos), by: by(req) }); flash(res, 'ok', `${got.length} photo${got.length > 1 ? 's' : ''} added`); }
+    catch (e) { flash(res, 'warn', e.message); }
+    res.redirect(backTo(f.back, rc.container_id));
+  }));
+  router.post(`${B}/:cid/arrival/remove`, G(async (req, res) => {
+    if (!ST.can(req.staff?.role || ST.current()?.role, 'delete')) throw new HttpError(403, 'Only an Admin can delete photos');
+    const rc = await openRc(req.params.cid); const { fields: f } = await parseForm(req);
+    try { await RV.removeArrival(db, rc, { path: String(f.path || ''), by: by(req) }); flash(res, 'ok', 'Photo deleted'); } catch (e) { flash(res, 'warn', e.message); }
+    res.redirect(backTo(f.back, rc.container_id));
   }));
 
   // ── one item: pallets ─────────────────────────────────────────────────────
@@ -259,8 +287,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
       <aside class="rv-side">
         <section class="card"><h2 class="sec">Arrival</h2>
           <dl class="rv-dl"><dt>Arrived</dt><dd>${rc.arrival?.time || tm(rc.arrival?.at || rc.started_at)} · ${sh(rc.started_at)}</dd><dt>Seal</dt><dd>${rc.seal_no || '—'}${es ? html` ${rc.seal_off ? html`<span class="cp-tag bad">≠ ${es}</span>` : rc.seal_no ? html`<span class="cp-tag ok">matches</span>` : html`<span class="sub">expected ${es}</span>`}` : ''}</dd><dt>Received by</dt><dd>${rc.started_by || '—'}</dd></dl>
-          <div class="rv-ph-h">Container</div><div class="rv-phs">${ph(rc.arrival?.container)}</div>
-          <div class="rv-ph-h">Driver's papers <span class="sub">filed as POD</span></div><div class="rv-phs">${ph(rc.arrival?.papers)}</div></section>
+          ${arrPhotos(rc, req, { size: 'rv', back: `${A}/${rc.id}` })}</section>
         <section class="card"><h2 class="sec">Documents</h2><div class="rv-docs">${WH.DOCS.map(([k, sh2]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}" title="${`${k}: ${WH.DOC_INFO[k]}`}">${x.docs[k].length ? '✓ ' : ''}${sh2}</span>`)}</div>
           ${x.docs['Warehouse receipt'].length ? html`<p class="sub rv-rep">Receiving report: <a href="${wm ? `/admin/whm/${r.c.id}/f/del/x/${x.docs['Warehouse receipt'].slice(-1)[0].i}` : `/admin/orders/shipments/${r.id}/file/${x.docs['Warehouse receipt'].slice(-1)[0].i}?inline=1`}" target="_blank" rel="noopener">${x.docs['Warehouse receipt'].slice(-1)[0].name}</a></p>` : html`<p class="sub rv-rep">The receiving report is filed as the warehouse receipt when the count is submitted.</p>`}</section>
       </aside></div>` }));

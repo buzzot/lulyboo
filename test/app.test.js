@@ -6699,3 +6699,45 @@ test('customs 7501: quantity and gross weight swapped by the reader are fixed wi
   assert.equal(v.lines[0].qty, 3540); assert.equal(v.lines[0].unit, 'NO'); assert.equal(v.lines[0].kg, 732); assert.equal(v.lines[0].value_pc, 0.6);
   assert.equal((await db.get('customs_entries', e.id)).lines[0].qty, 3540);
 });
+
+test('warehouse receiving: arrival photos can be added after unloading starts (papers filed as POD); only an Admin deletes, never the last one', async (t) => {
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  t.after(() => server.close());
+  const ck = (r) => r.cookies.map((c) => c.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const RV = require('../src/receiving'); const PL = require('../src/planning'); const T = PL.today();
+  const c = await db.insert('plan_containers', { name: 'NB0025', port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'TCLU9707538', fwd: { eta: PL.addDays(T, -3), ata: PL.addDays(T, -3), arrived: true }, delivery: { date: T } });
+  const l = await db.insert('plan_orders', { po: '600014', sku: 'A', product: 'Bib', cartons: 10, qty: 100, container_id: c.id });
+  const img = { name: 'a.jpg', type: 'image/jpeg', buffer: Buffer.from('x') };
+  let rc = await RV.start(db, { r: { c, title: 'NB0025', lines: [l] }, container: [img], papers: [img], by: 'Jess' });
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jess Ruiz', username: 'jess', role: 'warehouse', password: 'temp-pass-1234' } });
+  const jess = ck(await req(base, 'POST', '/admin/profile/password', { cookie: ck(await req(base, 'POST', '/admin/login', { form: { username: 'jess', password: 'temp-pass-1234' } })), form: { password: 'jess-pass-5678', confirm: 'jess-pass-5678' } }));
+  const send = async (cookie, kind, back) => { const fd = new FormData(); fd.append('kind', kind); fd.append('back', back); fd.append('photos', new Blob(['p1'], { type: 'image/jpeg' }), 'p1.jpg'); fd.append('photos', new Blob(['p2'], { type: 'image/jpeg' }), 'p2.jpg'); return fetch(`${base}/admin/wh/${c.id}/arrival`, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' }); };
+  // the pages show the "+" tiles
+  assert.match((await req(base, 'GET', `/admin/wh/${c.id}`, { cookie: jess })).text, /data-ap-drop/);
+  assert.match((await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text, /data-ap-drop/);
+  // warehouse adds two papers photos → filed as POD, logged, back to the board
+  let r = await send(jess, 'papers', `/admin/wh/${c.id}`);
+  assert.equal(r.status, 303); assert.equal(r.headers.get('location'), `/admin/wh/${c.id}`);
+  rc = await db.get('wh_receipts', rc.id);
+  assert.equal(rc.arrival.papers.length, 3); assert.ok(rc.arrival.papers[2].late); assert.equal(rc.arrival.papers[2].by, 'Jess Ruiz');
+  assert.equal((await db.get('plan_containers', c.id)).delivery_files.filter((f) => f.kind === 'Proof of delivery').length, 3);
+  assert.match(rc.log.slice(-1)[0].text, /Added 2 driver's papers photos/);
+  r = await send(owner, 'container', `/admin/warehouse/receipts/${rc.id}`); assert.equal(r.headers.get('location'), `/admin/warehouse/receipts/${rc.id}`);
+  assert.equal((await db.get('wh_receipts', rc.id)).arrival.container.length, 3);
+  assert.equal((await send(owner, 'container', 'https://evil.example')).headers.get('location'), `/admin/wh/${c.id}`, 'safe back URL');
+  assert.equal((await send(owner, 'other', '')).status, 303); assert.equal((await db.get('wh_receipts', rc.id)).arrival.container.length, 5, 'unknown kind ignored');
+  // delete: warehouse can't, admin can, last one stays
+  rc = await db.get('wh_receipts', rc.id);
+  const p = rc.arrival.papers[2].path;
+  assert.equal((await req(base, 'POST', `/admin/wh/${c.id}/arrival/remove`, { cookie: jess, form: { path: p } })).status, 403);
+  assert.equal((await req(base, 'POST', `/admin/wh/${c.id}/arrival/remove`, { cookie: owner, form: { path: p } })).status, 303);
+  rc = await db.get('wh_receipts', rc.id); assert.equal(rc.arrival.papers.length, 2); assert.ok(!(await db.get('plan_containers', c.id)).delivery_files.some((f) => f.path === p));
+  for (const f of rc.arrival.papers) await req(base, 'POST', `/admin/wh/${c.id}/arrival/remove`, { cookie: owner, form: { path: f.path } });
+  assert.equal((await db.get('wh_receipts', rc.id)).arrival.papers.length, 1, 'the last papers photo stays');
+  // closed once reviewed
+  await db.update('wh_receipts', { id: rc.id }, { status: 'reviewed' });
+  assert.doesNotMatch((await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text, /data-ap-drop/);
+  await send(owner, 'papers', ''); assert.equal((await db.get('wh_receipts', rc.id)).arrival.papers.length, 1);
+});

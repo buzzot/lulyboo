@@ -3520,3 +3520,30 @@
     var need = ok && !em.value.trim(); pw.required = need; if (note) note.textContent = need ? 'required — no email, so no invitation link' : 'optional — leave empty to email an invitation link'; }
   form.addEventListener('change', sync); em.addEventListener('input', sync); sync();
 })();
+
+// Receiving: add arrival photos after unloading started — tap (camera / choose), drop, or paste onto the "+" tile; uploads at once
+(function () {
+  var last = null;
+  function send(tile, files) {
+    files = [].filter.call(files || [], function (f) { return /^image\//.test(f.type); });
+    if (!files.length) { tile.classList.add('bad'); tile.title = 'Photos only'; setTimeout(function () { tile.classList.remove('bad'); }, 1600); return; }
+    var form = tile.closest('form'), fd = new FormData(form); fd.delete('photos');
+    files.forEach(function (f, i) { fd.append('photos', f, f.name || ('photo-' + (i + 1) + '.jpg')); });
+    tile.classList.add('busy');
+    fetch(form.action, { method: 'POST', body: fd, credentials: 'same-origin' })
+      .then(function (r) { if (!r.ok) throw new Error('Upload failed (' + r.status + ')'); location.reload(); })
+      .catch(function (e) { tile.classList.remove('busy'); tile.classList.add('bad'); tile.title = e.message; });
+  }
+  document.addEventListener('change', function (e) { var i = e.target, t = i.closest && i.closest('[data-ap-drop]'); if (t && i.files && i.files.length) send(t, i.files); });
+  ['dragenter', 'dragover'].forEach(function (ev) { document.addEventListener(ev, function (e) { var t = e.target.closest && e.target.closest('[data-ap-drop]'); if (!t) return; e.preventDefault(); t.classList.add('over'); }); });
+  document.addEventListener('dragleave', function (e) { var t = e.target.closest && e.target.closest('[data-ap-drop]'); if (t && !t.contains(e.relatedTarget)) t.classList.remove('over'); });
+  document.addEventListener('drop', function (e) { var t = e.target.closest && e.target.closest('[data-ap-drop]'); if (!t) return; e.preventDefault(); t.classList.remove('over'); send(t, e.dataTransfer.files); });
+  document.addEventListener('mouseover', function (e) { var t = e.target.closest && e.target.closest('[data-ap-drop]'); if (t) last = t; });
+  document.addEventListener('focusin', function (e) { var t = e.target.closest && e.target.closest('[data-ap-drop]'); if (t) last = t; });
+  document.addEventListener('keydown', function (e) { var t = e.target.closest && e.target.closest('[data-ap-drop]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.querySelector('input').click(); } });
+  document.addEventListener('paste', function (e) {
+    if (!last || !document.body.contains(last) || !last.matches(':hover, :focus')) return;
+    var fs = [].map.call(e.clipboardData && e.clipboardData.items || [], function (it) { return it.kind === 'file' ? it.getAsFile() : null; }).filter(Boolean);
+    if (fs.length) { e.preventDefault(); send(last, fs); }
+  });
+})();

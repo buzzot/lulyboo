@@ -63,6 +63,34 @@ async function start(db, { r, container = [], papers = [], seal = '', arrived = 
   return rc;
 }
 
+/** Add arrival photos after unloading started (container or driver's papers). New papers are filed as Proof of delivery too. */
+const ARR = { container: 'container', papers: "driver's papers" };
+async function addArrival(db, rc, { kind, files = [], by = '' }) {
+  if (!ARR[kind]) throw new Error('Unknown photo type');
+  if (rc.status === 'reviewed') throw new Error('This receiving is closed');
+  const got = await store(db, rc.container_id, files, kind); if (!got.length) throw new Error('No photo received');
+  const arrival = { ...(rc.arrival || {}), [kind]: [...(rc.arrival?.[kind] || []), ...got.map((f) => ({ ...f, by, late: true }))] };
+  const log = [...(rc.log || []), { at: now(), by, text: `Added ${got.length} ${ARR[kind]} photo${got.length > 1 ? 's' : ''}` }];
+  await db.update('wh_receipts', { id: rc.id }, { arrival, log, updated_at: now() });
+  if (kind === 'papers') {
+    const c = await db.get('plan_containers', rc.container_id).catch(() => null);
+    if (c) await db.update('plan_containers', { id: c.id }, { delivery_files: [...(c.delivery_files || []), ...got.map((f) => ({ ...f, kind: 'Proof of delivery', by, note: 'Photo added during unloading' }))], updated_at: now() }).catch(() => null);
+  }
+  return got;
+}
+/** Remove one arrival photo (Admin). The last photo of a kind stays — every container keeps at least one of each. */
+async function removeArrival(db, rc, { path, by = '' }) {
+  const kind = Object.keys(ARR).find((k) => (rc.arrival?.[k] || []).some((f) => f.path === path)); if (!kind) throw new Error('Photo not found');
+  if ((rc.arrival[kind] || []).length < 2) throw new Error(`Keep at least one ${ARR[kind]} photo`);
+  const arrival = { ...rc.arrival, [kind]: rc.arrival[kind].filter((f) => f.path !== path) };
+  await db.update('wh_receipts', { id: rc.id }, { arrival, log: [...(rc.log || []), { at: now(), by, text: `Removed a ${ARR[kind]} photo` }], updated_at: now() });
+  if (kind === 'papers') {
+    const c = await db.get('plan_containers', rc.container_id).catch(() => null);
+    if (c) await db.update('plan_containers', { id: c.id }, { delivery_files: (c.delivery_files || []).filter((f) => f.path !== path), updated_at: now() }).catch(() => null);
+  }
+  await Promise.resolve(db.docs.remove([path])).catch(() => null);
+}
+
 const lineOf = (rc, id) => { const l = (rc.lines || []).find((x) => String(x.id) === String(id)); if (!l) throw new Error('Item not found'); return l; };
 async function addPallet(db, rc, lineId, { ctns, loose = false, photo = [], by = '' }) {
   if (rc.status !== 'unloading') throw new Error('This receiving is already submitted');
@@ -190,4 +218,4 @@ async function remind(db, la) {
   return out;
 }
 
-module.exports = { counted, summary, forContainer, all, start, addPallet, removePallet, submit, reopen, reset, reviewed, reportPdf, remind, linesFrom, isMissing };
+module.exports = { counted, summary, forContainer, all, start, addArrival, removeArrival, addPallet, removePallet, submit, reopen, reset, reviewed, reportPdf, remind, linesFrom, isMissing };
