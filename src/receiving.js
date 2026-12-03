@@ -56,6 +56,7 @@ async function start(db, { r, container = [], papers = [], seal = '', arrived = 
   const rc = await db.insert('wh_receipts', { container_id: c.id, status: 'unloading', title: r.title || c.container_no || '', seal_no: String(seal || '').trim().slice(0, 40) || null, seal_off: sealOff,
     arrival: { container: cp, papers: pp, at: now(), by, time: /^\d{1,2}:\d{2}$/.test(String(arrived || '')) ? String(arrived) : null }, lines: linesFrom(r), started_at: now(), started_by: by,
     log: [{ at: now(), by, text: `Arrived${/^\d{1,2}:\d{2}$/.test(String(arrived || '')) ? ` ${arrived}` : ''} — photos taken, unloading started` }, ...(sealOff ? [{ at: now(), by, text: `Seal ${String(seal).trim()} — should be ${expectedSeal}` }] : [])], created_at: now(), updated_at: now() });
+  await announce(db, null, rc, 'start').catch((e) => console.error('Receiving start notice failed:', e.message));
   if (sealOff) await require('./placement').notify(db, { kind: 'receiving', ref: rc.id, link: `/admin/warehouse/receipts/${rc.id}`, title: `${r.title || c.container_no || 'Container'}: seal number doesn't match`, body: `The warehouse read ${String(seal).trim()}, the shipping documents say ${expectedSeal}. Check the seal photo.` });
   // the driver's papers count as the proof of delivery
   const fresh = await db.get('plan_containers', c.id).catch(() => c);
@@ -117,8 +118,42 @@ async function removePallet(db, rc, lineId, idx, by = '') {
   await db.update('wh_receipts', { id: rc.id }, { lines, log, updated_at: now() });
 }
 
+/**
+ * Tell the team: unloading started (bell + Telegram) / unloading finished (bell + Telegram + email to the owners and Jess).
+ * Container no., what's expected, who, when — and when finished: how long it took and whether the count matches.
+ */
+const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
+const took = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+async function announce(db, config, rc, phase) {
+  const c = await db.get('plan_containers', rc.container_id).catch(() => null);
+  const no = String(c?.container_no || c?.fwd?.container_no || '').replace(/^([A-Z]{4})(\d+)$/, '$1 $2');
+  const name = [rc.title, no && !String(rc.title || '').replace(/\s/g, '').includes(no.replace(/\s/g, '')) ? no : ''].filter(Boolean).join(' · ') || 'Container';
+  const s = summary(rc); const link = `/admin/warehouse/receipts/${rc.id}`; const P = require('./placement');
+  if (phase === 'start') {
+    const items = rc.lines.length;
+    await P.notify(db, { kind: 'receiving', ref: rc.id, link, action: false, icon: '🚚', title: `${name} — unloading started`,
+      body: `${tm(rc.started_at)}${rc.started_by ? ` by ${rc.started_by}` : ''} · ${s.expected} cartons on the packing list, ${items} item${items === 1 ? '' : 's'}${rc.seal_no ? ` · seal ${rc.seal_no}${rc.seal_off ? " (doesn't match the documents)" : ''}` : ''}` });
+    return;
+  }
+  const result = s.diffs.length ? `${s.diffs.length} item${s.diffs.length > 1 ? 's' : ''} different` : 'all cartons match';
+  const dur = rc.started_at && rc.submitted_at ? took(rc.started_at, rc.submitted_at) : '';
+  const title = `${name} — unloading finished, ${result}`;
+  const facts = `${s.got} of ${s.expected} cartons on ${s.pallets} pallet${s.pallets === 1 ? '' : 's'}${dur ? ` · ${tm(rc.started_at)}–${tm(rc.submitted_at)} (${dur})` : ''}${rc.submitted_by ? ` · ${rc.submitted_by}` : ''}`
+    + (s.diffs.length ? `\n${s.diffs.slice(0, 6).map((l) => `${l.sku || l.name}: ${l.got} of ${l.expected} (${l.diff > 0 ? '+' : ''}${l.diff})${l.note ? ` — ${l.note}` : ''}`).join('\n')}` : '');
+  await P.notify(db, { kind: 'receiving', ref: rc.id, link, icon: s.diffs.length ? '⚠️' : '✅', title, body: `${facts}\nReview the count and mark delivered.` });
+  // email: the owners and Jess
+  if (!config) return;
+  try {
+    const { sendEmail, layout, esc } = require('./email');
+    const to = [...new Set([...require('./projects').ownerEmails(), 'jess@lulyboo.com'])];
+    const text = `${title}.\n\n${facts}\n\nReview the count and mark delivered:\n${process.env.PUBLIC_URL || ''}${link}`;
+    await sendEmail(config, { to, subject: `${name} unloaded — ${result}`, text,
+      html: layout({ english: true, preheader: `${s.got} of ${s.expected} cartons · ${result}`, body: `<tr><td style="padding:24px 0 30px;">${esc(text).split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px;font-size:15px;line-height:24px;">${x.replace(/\n/g, '<br>')}</p>`).join('')}</td></tr>` }) });
+  } catch (e) { console.error('Receiving done email failed:', e.message); }
+}
+
 /** Step 3: submit. Lines that are different need a note; photos optional. Files a receiving report as the Warehouse receipt. */
-async function submit(db, { rc, notes = {}, photos = {}, note = '', by = '' }) {
+async function submit(db, { rc, notes = {}, photos = {}, note = '', by = '', config = null }) {
   if (rc.status !== 'unloading') throw new Error('Already submitted');
   const s = summary(rc);
   const miss = s.diffs.find((l) => !String(notes[l.id] || '').trim());
@@ -135,10 +170,7 @@ async function submit(db, { rc, notes = {}, photos = {}, note = '', by = '' }) {
   await db.update('wh_receipts', { id: rc.id }, { lines, status: 'submitted', report, submitted_at: now(), submitted_by: by, log: [...(rc.log || []), { at: now(), by, text: `Submitted — ${sm.got} of ${sm.expected} cartons${sm.diffs.length ? `, ${sm.diffs.length} item${sm.diffs.length > 1 ? 's' : ''} different` : ', all match'}` }], updated_at: now() });
   // the receiving report is our warehouse receipt — made again on every submit, replacing the earlier one
   await fileReport(db, await db.get('wh_receipts', rc.id).catch(() => ({ ...done, report, status: 'submitted' })), by);
-  const P = require('./placement');
-  await P.notify(db, { kind: 'receiving', ref: rc.id, link: `/admin/warehouse/receipts/${rc.id}`,
-    title: `${rc.title || 'Container'} received — ${sm.diffs.length ? `${sm.diffs.length} item${sm.diffs.length > 1 ? 's' : ''} different` : 'all cartons match'}`,
-    body: `${sm.got} of ${sm.expected} cartons on ${sm.pallets} pallets${sm.diffs.length ? ` · ${sm.diffs.slice(0, 4).map((l) => `${l.sku || l.name} ${l.diff > 0 ? '+' : ''}${l.diff}`).join(', ')}` : ''}. Review and mark delivered.` });
+  await announce(db, config, { ...done, status: 'submitted', report, submitted_at: now(), submitted_by: by }, 'done').catch((e) => console.error('Receiving done notice failed:', e.message));
   return { ...done, status: 'submitted', report };
 }
 // the receiving report(s) this receipt filed on the container (not a receipt the trucker / warehouse sent)
@@ -260,4 +292,4 @@ async function remind(db, la) {
   return out;
 }
 
-module.exports = { counted, summary, forContainer, all, start, ensureReport, addArrival, removeArrival, addPallet, removePallet, submit, reopen, reset, reviewed, reportPdf, remind, linesFrom, isMissing };
+module.exports = { counted, summary, forContainer, all, start, ensureReport, announce, addArrival, removeArrival, addPallet, removePallet, submit, reopen, reset, reviewed, reportPdf, remind, linesFrom, isMissing };

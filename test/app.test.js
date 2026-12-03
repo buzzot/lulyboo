@@ -6834,3 +6834,29 @@ test('warehouse receiving: receipts filed before reports were kept in step (two 
   const before = autos[0].path; await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie });
   assert.equal((await db.get('plan_containers', c.id)).delivery_files.filter((f) => /receiving-report\.pdf$/.test(f.path))[0].path, before);
 });
+
+test('warehouse receiving: Telegram + bell when unloading starts; Telegram, bell and an email to the owners and Jess when it finishes', async (t) => {
+  const db = seedDb(); const RV = require('../src/receiving'); const PL = require('../src/planning'); const T = PL.today();
+  const realFetch = global.fetch; const tg = []; const mails = [];
+  global.fetch = async (url, opts) => { const u = String(url);
+    if (u.startsWith('https://api.telegram.org')) { tg.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 }); }
+    if (u.startsWith('https://api.resend.com')) { mails.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ id: 'm1' }), { status: 200 }); }
+    return realFetch(url, opts); };
+  process.env.TELEGRAM_BOT_TOKEN = 'tg'; process.env.RESEND_API_KEY = 're';
+  t.after(() => { global.fetch = realFetch; delete process.env.TELEGRAM_BOT_TOKEN; delete process.env.RESEND_API_KEY; });
+  db.tables.settings = [{ id: 1, telegram_chat_id: '42' }];
+  const c = await db.insert('plan_containers', { name: 'NB0025', port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'TCLU9707538', fwd: { eta: PL.addDays(T, -3), arrived: true } });
+  const l1 = await db.insert('plan_orders', { po: '600014', sku: 'GK 001', product: 'Kit', cartons: 10, qty: 100, container_id: c.id });
+  const l2 = await db.insert('plan_orders', { po: '600014', sku: 'DNP 001', product: 'Pads', cartons: 5, qty: 50, container_id: c.id });
+  const img = { name: 'a.jpg', type: 'image/jpeg', buffer: Buffer.from('x') };
+  let rc = await RV.start(db, { r: { c, title: 'NB0025', lines: [l1, l2] }, container: [img], papers: [img], seal: 'YM1', by: 'Chase' });
+  assert.equal(tg.length, 1); assert.match(tg[0].text, /🚚 <b>NB0025 · TCLU 9707538 — unloading started/); assert.match(tg[0].text, /by Chase · 15 cartons on the packing list, 2 items · seal YM1/);
+  assert.equal(mails.length, 0, 'no email at the start');
+  assert.ok(db.tables.notifications.some((n) => /unloading started/.test(n.title) && n.action === false));
+  rc = await RV.addPallet(db, rc, l1.id, { ctns: 10 }); rc = await RV.addPallet(db, rc, l2.id, { ctns: 4 });
+  const { buildConfig } = require('../src/server');
+  await RV.submit(db, { rc, notes: { [l2.id]: 'one carton missing' }, by: 'Chase', config: buildConfig({ ADMIN_PASSWORD: 'x', SESSION_SECRET: 's', SUPABASE_URL: 'https://x.supabase.co' }) });
+  assert.equal(tg.length, 2); assert.match(tg[1].text, /⚠️ <b>NB0025 · TCLU 9707538 — unloading finished, 1 item different/);
+  assert.match(tg[1].text, /14 of 15 cartons on 2 pallets/); assert.match(tg[1].text, /DNP 001: 4 of 5 \(-1\) — one carton missing/);
+  assert.equal(mails.length, 1); assert.deepEqual([...mails[0].to].sort(), ['jess@lulyboo.com', 'marsel@lulyboo.com']); assert.match(mails[0].subject, /NB0025 · TCLU 9707538 unloaded — 1 item different/);
+});

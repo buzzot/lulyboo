@@ -27,12 +27,12 @@ const total = (lines) => lines.reduce((a, l) => a + (Number(l.qty) || 0) * (Numb
 const key = (l) => low(l.sku || l.product).replace(/[^a-z0-9]/g, '');
 
 // ── notifications: bell + Telegram ──────────────────────────────────────────
-async function notify(db, { kind, title, body = '', link = '', ref = null, action = true, telegram = true }) {
+async function notify(db, { kind, title, body = '', link = '', ref = null, action = true, telegram = true, icon = '🧾' }) {
   try { await db.insert('notifications', { kind, title: String(title).slice(0, 200), body: String(body).slice(0, 600), link, ref, action, created_at: now() }); } catch (e) { if (!isMissing(e)) console.error('Notification:', e.message); }
   if (!telegram) return;
   try {
     const T = require('./telegram'); const st = (await db.list('settings', { limit: 1 }).catch(() => []))[0];
-    if (T.enabled() && st?.telegram_chat_id) await T.sendMessage(st.telegram_chat_id, `🧾 <b>${T.escapeHtml(title)}</b>${body ? `\n${T.escapeHtml(body)}` : ''}${link ? `\n${process.env.PUBLIC_URL || ''}${link}` : ''}`);
+    if (T.enabled() && st?.telegram_chat_id) await T.sendMessage(st.telegram_chat_id, `${icon} <b>${T.escapeHtml(title)}</b>${body ? `\n${T.escapeHtml(body)}` : ''}${link ? `\n${process.env.PUBLIC_URL || ''}${link}` : ''}`);
   } catch (e) { console.error('Placement Telegram failed:', e.message); }
 }
 /** Mark the notifications about one placement done (it no longer needs you). */

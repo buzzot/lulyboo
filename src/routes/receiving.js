@@ -235,7 +235,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const { fields: f, files } = await parseForm(req, { limitBytes: 80 * 1024 * 1024 });
     const notes = {}; const photos = {};
     for (const l of rc.lines) { notes[l.id] = f[`note_${l.id}`] || ''; photos[l.id] = flat(files?.[`photo_${l.id}`]); }
-    try { await RV.submit(db, { rc, notes, photos, note: f.note, by: by(req) }); } catch (e) { flash(res, 'warn', e.message); return res.redirect(`${B}/${x.r.c.id}/check`); }
+    try { await RV.submit(db, { rc, notes, photos, note: f.note, by: by(req), config }); } catch (e) { flash(res, 'warn', e.message); return res.redirect(`${B}/${x.r.c.id}/check`); }
     flash(res, 'ok', 'Submitted — the office will review it'); res.redirect(B);
   }));
 
