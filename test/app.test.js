@@ -1417,6 +1417,11 @@ test('product workspace: five tabs, split saves, product documents and inline pr
   assert.equal(db.tables.supplier_documents.filter((d) => d.product_id === p.id).length, 1, 'exe refused');
   await req(base, 'POST', `/admin/products/${p.id}/documents/${doc.id}/delete`, { cookie });
   assert.equal(db.tables.supplier_documents.filter((d) => d.product_id === p.id).length, 0);
+  // packaging images: case pack and product packaging
+  for (const k of ['case_pack', 'packaging']) { const pk = new FormData(); pk.append('kind', k); pk.append('file', new Blob([Buffer.from('img')]), `${k}.jpg`); await fetch(`${base}/admin/products/${p.id}/documents`, { method: 'POST', headers: { cookie }, body: pk, redirect: 'manual' }); }
+  assert.deepEqual(db.tables.supplier_documents.filter((d) => d.product_id === p.id).map((d) => d.kind).sort(), ['case_pack', 'packaging']);
+  const pkPage = (await req(base, 'GET', `/admin/products/${p.id}`, { cookie })).text;
+  assert.match(pkPage, /Case pack image/); assert.match(pkPage, /Product packaging image/); assert.match(pkPage, /<optgroup label="Packaging">/);
 
   // make a photo the main one
   await db.insert('product_images', { id: 'i1', product_id: p.id, path: 'a', thumb_path: 'a', sort: 0 });
@@ -6932,4 +6937,44 @@ test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping
   const y = await db.get('freight_actuals', a.id); assert.equal(y.paid, 3980); assert.equal(y.balance, 0); assert.equal(y.payments[0].files.length, 1);
   assert.equal((await req(base, 'GET', `/admin/finance/freight/inv/${a.id}/0`, { cookie: anna })).status, 200);
   assert.match((await req(base, 'GET', '/admin/finance/freight?show=paid', { cookie: anna })).text, /✓ Paid/);
+});
+
+test('warehouse screens in Spanish: EN | ES switch (cookie), default language in My profile, English otherwise', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Chase', username: 'chase', role: 'warehouse', password: 'temp-pass-1234' } });
+  const wh = ck(await req(base, 'POST', '/admin/profile/password', { cookie: ck(await req(base, 'POST', '/admin/login', { form: { username: 'chase', password: 'temp-pass-1234' } })), form: { password: 'chase-pass-5678', confirm: 'chase-pass-5678' } }));
+  let pg = (await req(base, 'GET', '/admin/wh', { cookie: wh })).text;
+  assert.match(pg, /<h1>Receiving<\/h1>/); assert.match(pg, /href="\/admin\/wh\/lang\?l=es&amp;back=%2Fadmin%2Fwh"|href="\/admin\/wh\/lang\?l=es&back=%2Fadmin%2Fwh"/);
+  // switch
+  const sw = await req(base, 'GET', '/admin/wh/lang?l=es&back=%2Fadmin%2Fwh', { cookie: wh });
+  assert.equal(sw.status, 303); assert.equal(sw.location, '/admin/wh'); assert.ok(sw.cookies.some((c) => /^wh_lang=es/.test(c)));
+  assert.equal((await req(base, 'GET', '/admin/wh/lang?l=es&back=https%3A%2F%2Fevil.example', { cookie: wh })).location, '/admin/wh', 'safe back');
+  pg = (await req(base, 'GET', '/admin/wh', { cookie: `${wh}; wh_lang=es` })).text;
+  assert.match(pg, /<h1>Recepción<\/h1>/); assert.match(pg, /<html lang="es"/); assert.match(pg, /Próximos 7 días/); assert.match(pg, /Cerrar sesión/); assert.match(pg, /Mi perfil/);
+  // default language from the profile
+  assert.match((await req(base, 'GET', '/admin/profile', { cookie: wh })).text, /Default language for the warehouse screens/);
+  const sv = await req(base, 'POST', '/admin/profile', { cookie: wh, form: { name: 'Chase', email: '', lang: 'es' } });
+  assert.equal(db.tables.staff_users.find((u) => u.username === 'chase').lang, 'es'); assert.ok(sv.cookies.some((c) => /^wh_lang=es/.test(c)));
+  pg = (await req(base, 'GET', '/admin/wh', { cookie: wh })).text; assert.match(pg, /<h1>Recepción<\/h1>/, 'the default applies without the switch cookie');
+  assert.match((await req(base, 'GET', '/admin/profile', { cookie: wh })).text, /Idioma predeterminado/);
+  assert.match((await req(base, 'GET', '/admin/wh', { cookie: `${wh}; wh_lang=en` })).text, /<h1>Receiving<\/h1>/, 'the switch wins');
+  // the office pages stay English
+  assert.match((await req(base, 'GET', '/admin/profile', { cookie: `${owner}; wh_lang=es` })).text, /My profile/);
+  const L = require('../src/whlang'); const T = L.tr('es');
+  assert.equal(T.n(1, 'pallet'), '1 tarima'); assert.equal(T.n(3, 'item'), '3 artículos'); assert.equal(T('Unknown words'), 'Unknown words');
+  assert.equal(T.err('Add a note for LB-1 — counted 4, packing list 5'), 'Agregue una nota para LB-1 — contadas 4, lista de empaque 5');
+});
+
+test('Spanish is only for the Warehouse role for now', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Mia', username: 'mia', email: 'mia@lulyboo.com', role: 'whmanager', password: 'temp-pass-1234' } });
+  const mia = ck(await req(base, 'POST', '/admin/profile/password', { cookie: ck(await req(base, 'POST', '/admin/login', { form: { username: 'mia', password: 'temp-pass-1234' } })), form: { password: 'mia-pass-5678', confirm: 'mia-pass-5678' } }));
+  const pg = (await req(base, 'GET', '/admin/wh', { cookie: `${mia}; wh_lang=es` })).text;
+  assert.match(pg, /<h1>Receiving<\/h1>/); assert.doesNotMatch(pg, /wr-lang/);
+  assert.doesNotMatch((await req(base, 'GET', '/admin/profile', { cookie: mia })).text, /Default language/);
+  assert.doesNotMatch((await req(base, 'GET', '/admin/wh', { cookie: `${owner}; wh_lang=es` })).text, /Recepción/);
 });

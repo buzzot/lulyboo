@@ -18,8 +18,8 @@ function normSize(s) {
   const core = String(s).trim().replace(/\s*cm\s*$/i, '');
   return /^[\d.\s*xX×,]+$/.test(core) ? `${core.replace(/\s*[*xX×]\s*/g, ' × ')} cm` : String(s);
 }
-const DOC_KINDS = { quotation: 'Supplier quotation', certificate: 'Certificate', test_report: 'Test report', specification: 'Specification', other: 'Other' };
-const UPLOAD_KINDS = ['certificate', 'test_report', 'specification', 'other'];
+const DOC_KINDS = { quotation: 'Supplier quotation', certificate: 'Certificate', test_report: 'Test report', specification: 'Specification', case_pack: 'Case pack image', packaging: 'Product packaging image', other: 'Other' };
+const UPLOAD_KINDS = ['certificate', 'test_report', 'specification', 'case_pack', 'packaging', 'other'];
 const PREVIEWABLE = /\.(pdf|png|jpe?g|webp|gif|txt)$/i;
 const extOf = (n) => ((String(n).match(/\.([a-z0-9]+)$/i) || [])[1] || '').toUpperCase() || 'FILE';
 
@@ -296,10 +296,10 @@ function renderWorkspace(c) {
           <span class="dz-main">Drag &amp; drop photos here, or <u>choose files</u></span><span class="dz-hint">JPG, PNG or WebP · up to ${photoMax} more · 20 MB each · you can also paste (Ctrl/⌘+V)</span></label>
         <div class="dz-previews" data-previews></div><div class="form-actions"><button class="btn small">Upload photos</button></div></form>` : html`<p class="muted small">Maximum 20 photos reached.</p>`}
     </section>
-    <section class="card"><h2 class="sec">Certificates, test reports &amp; other files</h2>
-      ${docs.length ? docTable(docs) : html`<p class="d-empty">No certificates or other files yet.</p>`}
+    <section class="card"><h2 class="sec">Certificates, test reports, packaging &amp; other files</h2>
+      ${docs.length ? docTable(docs) : html`<p class="d-empty">No certificates, packaging images or other files yet.</p>`}
       ${docsReady ? html`<form method="post" enctype="multipart/form-data" action="/admin/products/${p.id}/documents" class="doc-upload">
-        <label class="frow"><span>Category</span><select name="kind">${UPLOAD_KINDS.map((k) => html`<option value="${k}">${DOC_KINDS[k]}</option>`)}</select></label>
+        <label class="frow"><span>Category</span><select name="kind"><optgroup label="Compliance">${['certificate', 'test_report', 'specification'].map((k) => html`<option value="${k}">${DOC_KINDS[k]}</option>`)}</optgroup><optgroup label="Packaging">${['case_pack', 'packaging'].map((k) => html`<option value="${k}">${DOC_KINDS[k]}</option>`)}</optgroup><option value="other">${DOC_KINDS.other}</option></select></label>
         ${fileDrop({ accept: '.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip', main: raw('Drag &amp; drop a file here, or <u>choose a file</u>'), hint: 'PDF, image, Word, Excel, CSV, text or ZIP · max 20 MB' })}
         <div class="form-actions"><button class="btn small">Upload file</button></div></form>` : html`<p class="notice warn small">File uploads need one database update. Run the latest <code>supabase/schema.sql</code> (the "product documents" section) in Supabase, then reload.</p>`}
     </section>

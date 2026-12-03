@@ -233,24 +233,26 @@ module.exports = function staffRoutes(router, { db, config }) {
 
   // ── My profile
   router.get('/admin/profile', G(async (req, res) => {
-    const u = req.staff;
+    const u = req.staff; const WL = require('../whlang');
+    const whUser = WL.ROLES.includes(u.role) && !u.owner; const T = WL.tr(whUser ? WL.langOf(req) : 'en');
     res.html(page({
-      title: 'My profile', nav: adminNav(''), flash: takeFlash(req, res),
-      body: html`<h1>My profile ${rolePill(u.role)}</h1>
-      ${u.must_change ? html`<p class="alert">Please choose your own password before you continue.</p>` : ''}
+      title: T('My profile'), nav: adminNav(''), flash: takeFlash(req, res), uiLang: T.lang,
+      body: html`<h1>${T('My profile')} ${T.lang === 'es' ? html`<span class="role-pill r-${u.role}">${T(ST.ROLES[u.role] || u.role)}</span>` : rolePill(u.role)}</h1>
+      ${u.must_change ? html`<p class="alert">${T('Please choose your own password before you continue.')}</p>` : ''}
       ${u.owner ? html`<section class="card narrow"><p>You are signed in with the owner password. It is set by <code>ADMIN_PASSWORD</code> in Railway. Add yourself on the <a href="/admin/users">Users</a> page to get a personal login.</p></section>` : html`
-      <div class="cols"><section class="card"><h2>Details</h2>
+      <div class="cols"><section class="card"><h2>${T('Details')}</h2>
         <form method="post" action="/admin/profile" class="grid">
-          <label><span class="lbl">Full name</span><input name="name" value="${u.name}" required></label>
-          <label><span class="lbl">Email${NO_EMAIL_ROLES.includes(u.role) ? html` <i class="sub">optional</i>` : ''}</span><input type="email" name="email" value="${u.email || ''}" ${NO_EMAIL_ROLES.includes(u.role) ? '' : raw('required')}></label>
-          <p class="muted small span2">Username: <b>${u.username}</b> (ask an Admin to change it)</p>
-          <div class="span2"><button class="btn small">Save</button></div></form></section>
-      <section class="card"><h2>Change password</h2>
+          <label><span class="lbl">${T('Full name')}</span><input name="name" value="${u.name}" required></label>
+          <label><span class="lbl">${T('Email')}${NO_EMAIL_ROLES.includes(u.role) ? html` <i class="sub">${T('optional')}</i>` : ''}</span><input type="email" name="email" value="${u.email || ''}" ${NO_EMAIL_ROLES.includes(u.role) ? '' : raw('required')}></label>
+          ${whUser ? html`<label class="span2"><span class="lbl">${T('Default language for the warehouse screens')}</span><select name="lang"><option value="en" ${u.lang !== 'es' ? raw('selected') : ''}>English</option><option value="es" ${u.lang === 'es' ? raw('selected') : ''}>Español</option></select><span class="sub">${T('You can also switch with EN | ES at the top of the receiving screens.')}</span></label>` : ''}
+          <p class="muted small span2">${T('Username')}: <b>${u.username}</b> ${T('(ask an Admin to change it)')}</p>
+          <div class="span2"><button class="btn small">${T('Save')}</button></div></form></section>
+      <section class="card"><h2>${T('Change password')}</h2>
         <form method="post" action="/admin/profile/password" class="grid">
-          ${u.must_change ? '' : html`<label class="span2"><span class="lbl">Current password</span><input type="password" name="current" autocomplete="current-password" required></label>`}
-          <label class="span2"><span class="lbl">New password (at least ${A.MIN_PASSWORD} characters)</span><input type="password" name="password" autocomplete="new-password" required></label>
-          <label class="span2"><span class="lbl">Repeat new password</span><input type="password" name="confirm" autocomplete="new-password" required></label>
-          <div class="span2"><button class="btn small">Change password</button></div></form></section></div>`}`,
+          ${u.must_change ? '' : html`<label class="span2"><span class="lbl">${T('Current password')}</span><input type="password" name="current" autocomplete="current-password" required></label>`}
+          <label class="span2"><span class="lbl">${T('New password (at least {n} characters)', { n: A.MIN_PASSWORD })}</span><input type="password" name="password" autocomplete="new-password" required></label>
+          <label class="span2"><span class="lbl">${T('Repeat new password')}</span><input type="password" name="confirm" autocomplete="new-password" required></label>
+          <div class="span2"><button class="btn small">${T('Change password')}</button></div></form></section></div>`}`,
     }));
   }));
   router.post('/admin/profile', G(async (req, res) => {
@@ -261,7 +263,15 @@ module.exports = function staffRoutes(router, { db, config }) {
     const noEmailOk = !email && NO_EMAIL_ROLES.includes(req.staff.role);
     if (!name || (!noEmailOk && !A.validEmail(email))) flash(res, 'error', 'Check your name and email');
     else if (email && users.some((x) => x.id !== req.staff.id && x.email && String(x.email).toLowerCase() === email)) flash(res, 'error', 'That email is already used');
-    else { await db.update('staff_users', { id: req.staff.id }, { name, email: email || null }); flash(res, 'ok', 'Saved'); }
+    else {
+      await db.update('staff_users', { id: req.staff.id }, { name, email: email || null });
+      const lang = require('../whlang').ROLES.includes(req.staff.role) && ['en', 'es'].includes(fields.lang) ? fields.lang : null;
+      if (lang && lang !== (req.staff.lang || 'en')) {
+        try { await db.update('staff_users', { id: req.staff.id }, { lang }); } catch { flash(res, 'error', 'Run supabase/staff-lang.sql in Supabase to save the language'); return res.redirect('/admin/profile'); }
+      }
+      if (lang) res.setHeader('Set-Cookie', `wh_lang=${lang}; Path=/; Max-Age=31536000; SameSite=Lax${config.publicUrl?.startsWith('https') ? '; Secure' : ''}`);
+      flash(res, 'ok', require('../whlang').tr(lang || 'en')('Saved'));
+    }
     res.redirect('/admin/profile');
   }));
   router.post('/admin/profile/password', G(async (req, res) => {
@@ -277,7 +287,7 @@ module.exports = function staffRoutes(router, { db, config }) {
     await db.update('staff_users', { id: u.id }, upd);
     ST.startSession(res, config, { ...u, ...upd }); // keep this browser signed in; other sessions end
     await ST.audit(config, 'Changed password', '');
-    return back('ok', 'Password changed');
+    { const WL = require('../whlang'); return back('ok', WL.tr(WL.langOf(req))('Password changed')); }
   }));
 
   // ── Audit log (Admin and Director)

@@ -15,7 +15,9 @@ const ASSET_V = crypto.createHash('sha1')
 // Language comes from the lb_lang cookie (set by the header switch); English by default.
 const langOf = (req) => (req && /(?:^|;\s*)lb_lang=zh/.test(req.headers?.cookie || '') ? 'zh' : 'en');
 
-function page({ title, body, nav = null, flash = null, wide = false, req = null, admin = false, lang = true }) {
+function page({ title, body, nav = null, flash = null, wide = false, req = null, admin = false, lang = true, uiLang = 'en' }) {
+  // warehouse screens in Spanish: the menu and account menu follow
+  if (uiLang === 'es' && nav) { const T = require('../whlang').tr('es'); nav = { ...nav, items: nav.items?.map((i) => ({ ...i, label: T(i.label) })), groups: nav.groups?.map((g) => ({ ...g, label: T(g.label) })) }; }
   const isAdmin = admin || !!nav?.admin;
   const zh = !isAdmin && langOf(req) === 'zh';
   const showSwitch = !isAdmin && lang;
@@ -68,13 +70,13 @@ function page({ title, body, nav = null, flash = null, wide = false, req = null,
   }
 
   return html`<!doctype html>
-<html lang="${zh ? 'zh-CN' : 'en'}" class="${zh ? 'zh' : ''}"><head>${head}</head><body>
+<html lang="${zh ? 'zh-CN' : uiLang === 'es' ? 'es' : 'en'}" class="${zh ? 'zh' : ''}"><head>${head}</head><body>
 ${isAdmin && STAFF.current()?.viewing ? html`<div class="va-bar"><span>Viewing as <b>${STAFF.ROLES[STAFF.current().viewing]}</b> — you see their menu and limits; what you do is recorded as you.</span><form method="post" action="/admin/view-as"><button name="role" value="">Back to Admin</button></form></div>` : ''}
 <header class="top"><div class="top-in ${wide ? 'wide' : ''}">
   <a class="brand" href="${nav?.home || '/'}"><span class="sb-logo">L</span> Lulyboo ${nav?.admin ? '' : html`<span>${nav?.label || t('Supplier Portal', '供应商平台')}</span>`}</a>
   ${nav?.groups && !nav.wh ? adminMainNav(nav) : nav ? html`<nav>${nav.items.map((i) => html`<a href="${i.href}" class="${i.active ? 'on' : ''}">${i.label}</a>`)}</nav>` : ''}
   ${sw}
-  ${isAdmin ? html`<div class="top-right">${nav?.groups && !nav.finance && !nav.lite ? html`<button type="button" class="qk-btn" data-qk-open aria-label="Quick jump (⌘K)">${icon('search', 15)}<span>Jump to…</span><kbd data-qk-key>⌘K</kbd></button>` : ''}${nav?.groups && !nav.finance && !nav.lite ? html`<a class="nt-bell" href="/admin/notifications" data-nt-bell aria-label="Notifications" title="Notifications">${icon('bell', 18)}<span class="nt-n" data-nt-n hidden></span></a>` : ''}${nav?.settings ? html`<a class="settings-link ${nav.settings.active ? 'on' : ''}" href="${nav.settings.href}" title="Settings">${icon('settings', 16)}<span>Settings</span></a>` : ''}${userMenu()}</div>` : ''}
+  ${isAdmin ? html`<div class="top-right">${nav?.groups && !nav.finance && !nav.lite ? html`<button type="button" class="qk-btn" data-qk-open aria-label="Quick jump (⌘K)">${icon('search', 15)}<span>Jump to…</span><kbd data-qk-key>⌘K</kbd></button>` : ''}${nav?.groups && !nav.finance && !nav.lite ? html`<a class="nt-bell" href="/admin/notifications" data-nt-bell aria-label="Notifications" title="Notifications">${icon('bell', 18)}<span class="nt-n" data-nt-n hidden></span></a>` : ''}${nav?.settings ? html`<a class="settings-link ${nav.settings.active ? 'on' : ''}" href="${nav.settings.href}" title="Settings">${icon('settings', 16)}<span>Settings</span></a>` : ''}${userMenu(uiLang)}</div>` : ''}
 </div>${isAdmin && nav?.groups && !nav.wh ? subNav(nav, wide) : ''}</header>
 ${isAdmin && nav?.groups && !nav.lite ? quickJump(nav) : ''}
 <main class="${wide ? 'wide' : ''}" ${isAdmin && STAFF.current()?.role === 'development' && !/^\/admin\/(projects|samples|dev-files|sample-files|profile)(\/|\?|$)/.test(String(STAFF.current()?.path || req?.url || '')) ? raw('data-ro') : ''}>
@@ -90,17 +92,17 @@ function unlinkFor(s) {
 }
 
 /** Top-right account menu on every admin page: who is signed in, profile, users, audit log, sign out. */
-function userMenu() {
-  const u = STAFF.current();
+function userMenu(uiLang = 'en') {
+  const u = STAFF.current(); const T = require('../whlang').tr(uiLang);
   if (!u) return '';
   const initials = String(u.realName || u.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-  return html`<details class="user-menu"><summary aria-label="Account menu"><span class="um-av">${initials}</span><span class="um-who"><b>${u.realName || u.name}</b><small>${u.viewing ? `Viewing as ${STAFF.ROLES[u.role]}` : STAFF.ROLES[u.role]}</small></span><span class="um-caret" aria-hidden="true"></span></summary>
+  return html`<details class="user-menu"><summary aria-label="Account menu"><span class="um-av">${initials}</span><span class="um-who"><b>${u.realName || u.name}</b><small>${u.viewing ? `Viewing as ${STAFF.ROLES[u.role]}` : T(STAFF.ROLES[u.role])}</small></span><span class="um-caret" aria-hidden="true"></span></summary>
     <div class="um-pop"><div class="um-head"><b>${u.realName || u.name}</b><small>${u.email || 'Owner login'}</small></div>
-      <a href="/admin/profile">My profile</a>
+      <a href="/admin/profile">${T('My profile')}</a>
       ${u.viewing || u.role === 'admin' ? html`<form method="post" action="/admin/view-as" class="um-va"><span>View as</span>${[['', 'Admin'], ...STAFF.VIEW_ROLES.map((r) => [r, STAFF.ROLES[r]])].map(([r, l]) => html`<button name="role" value="${r}" class="${(u.viewing || '') === r ? 'on' : ''}" ${(u.viewing || '') === r ? raw('aria-current="true"') : ''}>${l}</button>`)}</form>` : ''}
       ${STAFF.can(u.role, 'users') ? html`<a href="/admin/users">Users &amp; roles</a>` : ''}
       ${STAFF.can(u.role, 'audit') ? html`<a href="/admin/audit">Audit log</a>` : ''}
-      <a class="um-out" href="/admin/logout">Sign out</a></div></details>`;
+      <a class="um-out" href="/admin/logout">${T('Sign out')}</a></div></details>`;
 }
 
 /** Grouped main navigation: menus open on hover (desktop) or tap; the group name itself goes to the area's main page. */

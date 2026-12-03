@@ -3408,7 +3408,7 @@
   function gate(form) {
     if (!form) return; var req = form.querySelectorAll('[data-snap-req]'); if (!req.length) return;
     var miss = Array.prototype.filter.call(req, function (t) { var i = t.querySelector('input[type=file]'); return !(i._keep || []).length && !(i.files && i.files.length); });
-    var btn = form.querySelector('[data-snap-go]'); if (btn) { btn.disabled = miss.length > 0; var n = form.querySelector('[data-snap-need]'); if (n) n.textContent = miss.length ? 'Add at least one photo of ' + miss.map(function (t) { return (t.querySelector('b').getAttribute('data-l') || t.querySelector('b').textContent).toLowerCase(); }).join(' and ') : ''; }
+    var btn = form.querySelector('[data-snap-go]'); if (btn) { btn.disabled = miss.length > 0; var n = form.querySelector('[data-snap-need]'); if (n) n.textContent = miss.length ? (form.getAttribute('data-snap-msg') || 'Add at least one photo of') + ' ' + miss.map(function (t) { return (t.querySelector('b').getAttribute('data-l') || t.querySelector('b').textContent).toLowerCase(); }).join(' ' + (form.getAttribute('data-snap-and') || 'and') + ' ') : ''; }
   }
   document.addEventListener('change', function (e) {
     var inp = e.target; if (!inp.closest || inp.type !== 'file') return; var tile = inp.closest('[data-snap]'); if (!tile) return;

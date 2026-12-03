@@ -19,6 +19,7 @@ const PL = require('../planning');
 const WH = require('../warehouse');
 const RV = require('../receiving');
 const ST = require('../staff');
+const L = require('../whlang');
 
 const B = '/admin/wh';
 const sh = (d) => (d ? PL.short(String(d).slice(0, 10)) : '—');
@@ -29,36 +30,49 @@ const flat = (v) => [].concat(v || []).flat().filter((f) => f && f.buffer && f.b
 
 module.exports = function receivingRoutes(router, { db, config }) {
   const G = (fn) => guard(config, fn);
-  const wpage = (req, res, { title, body, back = '', wide = false }) => res.html(page({ title, req, nav: adminNav('wh'), flash: takeFlash(req, res), wide,
-    body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back ? html`<a class="wr-back" href="${back}"><span aria-hidden="true">‹</span> Back</a>` : ''}${body}</div>` }));
+  const EN = L.tr('en');
+  const Tq = (req) => L.tr(L.langOf(req));
+  // EN | ES on every warehouse screen (and the user's default in My profile)
+  const langSw = (req, T) => { const here = String(req.url || B).replace(/[?&]_lang=\w+/, '');
+    return html`<div class="wr-lang" role="group" aria-label="Language / Idioma">${L.LANGS.map((l) => html`<a href="${`${B}/lang?l=${l}&back=${encodeURIComponent(here)}`}" class="${T.lang === l ? 'on' : ''}" lang="${l}" ${T.lang === l ? raw('aria-current="true"') : ''}>${l.toUpperCase()}</a>`)}</div>`; };
+  const wpage = (req, res, { title, body, back = '', wide = false }) => { const T = Tq(req);
+    res.html(page({ title: T(title), req, nav: adminNav('wh'), flash: takeFlash(req, res), wide, uiLang: T.lang,
+      body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back || L.allowed(req) ? html`<div class="wr-top">${back ? html`<a class="wr-back" href="${back}"><span aria-hidden="true">‹</span> ${T('Back')}</a>` : html`<span></span>`}${L.allowed(req) ? langSw(req, T) : ''}</div>` : ''}${body}</div>` })); };
   const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
   const stamp = (v) => (v ? new Date(v).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/, (\d{4}),/, ', $1 ·') : '');
-  const palCap = (p) => raw(` data-cap="${html`${p.loose ? 'Loose' : `Pallet #${p.n}`} · ${fmtN(p.ctns)} carton${Number(p.ctns) === 1 ? '' : 's'}`}" data-cap-sub="${html`${stamp(p.at)}`}"`);
+  const palCap = (p, T = EN) => raw(` data-cap="${html`${p.loose ? T('Loose') : `${T.lang === 'es' ? 'Tarima' : 'Pallet'} #${p.n}`} · ${T.n(p.ctns, 'carton')}`}" data-cap-sub="${html`${stamp(p.at)}`}"`);
   const expSeal = (c) => String(c.fwd?.seal_no || c.seal_no || '').trim();
+
+  router.get(`${B}/lang`, G(async (req, res) => {
+    const l = L.LANGS.includes(req.query.l) ? req.query.l : 'en';
+    res.setHeader('Set-Cookie', `wh_lang=${l}; Path=/; Max-Age=31536000; SameSite=Lax${config.publicUrl?.startsWith('https') ? '; Secure' : ''}`);
+    const back = String(req.query.back || ''); res.redirect(/^\/admin\/(wh|profile)(\/[\w\-/]*)?(\?[\w=&%-]*)?$/.test(back) ? back : B);
+  }));
 
   async function rowOf(cid) {
     const rows = await WH.board(db); const x = rows.find((y) => y.r.c.id === cid);
     if (!x) throw new HttpError(404, 'Container not found');
     return x;
   }
-  const docChips = (x) => html`<span class="wr-docs">${WH.DOCS.map(([k, s]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}" title="${`${k}: ${WH.DOC_INFO[k]}`}">${x.docs[k].length ? '✓ ' : ''}${s}</span>`)}</span>`;
-  const snap = (name, label, sub, multiple = true, req = false) => html`<label class="wr-snap" data-snap ${req ? raw('data-snap-req') : ''}><input type="file" name="${name}" accept="image/*" capture="environment" ${multiple ? raw('multiple') : ''}><span class="wr-cam" aria-hidden="true">📷</span><b>${label}</b><span class="sub">${sub}</span><span class="wr-thumbs" data-snap-thumbs></span>${multiple ? html`<span class="wr-more" data-snap-more hidden>+ Tap to add more</span>` : ''}</label>`;
+  const docChips = (x, T = EN) => html`<span class="wr-docs">${WH.DOCS.map(([k, s]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}" title="${`${T(k)}: ${WH.DOC_INFO[k]}`}">${x.docs[k].length ? '✓ ' : ''}${T(s)}</span>`)}</span>`;
+  const snap = (name, label, sub, multiple = true, req = false, T = EN) => html`<label class="wr-snap" data-snap ${req ? raw('data-snap-req') : ''}><input type="file" name="${name}" accept="image/*" capture="environment" ${multiple ? raw('multiple') : ''}><span class="wr-cam" aria-hidden="true">📷</span><b>${T(label)}</b><span class="sub">${T(sub)}</span><span class="wr-thumbs" data-snap-thumbs></span>${multiple ? html`<span class="wr-more" data-snap-more hidden>${T('+ Tap to add more')}</span>` : ''}</label>`;
   const photo = (rid, f, cls = '', gal = 'rc') => (f ? html`<a class="wr-ph ${cls}" href="${`${B}/photo/${rid}?path=${encodeURIComponent(f.path)}`}" data-preview="${`${B}/photo/${rid}?path=${encodeURIComponent(f.path)}`}" data-type="image" data-gallery="${gal}" aria-label="${`View ${f.name || 'photo'}`}"><img src="${`${B}/photo/${rid}?path=${encodeURIComponent(f.path)}`}" alt="${f.name}" loading="lazy"></a>` : '');
 
   // Arrival photos stay editable after unloading starts: "+" tile per kind (tap = camera, or drop / paste), × for an Admin
   const ARRK = [['container', 'Container', 'number, seal, doors'], ['papers', "Driver's papers", 'filed as POD']];
   function arrPhotos(rc, req, { size = '', back = '' } = {}) {
-    const open = rc.status !== 'reviewed'; const admin = ST.can(req.staff?.role || ST.current()?.role, 'delete');
+    const T = Tq(req); const open = rc.status !== 'reviewed'; const admin = ST.can(req.staff?.role || ST.current()?.role, 'delete');
     return html`<div class="ap">${ARRK.map(([k, label, sub]) => { const list = rc.arrival?.[k] || [];
-      return html`<div class="ap-k"><div class="ap-h">${label} <span class="sub">${sub}</span>${list.length ? html`<span class="ap-n">${list.length}</span>` : ''}</div><div class="ap-row">
-        ${list.map((f) => html`<span class="ap-ph ${size}">${photo(rc.id, f, size, `arr-${k}`)}${admin && open && list.length > 1 ? html`<form method="post" action="${`${B}/${rc.container_id}/arrival/remove`}" data-confirm="Delete this photo? This cannot be undone."><input type="hidden" name="path" value="${f.path}"><input type="hidden" name="back" value="${back}"><button class="ap-x" aria-label="Delete photo" title="Delete photo">×</button></form>` : ''}${f.late ? html`<i class="ap-late" title="${`Added later${f.by ? ` by ${f.by}` : ''}`}">+</i>` : ''}</span>`)}
+      return html`<div class="ap-k"><div class="ap-h">${T(label)} <span class="sub">${T(sub)}</span>${list.length ? html`<span class="ap-n">${list.length}</span>` : ''}</div><div class="ap-row">
+        ${list.map((f) => html`<span class="ap-ph ${size}">${photo(rc.id, f, size, `arr-${k}`)}${admin && open && list.length > 1 ? html`<form method="post" action="${`${B}/${rc.container_id}/arrival/remove`}" data-confirm="${T('Delete this photo? This cannot be undone.')}"><input type="hidden" name="path" value="${f.path}"><input type="hidden" name="back" value="${back}"><button class="ap-x" aria-label="${T('Delete photo')}" title="${T('Delete photo')}">×</button></form>` : ''}${f.late ? html`<i class="ap-late" title="${`${T('Added later')}${f.by ? ` ${T('by {s}', { s: f.by })}` : ''}`}">+</i>` : ''}</span>`)}
         ${open ? html`<form method="post" action="${`${B}/${rc.container_id}/arrival`}" enctype="multipart/form-data" class="ap-addf"><input type="hidden" name="kind" value="${k}"><input type="hidden" name="back" value="${back}">
-          <label class="ap-add ${size}" data-ap-drop tabindex="0" title="${`Add ${label.toLowerCase()} photos — tap for the camera, or drop / paste`}"><input type="file" name="photos" accept="image/*" capture="environment" multiple><span aria-hidden="true">+</span><em>Add</em></label></form>` : ''}
+          <label class="ap-add ${size}" data-ap-drop tabindex="0" title="${`${T(label)} — ${T('Add photos — tap for the camera, or drop / paste')}`}"><input type="file" name="photos" accept="image/*" capture="environment" multiple><span aria-hidden="true">+</span><em>${T('Add')}</em></label></form>` : ''}
       </div></div>`; })}</div>`;
   }
 
   // ── list ───────────────────────────────────────────────────────────────────
   router.get(B, G(async (req, res) => {
+    const T = Tq(req);
     const today = WH.laNow().day; const rows = await WH.board(db, today); const rcs = await RV.all(db);
     const rcOf = (x) => rcs.find((r) => r.container_id === x.r.c.id) || null;
     const open = rows.filter((x) => !x.r.delivered);
@@ -67,120 +81,125 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const sent = rows.filter((x) => ['submitted', 'reviewed'].includes(rcOf(x)?.status)).slice(0, 8);
     const card = (x) => { const rc = rcOf(x); const s = rc ? RV.summary(rc) : null; const isToday = x.d.date === today;
       return html`<a class="wr-card ${isToday ? 'today' : ''} ${rc?.status || ''}" href="${`${B}/${x.r.c.id}`}">
-        <div class="wr-when"><b>${isToday ? 'Today' : x.d.date === PL.addDays(today, 1) ? 'Tomorrow' : wk(x.d.date)}</b>${!isToday && x.d.date !== PL.addDays(today, 1) ? html`<span>${sh(x.d.date)}</span>` : ''}${x.d.time ? html`<span>${x.d.time}</span>` : ''}</div>
+        <div class="wr-when"><b>${isToday ? T('Today') : x.d.date === PL.addDays(today, 1) ? T('Tomorrow') : T.wk(x.d.date)}</b>${!isToday && x.d.date !== PL.addDays(today, 1) ? html`<span>${T.day(x.d.date)}</span>` : ''}${x.d.time ? html`<span>${x.d.time}</span>` : ''}</div>
         <div class="wr-main"><div class="wr-ttl"><b>${x.r.c.container_no || x.r.c.name || x.r.title}</b><span class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : ''].filter(Boolean).join(' · ')}</span></div>
-          <div class="wr-meta"><span><b>${fmtN(x.r.cartons)}</b> ctns</span><span>${x.r.lines.length} item${x.r.lines.length === 1 ? '' : 's'}</span>${docChips(x)}</div>
-          ${s ? html`<div class="wr-prog"><span style="${`width:${Math.min(100, s.expected ? Math.round((s.got / s.expected) * 100) : 0)}%`}"></span></div><div class="wr-pt">${rc.status === 'unloading' ? `Unloading · ${fmtN(s.got)} of ${fmtN(s.expected)} cartons · ${s.pallets} pallet${s.pallets === 1 ? '' : 's'}` : rc.status === 'submitted' ? 'Submitted — waiting for review' : 'Done'}</div>` : ''}</div>
-        <span class="wr-go">${rc?.status === 'unloading' ? 'Continue' : rc ? 'View' : 'Receive'}</span></a>`; };
+          <div class="wr-meta"><span><b>${fmtN(x.r.cartons)}</b> ${T('ctns')}</span><span>${T.n(x.r.lines.length, 'item')}</span>${docChips(x, T)}</div>
+          ${s ? html`<div class="wr-prog"><span style="${`width:${Math.min(100, s.expected ? Math.round((s.got / s.expected) * 100) : 0)}%`}"></span></div><div class="wr-pt">${rc.status === 'unloading' ? T('Unloading · {got} of {exp} cartons · {pal}', { got: fmtN(s.got), exp: fmtN(s.expected), pal: T.n(s.pallets, 'pallet') }) : rc.status === 'submitted' ? T('Submitted — waiting for review') : T('Done')}</div>` : ''}</div>
+        <span class="wr-go">${rc?.status === 'unloading' ? T('Continue') : rc ? T('View') : T('Receive')}</span></a>`; };
     const wkEnd = PL.addDays(today, 6); const inWk = sched.filter((x) => x.d.date <= wkEnd);
     const kpi = (n, l, sub, cls = '') => html`<div class="wr-k ${cls}"><b>${n}</b><span>${l}</span>${sub ? html`<em>${sub}</em>` : ''}</div>`;
     const tdy = sched.filter((x) => x.d.date === today); const tmr = sched.filter((x) => x.d.date === PL.addDays(today, 1));
     wpage(req, res, { title: 'Receiving', wide: true, body: html`
-      <div class="wr-head"><h1>Receiving</h1><span class="sub">${wk(today)} ${sh(today)}</span></div>
-      <div class="wr-kpis">${kpi(busy.length, 'Unloading now', busy.length ? `${fmtN(busy.reduce((a, x) => a + RV.summary(rcOf(x)).got, 0))} ctns counted` : '', busy.length ? 'amb' : '')}${kpi(tdy.length, 'Today', tdy.map((x) => x.d.time).filter(Boolean).join(' · ') || (tdy.length ? '' : 'no delivery'), tdy.length ? 'red' : '')}${kpi(tmr.length, 'Tomorrow', tmr.map((x) => x.d.time).filter(Boolean).join(' · '))}${kpi(inWk.length, 'Next 7 days', `${fmtN(inWk.reduce((a, x) => a + x.r.cartons, 0))} cartons`)}</div>
-      ${busy.length ? html`<h2 class="wr-sec">Unloading now</h2><div class="wr-cards">${busy.map(card)}</div>` : ''}
-      <h2 class="wr-sec">Deliveries</h2>
-      ${sched.length ? html`<div class="wr-cards">${sched.map(card)}</div>` : html`<p class="wr-empty">No deliveries booked yet.</p>`}
-      ${sent.length ? html`<h2 class="wr-sec">Sent for review</h2><div class="wr-cards">${sent.map(card)}</div>` : ''}` });
+      <div class="wr-head"><h1>${T('Receiving')}</h1><span class="sub">${T.wk(today)} ${T.day(today)}</span></div>
+      <div class="wr-kpis">${kpi(busy.length, T('Unloading now'), busy.length ? T('{n} ctns counted', { n: fmtN(busy.reduce((a, x) => a + RV.summary(rcOf(x)).got, 0)) }) : '', busy.length ? 'amb' : '')}${kpi(tdy.length, T('Today'), tdy.map((x) => x.d.time).filter(Boolean).join(' · ') || (tdy.length ? '' : T('no delivery')), tdy.length ? 'red' : '')}${kpi(tmr.length, T('Tomorrow'), tmr.map((x) => x.d.time).filter(Boolean).join(' · '))}${kpi(inWk.length, T('Next 7 days'), T('{n} cartons', { n: fmtN(inWk.reduce((a, x) => a + x.r.cartons, 0)) }))}</div>
+      ${busy.length ? html`<h2 class="wr-sec">${T('Unloading now')}</h2><div class="wr-cards">${busy.map(card)}</div>` : ''}
+      <h2 class="wr-sec">${T('Deliveries')}</h2>
+      ${sched.length ? html`<div class="wr-cards">${sched.map(card)}</div>` : html`<p class="wr-empty">${T('No deliveries booked yet.')}</p>`}
+      ${sent.length ? html`<h2 class="wr-sec">${T('Sent for review')}</h2><div class="wr-cards">${sent.map(card)}</div>` : ''}` });
   }));
 
   // ── one container ─────────────────────────────────────────────────────────
+  const steps = (T, at) => html`<ol class="wr-steps">${['Arrival photos', 'Unload & count', 'Check & submit'].map((s, i) => html`<li class="${i < at ? 'ok' : i === at ? 'on' : ''}">${T(s)}</li>`)}</ol>`;
   router.get(`${B}/:cid`, G(async (req, res) => {
+    const T = Tq(req);
     const x = await rowOf(req.params.cid); const rc = await RV.forContainer(db, x.r.c.id);
-    const head = html`<div class="wr-chead"><div><h1>${x.r.c.container_no || x.r.c.name || x.r.title}</h1><div class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : '', x.d.date ? `${wk(x.d.date)} ${sh(x.d.date)}${x.d.time ? ` ${x.d.time}` : ''}` : ''].filter(Boolean).join(' · ')}</div></div>${docChips(x)}</div>`;
+    const head = html`<div class="wr-chead"><div><h1>${x.r.c.container_no || x.r.c.name || x.r.title}</h1><div class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : '', x.d.date ? `${T.wk(x.d.date)} ${T.day(x.d.date)}${x.d.time ? ` ${x.d.time}` : ''}` : ''].filter(Boolean).join(' · ')}</div></div>${docChips(x, T)}</div>`;
     if (!rc) {
       const es = expSeal(x.r.c); const nowT = new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit' });
       return wpage(req, res, { title: 'Receive', back: B, wide: true, body: html`${head}
-        <ol class="wr-steps"><li class="on">Arrival photos</li><li>Unload &amp; count</li><li>Check &amp; submit</li></ol>
-        <form method="post" action="${`${B}/${x.r.c.id}/start`}" enctype="multipart/form-data" class="wr-form wr-arr" data-busy>
-          <div class="wr-arr-ph">${snap('container', 'Container', 'Doors closed: number + seal. Then doors open. At least 1.', true, true)}
-          ${snap('papers', "Driver's papers", 'Delivery receipt / DO — every page. At least 1.', true, true)}</div>
+        ${steps(T, 0)}
+        <form method="post" action="${`${B}/${x.r.c.id}/start`}" enctype="multipart/form-data" class="wr-form wr-arr" data-busy data-snap-msg="${T('Add at least one photo of')}" data-snap-and="${T('and')}">
+          <div class="wr-arr-ph">${snap('container', 'Container', 'Doors closed: number + seal. Then doors open. At least 1.', true, true, T)}
+          ${snap('papers', "Driver's papers", 'Delivery receipt / DO — every page. At least 1.', true, true, T)}</div>
           <div class="wr-arr-side">
-            <div class="wr-check"><b>Before you sign the driver's receipt</b><ul>
-              <li>Container number is <b>${x.r.c.container_no || '—'}</b></li>
-              <li>Seal is intact${es ? html` and reads <b>${es}</b>` : ''}</li>
-              <li>No damage to the doors or cargo you can see — photograph anything</li>
-              <li>Write the arrival time on their receipt</li></ul></div>
-            <div class="wr-g2"><label class="wr-fld"><span class="wr-fl">Seal number <span class="sub">${es ? `should be ${es}` : 'optional'}</span></span><input name="seal" autocomplete="off" placeholder="${es || 'e.g. HLK5526695'}"></label>
-            <label class="wr-fld"><span class="wr-fl">Arrived at</span><input name="arrived" type="time" value="${nowT}"></label></div>
-            <div class="wr-expect"><b>${fmtN(x.r.cartons)} cartons</b> on the packing list · ${x.r.lines.length} item${x.r.lines.length === 1 ? '' : 's'}</div>
-            <p class="wr-need" data-snap-need role="status"></p><button class="btn wr-big" data-snap-go>Start unloading</button></div></form>` });
+            <div class="wr-check"><b>${T("Before you sign the driver's receipt")}</b><ul>
+              <li>${T('Container number is')} <b>${x.r.c.container_no || '—'}</b></li>
+              <li>${T('Seal is intact')}${es ? html` ${T('and reads')} <b>${es}</b>` : ''}</li>
+              <li>${T('No damage to the doors or cargo you can see — photograph anything')}</li>
+              <li>${T('Write the arrival time on their receipt')}</li></ul></div>
+            <div class="wr-g2"><label class="wr-fld"><span class="wr-fl">${T('Seal number')} <span class="sub">${es ? T('should be {s}', { s: es }) : T('optional')}</span></span><input name="seal" autocomplete="off" placeholder="${es || T('e.g. {s}', { s: 'HLK5526695' })}"></label>
+            <label class="wr-fld"><span class="wr-fl">${T('Arrived at')}</span><input name="arrived" type="time" value="${nowT}"></label></div>
+            <div class="wr-expect"><b>${T('{n} cartons', { n: fmtN(x.r.cartons) })}</b> ${T('on the packing list')} · ${T.n(x.r.lines.length, 'item')}</div>
+            <p class="wr-need" data-snap-need role="status"></p><button class="btn wr-big" data-snap-go>${T('Start unloading')}</button></div></form>` });
     }
     const s = RV.summary(rc);
     if (rc.status !== 'unloading') {
       return wpage(req, res, { title: 'Received', back: B, body: html`${head}
-        <div class="wr-done ${s.diffs.length ? 'diff' : ''}"><b>${rc.status === 'reviewed' ? 'Done — reviewed' : 'Submitted'}</b><span>${fmtN(s.got)} of ${fmtN(s.expected)} cartons · ${s.pallets} pallets${s.diffs.length ? ` · ${s.diffs.length} item${s.diffs.length > 1 ? 's' : ''} different` : ' · all match'}</span><span class="sub">${sh(rc.submitted_at)} by ${rc.submitted_by || ''}</span></div>
-        ${lineList(rc, s, x.r.c.id, false)}` });
+        <div class="wr-done ${s.diffs.length ? 'diff' : ''}"><b>${rc.status === 'reviewed' ? T('Done — reviewed') : T('Submitted')}</b><span>${T('{got} of {exp} cartons', { got: fmtN(s.got), exp: fmtN(s.expected) })} · ${T.n(s.pallets, 'pallet')} · ${s.diffs.length ? T('{n} different', { n: T.n(s.diffs.length, 'item') }) : T('all match')}</span><span class="sub">${T.day(rc.submitted_at)} · ${rc.submitted_by || ''}</span></div>
+        ${lineList(rc, s, x.r.c.id, false, T)}` });
     }
     wpage(req, res, { title: 'Unloading', back: B, wide: true, body: html`${head}
-      <ol class="wr-steps"><li class="ok">Arrival photos</li><li class="on">Unload &amp; count</li><li>Check &amp; submit</li></ol>
+      ${steps(T, 1)}
       <div class="wr-mob">
-        <div class="wr-tot"><div><b>${fmtN(s.got)}</b><span>of ${fmtN(s.expected)} cartons</span></div><div><b>${s.pallets}</b><span>pallets</span></div><div><b>${s.started}/${s.lines.length}</b><span>items started</span></div></div>
-        ${lineList(rc, s, x.r.c.id, true)}
-        <details class="wr-arrm"><summary>Arrival photos <span class="sub">${(rc.arrival?.container || []).length + (rc.arrival?.papers || []).length} · add more</span></summary>${arrPhotos(rc, req, { back: `${B}/${x.r.c.id}` })}</details>
-        <div class="wr-sticky"><a class="btn wr-big" href="${`${B}/${x.r.c.id}/check`}">Finished unloading — check</a></div></div>
+        <div class="wr-tot"><div><b>${fmtN(s.got)}</b><span>${T('of {n} cartons', { n: fmtN(s.expected) })}</span></div><div><b>${s.pallets}</b><span>${T('pallets')}</span></div><div><b>${s.started}/${s.lines.length}</b><span>${T('items started')}</span></div></div>
+        ${lineList(rc, s, x.r.c.id, true, T)}
+        <details class="wr-arrm"><summary>${T('Arrival photos')} <span class="sub">${T('{n} · add more', { n: (rc.arrival?.container || []).length + (rc.arrival?.papers || []).length })}</span></summary>${arrPhotos(rc, req, { back: `${B}/${x.r.c.id}` })}</details>
+        <div class="wr-sticky"><a class="btn wr-big" href="${`${B}/${x.r.c.id}/check`}">${T('Finished unloading — check')}</a></div></div>
       ${board(rc, s, x, req)}` });
   }));
-  function lineList(rc, s, cid, live) {
+  function lineList(rc, s, cid, live, T = EN) {
     return html`<div class="wr-items">${s.lines.map((l) => {
       const pct = l.expected ? Math.min(100, Math.round((l.got / l.expected) * 100)) : 0; const st = !l.got ? '' : l.diff === 0 ? 'ok' : l.diff > 0 ? 'over' : 'part';
+      const np = (l.pallets || []).filter((p) => !p.loose).length;
       const inner = html`<div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="sub">PO ${l.po}</span></div>
         <div class="wr-it-n"><b>${fmtN(l.got)}</b><span>/ ${fmtN(l.expected)}</span></div>
-        <div class="wr-it-p"><span class="wr-prog sm ${st}"><span style="${`width:${pct}%`}"></span></span><span class="sub">${(l.pallets || []).filter((p) => !p.loose).length} pallet${(l.pallets || []).filter((p) => !p.loose).length === 1 ? '' : 's'}${(l.pallets || []).some((p) => p.loose) ? ' + loose' : ''}${!live && l.diff ? html` · <b class="${l.diff > 0 ? 'wr-over' : 'wr-short'}">${l.diff > 0 ? '+' : ''}${l.diff}</b>` : ''}</span></div>`;
+        <div class="wr-it-p"><span class="wr-prog sm ${st}"><span style="${`width:${pct}%`}"></span></span><span class="sub">${T.n(np, 'pallet')}${(l.pallets || []).some((p) => p.loose) ? ` + ${T('loose')}` : ''}${!live && l.diff ? html` · <b class="${l.diff > 0 ? 'wr-over' : 'wr-short'}">${l.diff > 0 ? '+' : ''}${l.diff}</b>` : ''}</span></div>`;
       return live ? html`<a class="wr-it ${st}" href="${`${B}/${cid}/item/${l.id}`}">${inner}<span class="wr-chev" aria-hidden="true">›</span></a>` : html`<div class="wr-it ${st}">${inner}</div>`;
     })}</div>`;
   }
 
   // Desktop / tablet: the tally sheet — one row per item, a box per pallet, total; type a number + Enter to add a pallet
   function board(rc, s, x, req) {
+    const T = Tq(req); const P = T.lang === 'es' ? 'Tarima' : 'Pallet';
     const cid = x.r.c.id; const pct = s.expected ? Math.min(100, Math.round((s.got / s.expected) * 100)) : 0;
     return html`<div class="wr-desk"><div class="wb-main"><div class="wb-t" role="table" aria-label="Tally sheet">
-      <div class="wb-r wb-hd" role="row"><span>Item</span><span>Pallets <span class="sub">— type the cartons, Enter</span></span><span class="r">Counted</span><span class="r">List</span><span class="r">Diff</span></div>
+      <div class="wb-r wb-hd" role="row"><span>${T('Item')}</span><span>${T('Pallets')} <span class="sub">${T('— type the cartons, Enter')}</span></span><span class="r">${T('Counted')}</span><span class="r">${T('List')}</span><span class="r">${T('Diff')}</span></div>
       ${s.lines.map((l, k) => { const st = !l.got ? '' : l.diff === 0 ? 'ok' : l.diff > 0 ? 'over' : 'part'; const lp = l.expected ? Math.min(100, Math.round((l.got / l.expected) * 100)) : 0;
-        const last = [...(l.pallets || [])].reverse().find((p) => !p.loose)?.ctns || '';
+        const last = [...(l.pallets || [])].reverse().find((p) => !p.loose)?.ctns || ''; const nx = (l.pallets || []).filter((p) => !p.loose).length + 1;
         return html`<div class="wb-r ${st}" role="row" id="${`l-${l.id}`}">
         <a class="wb-it" href="${`${B}/${cid}/item/${l.id}`}"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="sub">PO ${l.po}</span></a>
-        <div class="wb-ps">${(l.pallets || []).map((p, i) => html`<form method="post" action="${`${B}/${cid}/item/${l.id}/pallet/${i}/remove?back=board`}" class="wb-p ${p.loose ? 'loose' : ''}" data-confirm="${`Remove ${p.loose ? 'the loose cartons' : `pallet ${p.n}`} (${p.ctns})?`}"><span class="wb-pn">${p.loose ? 'L' : `#${p.n}`}</span><b>${p.ctns}</b>${p.photo ? html`<span class="wb-cam" title="photo">●</span>` : ''}<button aria-label="${`Remove ${p.loose ? 'loose' : `pallet ${p.n}`}`}" title="Remove">×</button></form>`)}
-          <form method="post" action="${`${B}/${cid}/item/${l.id}/pallet?back=board`}" class="wb-add" enctype="multipart/form-data"><input name="ctns" type="number" inputmode="numeric" min="1" max="9999" placeholder="${last ? String(last) : 'ctns'}" aria-label="${`Cartons on pallet #${(l.pallets || []).filter((p) => !p.loose).length + 1} of ${l.sku || l.name}`}" data-wb-in="${k}" ${k === 0 && !s.got ? raw('autofocus') : ''}><label class="wb-loose" title="Loose cartons, not on a pallet"><input type="checkbox" name="loose" value="1">loose</label><button class="btn small">+ Pallet #${(l.pallets || []).filter((p) => !p.loose).length + 1}</button></form></div>
+        <div class="wb-ps">${(l.pallets || []).map((p, i) => html`<form method="post" action="${`${B}/${cid}/item/${l.id}/pallet/${i}/remove?back=board`}" class="wb-p ${p.loose ? 'loose' : ''}" data-confirm="${T('Remove {what} ({n})?', { what: p.loose ? T('the loose cartons') : T('pallet {n}', { n: p.n }), n: p.ctns })}"><span class="wb-pn">${p.loose ? 'L' : `#${p.n}`}</span><b>${p.ctns}</b>${p.photo ? html`<span class="wb-cam" title="${T('photo')}">●</span>` : ''}<button aria-label="${`${T('Remove')} ${p.loose ? T('loose') : T('pallet {n}', { n: p.n })}`}" title="${T('Remove')}">×</button></form>`)}
+          <form method="post" action="${`${B}/${cid}/item/${l.id}/pallet?back=board`}" class="wb-add" enctype="multipart/form-data"><input name="ctns" type="number" inputmode="numeric" min="1" max="9999" placeholder="${last ? String(last) : T('ctns')}" aria-label="${T('Cartons on pallet #{n} of {s}', { n: nx, s: l.sku || l.name })}" data-wb-in="${k}" ${k === 0 && !s.got ? raw('autofocus') : ''}><label class="wb-loose" title="${T('Loose cartons, not on a pallet')}"><input type="checkbox" name="loose" value="1">${T('loose')}</label><button class="btn small">+ ${P} #${nx}</button></form></div>
         <span class="r wb-n"><b>${fmtN(l.got)}</b><span class="wr-prog sm ${st}"><span style="${`width:${lp}%`}"></span></span></span><span class="r wb-l">${fmtN(l.expected)}</span><span class="r wb-d ${l.diff > 0 ? 'wr-over' : l.diff < 0 && l.got ? 'wr-short' : ''}">${!l.got ? '—' : l.diff === 0 ? '✓' : `${l.diff > 0 ? '+' : ''}${l.diff}`}</span></div>`; })}
-      <div class="wb-r wb-ft" role="row"><span>Total</span><span class="sub">${s.pallets} pallet${s.pallets === 1 ? '' : 's'}</span><span class="r"><b>${fmtN(s.got)}</b></span><span class="r">${fmtN(s.expected)}</span><span class="r ${s.got - s.expected ? 'wr-short' : ''}">${s.got - s.expected ? `${s.got - s.expected > 0 ? '+' : ''}${s.got - s.expected}` : '✓'}</span></div>
-      </div><p class="sub wb-tip">Tip: type the cartons on a full pallet and press <kbd>Enter</kbd>. Click an item to add a pallet photo. Click × on a box to remove a wrong entry.</p></div>
+      <div class="wb-r wb-ft" role="row"><span>${T('Total')}</span><span class="sub">${T.n(s.pallets, 'pallet')}</span><span class="r"><b>${fmtN(s.got)}</b></span><span class="r">${fmtN(s.expected)}</span><span class="r ${s.got - s.expected ? 'wr-short' : ''}">${s.got - s.expected ? `${s.got - s.expected > 0 ? '+' : ''}${s.got - s.expected}` : '✓'}</span></div>
+      </div><p class="sub wb-tip">${T('Tip: type the cartons on a full pallet and press Enter. Click an item to add a pallet photo. Click × on a box to remove a wrong entry.')}</p></div>
       <aside class="wb-side">
-        <div class="wb-ring" style="${`--p:${pct}`}"><div><b>${pct}%</b><span>${fmtN(s.got)} of ${fmtN(s.expected)}</span></div></div>
-        <div class="wb-stats"><div><b>${s.pallets}</b><span>pallets</span></div><div><b>${s.started}/${s.lines.length}</b><span>items started</span></div><div><b>${s.lines.filter((l) => l.got && !l.diff).length}</b><span>match</span></div></div>
-        <a class="btn wr-big" href="${`${B}/${cid}/check`}">Finished — check &amp; submit</a>
-        <div class="wb-box"><div class="wb-bh">Arrival <span class="sub">${tm(rc.arrival?.at)}${rc.arrival?.time ? ` (arrived ${rc.arrival.time})` : ''}</span></div>
+        <div class="wb-ring" style="${`--p:${pct}`}"><div><b>${pct}%</b><span>${T('{got} of {exp} cartons', { got: fmtN(s.got), exp: fmtN(s.expected) }).replace(/ (cartons|cajas)$/, '')}</span></div></div>
+        <div class="wb-stats"><div><b>${s.pallets}</b><span>${T('pallets')}</span></div><div><b>${s.started}/${s.lines.length}</b><span>${T('items started')}</span></div><div><b>${s.lines.filter((l) => l.got && !l.diff).length}</b><span>${T('match')}</span></div></div>
+        <a class="btn wr-big" href="${`${B}/${cid}/check`}">${T('Finished — check & submit')}</a>
+        <div class="wb-box"><div class="wb-bh">${T('Arrival')} <span class="sub">${tm(rc.arrival?.at)}${rc.arrival?.time ? ` (${T('arrived {s}', { s: rc.arrival.time })})` : ''}</span></div>
           ${arrPhotos(rc, req, { size: 'sm', back: `${B}/${cid}` })}
-          <dl><dt>Seal</dt><dd>${rc.seal_no || '—'}${expSeal(x.r.c) && rc.seal_no && expSeal(x.r.c).replace(/\W/g, '').toUpperCase() !== String(rc.seal_no).replace(/\W/g, '').toUpperCase() ? html` <span class="cp-tag bad">should be ${expSeal(x.r.c)}</span>` : ''}</dd><dt>Started</dt><dd>${tm(rc.started_at)} · ${rc.started_by || ''}</dd></dl></div>
+          <dl><dt>${T('Seal')}</dt><dd>${rc.seal_no || '—'}${expSeal(x.r.c) && rc.seal_no && expSeal(x.r.c).replace(/\W/g, '').toUpperCase() !== String(rc.seal_no).replace(/\W/g, '').toUpperCase() ? html` <span class="cp-tag bad">${T('should be {s}', { s: expSeal(x.r.c) })}</span>` : ''}</dd><dt>${T('Started')}</dt><dd>${tm(rc.started_at)} · ${rc.started_by || ''}</dd></dl></div>
       </aside></div>`;
   }
 
   router.post(`${B}/:cid/start`, G(async (req, res) => {
-    const x = await rowOf(req.params.cid);
+    const T = Tq(req); const x = await rowOf(req.params.cid);
     const { fields: f, files } = await parseForm(req, { limitBytes: 80 * 1024 * 1024 });
     try { await RV.start(db, { r: x.r, container: flat(files?.container), papers: flat(files?.papers), seal: f.seal, arrived: f.arrived, expectedSeal: expSeal(x.r.c), by: by(req) }); }
-    catch (e) { if (RV.isMissing(e)) throw new HttpError(400, 'Run supabase/warehouse-receiving.sql in Supabase first'); flash(res, 'warn', e.message); return res.redirect(`${B}/${x.r.c.id}`); }
-    flash(res, 'ok', 'Photos saved — start unloading'); res.redirect(`${B}/${x.r.c.id}`);
+    catch (e) { if (RV.isMissing(e)) throw new HttpError(400, 'Run supabase/warehouse-receiving.sql in Supabase first'); flash(res, 'warn', T.err(e.message)); return res.redirect(`${B}/${x.r.c.id}`); }
+    flash(res, 'ok', T('Photos saved — start unloading')); res.redirect(`${B}/${x.r.c.id}`);
   }));
 
   const backTo = (v, cid) => (/^\/admin\/(wh|warehouse\/receipts)\/[\w-]+(\?[\w=&-]*)?$/.test(String(v || '')) ? String(v) : `${B}/${cid}`);
   router.post(`${B}/:cid/arrival`, G(async (req, res) => {
-    const rc = await openRc(req.params.cid);
+    const T = Tq(req); const rc = await openRc(req.params.cid);
     const { fields: f, files } = await parseForm(req, { limitBytes: 80 * 1024 * 1024 });
-    try { const got = await RV.addArrival(db, rc, { kind: f.kind, files: flat(files?.photos), by: by(req) }); flash(res, 'ok', `${got.length} photo${got.length > 1 ? 's' : ''} added`); }
-    catch (e) { flash(res, 'warn', e.message); }
+    try { const got = await RV.addArrival(db, rc, { kind: f.kind, files: flat(files?.photos), by: by(req) }); flash(res, 'ok', T('{n} added', { n: T.n(got.length, 'photo') })); }
+    catch (e) { flash(res, 'warn', T.err(e.message)); }
     res.redirect(backTo(f.back, rc.container_id));
   }));
   router.post(`${B}/:cid/arrival/remove`, G(async (req, res) => {
     if (!ST.can(req.staff?.role || ST.current()?.role, 'delete')) throw new HttpError(403, 'Only an Admin can delete photos');
-    const rc = await openRc(req.params.cid); const { fields: f } = await parseForm(req);
-    try { await RV.removeArrival(db, rc, { path: String(f.path || ''), by: by(req) }); flash(res, 'ok', 'Photo deleted'); } catch (e) { flash(res, 'warn', e.message); }
+    const T = Tq(req); const rc = await openRc(req.params.cid); const { fields: f } = await parseForm(req);
+    try { await RV.removeArrival(db, rc, { path: String(f.path || ''), by: by(req) }); flash(res, 'ok', T('Photo deleted')); } catch (e) { flash(res, 'warn', T.err(e.message)); }
     res.redirect(backTo(f.back, rc.container_id));
   }));
 
   // ── one item: pallets ─────────────────────────────────────────────────────
   async function openRc(cid) { const rc = await RV.forContainer(db, cid); if (!rc) throw new HttpError(404, 'Receiving not started'); return rc; }
   router.get(`${B}/:cid/item/:line`, G(async (req, res) => {
+    const T = Tq(req); const P = T.lang === 'es' ? 'Tarima' : 'Pallet';
     const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
     const l = RV.summary(rc).lines.find((y) => String(y.id) === req.params.line); if (!l) throw new HttpError(404, 'Item not found');
     const last = [...(l.pallets || [])].reverse().find((p) => !p.loose)?.ctns || null;
@@ -189,54 +208,55 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const live = rc.status === 'unloading';
     wpage(req, res, { title: l.sku || l.name, back: `${B}/${x.r.c.id}`, body: html`
       <div class="wr-ihead"><span class="sub">${x.r.c.container_no || x.r.title} · PO ${l.po}</span><h1>${l.sku || l.name}</h1>${l.sku ? html`<div class="wr-sub">${l.name}</div>` : ''}</div>
-      <div class="wr-tot"><div class="${l.got === l.expected && l.got ? 'ok' : ''}"><b>${fmtN(l.got)}</b><span>counted</span></div><div><b>${fmtN(l.expected)}</b><span>packing list</span></div><div class="${l.got > l.expected ? 'over' : ''}"><b>${l.got > l.expected ? `+${fmtN(l.got - l.expected)}` : fmtN(left)}</b><span>${l.got > l.expected ? 'over' : 'to go'}</span></div></div>
-      <div class="wr-pals">${(l.pallets || []).length ? (l.pallets || []).map((p, i) => html`<div class="wr-pal"><span class="wr-pn">${p.loose ? 'Loose' : `#${p.n}`}</span><b>${fmtN(p.ctns)} ctns</b>${photo(rc.id, p.photo, 'sm')}<span class="sub">${p.at ? new Date(p.at).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : ''}</span>
-        ${live ? html`<form method="post" action="${`${B}/${x.r.c.id}/item/${l.id}/pallet/${i}/remove`}" data-confirm="${`Remove ${p.loose ? 'these loose cartons' : `pallet ${p.n}`} (${p.ctns} ctns)?`}"><button class="icon-btn" aria-label="Remove">×</button></form>` : ''}</div>`) : html`<p class="wr-empty">No pallets yet. Tap <b>+ Pallet</b> when the first pallet is full.</p>`}</div>
-      ${live ? html`<div class="wr-sticky wr-two"><button type="button" class="btn ghost wr-big" data-open-dialog="wr-loose">+ Loose cartons</button><button type="button" class="btn wr-big" data-open-dialog="wr-pal">+ Pallet #${nextN}</button></div>
-        ${[['wr-pal', `Pallet #${nextN}`, false], ['wr-loose', 'Loose cartons', true]].map(([id, t, loose]) => html`<dialog id="${id}" class="rp-modal wr-sheet" aria-labelledby="${`${id}-t`}"><form method="post" action="${`${B}/${x.r.c.id}/item/${l.id}/pallet`}" enctype="multipart/form-data" data-busy>
-          <div class="rp-top"><h2 id="${`${id}-t`}">${t}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
-          <label class="wr-fld">Cartons ${loose ? 'not on a pallet' : 'on this pallet'}<input name="ctns" type="number" inputmode="numeric" min="1" max="9999" required class="wr-num" value="${loose ? '' : last || ''}" data-wr-num></label>
-          ${!loose && last ? html`<div class="wr-quick">${[...new Set([last, left].filter((v) => v > 0))].map((v) => html`<button type="button" class="wr-chip" data-wr-set="${v}">${v}${v === left && v !== last ? ' (all left)' : ''}</button>`)}</div>` : ''}
-          ${loose ? html`<input type="hidden" name="loose" value="1">` : snap('photo', 'Photo of the pallet', 'optional', false)}
-          <button class="btn wr-big">Save</button></form></dialog>`)}` : ''}` });
+      <div class="wr-tot"><div class="${l.got === l.expected && l.got ? 'ok' : ''}"><b>${fmtN(l.got)}</b><span>${T('counted')}</span></div><div><b>${fmtN(l.expected)}</b><span>${T('packing list')}</span></div><div class="${l.got > l.expected ? 'over' : ''}"><b>${l.got > l.expected ? `+${fmtN(l.got - l.expected)}` : fmtN(left)}</b><span>${l.got > l.expected ? T('over') : T('to go')}</span></div></div>
+      <div class="wr-pals">${(l.pallets || []).length ? (l.pallets || []).map((p, i) => html`<div class="wr-pal"><span class="wr-pn">${p.loose ? T('Loose') : `#${p.n}`}</span><b>${fmtN(p.ctns)} ${T('ctns')}</b>${photo(rc.id, p.photo, 'sm')}<span class="sub">${p.at ? tm(p.at) : ''}</span>
+        ${live ? html`<form method="post" action="${`${B}/${x.r.c.id}/item/${l.id}/pallet/${i}/remove`}" data-confirm="${T('Remove {what} ({n})?', { what: p.loose ? T('these loose cartons') : T('pallet {n}', { n: p.n }), n: `${p.ctns} ${T('ctns')}` })}"><button class="icon-btn" aria-label="${T('Remove')}">×</button></form>` : ''}</div>`) : html`<p class="wr-empty">${T('No pallets yet. Tap + Pallet when the first pallet is full.')}</p>`}</div>
+      ${live ? html`<div class="wr-sticky wr-two"><button type="button" class="btn ghost wr-big" data-open-dialog="wr-loose">${T('+ Loose cartons')}</button><button type="button" class="btn wr-big" data-open-dialog="wr-pal">+ ${P} #${nextN}</button></div>
+        ${[['wr-pal', `${P} #${nextN}`, false], ['wr-loose', T('Loose cartons'), true]].map(([id, t, loose]) => html`<dialog id="${id}" class="rp-modal wr-sheet" aria-labelledby="${`${id}-t`}"><form method="post" action="${`${B}/${x.r.c.id}/item/${l.id}/pallet`}" enctype="multipart/form-data" data-busy>
+          <div class="rp-top"><h2 id="${`${id}-t`}">${t}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
+          <label class="wr-fld">${loose ? T('Cartons not on a pallet') : T('Cartons on this pallet')}<input name="ctns" type="number" inputmode="numeric" min="1" max="9999" required class="wr-num" value="${loose ? '' : last || ''}" data-wr-num></label>
+          ${!loose && last ? html`<div class="wr-quick">${[...new Set([last, left].filter((v) => v > 0))].map((v) => html`<button type="button" class="wr-chip" data-wr-set="${v}">${v}${v === left && v !== last ? ` ${T('(all left)')}` : ''}</button>`)}</div>` : ''}
+          ${loose ? html`<input type="hidden" name="loose" value="1">` : snap('photo', 'Photo of the pallet', 'optional', false, false, T)}
+          <button class="btn wr-big">${T('Save')}</button></form></dialog>`)}` : ''}` });
   }));
   router.post(`${B}/:cid/item/:line/pallet`, G(async (req, res) => {
-    const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
+    const T = Tq(req); const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
     const { fields: f, files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 });
-    try { await RV.addPallet(db, rc, req.params.line, { ctns: f.ctns, loose: f.loose === '1', photo: flat(files?.photo), by: by(req) }); if (req.query?.back !== 'board') flash(res, 'ok', f.loose === '1' ? `${f.ctns} loose cartons added` : `Pallet saved — ${f.ctns} cartons`); }
-    catch (e) { flash(res, 'warn', e.message); }
+    try { await RV.addPallet(db, rc, req.params.line, { ctns: f.ctns, loose: f.loose === '1', photo: flat(files?.photo), by: by(req) }); if (req.query?.back !== 'board') flash(res, 'ok', f.loose === '1' ? T('{n} loose cartons added', { n: f.ctns }) : T('Pallet saved — {n} cartons', { n: f.ctns })); }
+    catch (e) { flash(res, 'warn', T.err(e.message)); }
     res.redirect(req.query?.back === 'board' ? `${B}/${x.r.c.id}?l=${req.params.line}#l-${req.params.line}` : `${B}/${x.r.c.id}/item/${req.params.line}`);
   }));
   router.post(`${B}/:cid/item/:line/pallet/:i/remove`, G(async (req, res) => {
-    const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
-    try { await RV.removePallet(db, rc, req.params.line, req.params.i, by(req)); flash(res, 'ok', 'Removed'); } catch (e) { flash(res, 'warn', e.message); }
+    const T = Tq(req); const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
+    try { await RV.removePallet(db, rc, req.params.line, req.params.i, by(req)); flash(res, 'ok', T('Removed')); } catch (e) { flash(res, 'warn', T.err(e.message)); }
     res.redirect(req.query?.back === 'board' ? `${B}/${x.r.c.id}?l=${req.params.line}#l-${req.params.line}` : `${B}/${x.r.c.id}/item/${req.params.line}`);
   }));
 
   // ── check & submit ────────────────────────────────────────────────────────
   router.get(`${B}/:cid/check`, G(async (req, res) => {
+    const T = Tq(req);
     const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id); const s = RV.summary(rc);
     if (rc.status !== 'unloading') return res.redirect(`${B}/${x.r.c.id}`);
     wpage(req, res, { title: 'Check', back: `${B}/${x.r.c.id}`, body: html`
-      <div class="wr-ihead"><span class="sub">${x.r.c.container_no || x.r.title}</span><h1>Check the count</h1></div>
-      <ol class="wr-steps"><li class="ok">Arrival photos</li><li class="ok">Unload &amp; count</li><li class="on">Check &amp; submit</li></ol>
-      <div class="wr-done ${s.diffs.length ? 'diff' : 'match'}"><b>${s.diffs.length ? `${s.diffs.length} item${s.diffs.length > 1 ? 's' : ''} different from the packing list` : 'Everything matches the packing list'}</b><span>${fmtN(s.got)} of ${fmtN(s.expected)} cartons · ${s.pallets} pallets</span></div>
+      <div class="wr-ihead"><span class="sub">${x.r.c.container_no || x.r.title}</span><h1>${T('Check the count')}</h1></div>
+      ${steps(T, 2)}
+      <div class="wr-done ${s.diffs.length ? 'diff' : 'match'}"><b>${s.diffs.length ? T('{n} different from the packing list', { n: T.n(s.diffs.length, 'item') }) : T('Everything matches the packing list')}</b><span>${T('{got} of {exp} cartons', { got: fmtN(s.got), exp: fmtN(s.expected) })} · ${T.n(s.pallets, 'pallet')}</span></div>
       <form method="post" action="${`${B}/${x.r.c.id}/submit`}" enctype="multipart/form-data" class="wr-form" data-busy>
         <div class="wr-cmp">${s.lines.map((l) => html`<div class="wr-cr ${l.diff ? (l.diff > 0 ? 'over' : 'short') : 'ok'}">
           <div class="wr-cr-h"><div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="sub">PO ${l.po}</span></div>
-            <div class="wr-cr-n"><span><span class="sub">list</span>${fmtN(l.expected)}</span><span><span class="sub">counted</span><b>${fmtN(l.got)}</b></span><span class="wr-d">${l.diff ? `${l.diff > 0 ? '+' : ''}${l.diff}` : '✓'}</span></div></div>
-          ${l.diff ? html`<div class="wr-cr-b"><label class="wr-fld">What happened? <span class="sub">required</span><textarea name="${`note_${l.id}`}" rows="2" required placeholder="${l.diff < 0 ? 'e.g. 4 cartons missing, 2 crushed (counted)' : 'e.g. 6 extra cartons, not on the packing list'}"></textarea></label>${snap(`photo_${l.id}`, 'Photos', 'labels, damage, the pallet')}</div>` : ''}</div>`)}</div>
-        <label class="wr-fld">Note <span class="sub">optional</span><textarea name="note" rows="2" placeholder="Anything else about this container"></textarea></label>
-        <button class="btn wr-big">${s.diffs.length ? 'Submit with differences' : 'Submit — all match'}</button>
-        <a class="wr-alt" href="${`${B}/${x.r.c.id}`}">Keep counting</a></form>` });
+            <div class="wr-cr-n"><span><span class="sub">${T('list')}</span>${fmtN(l.expected)}</span><span><span class="sub">${T('counted')}</span><b>${fmtN(l.got)}</b></span><span class="wr-d">${l.diff ? `${l.diff > 0 ? '+' : ''}${l.diff}` : '✓'}</span></div></div>
+          ${l.diff ? html`<div class="wr-cr-b"><label class="wr-fld">${T('What happened?')} <span class="sub">${T('required')}</span><textarea name="${`note_${l.id}`}" rows="2" required placeholder="${l.diff < 0 ? T('e.g. 4 cartons missing, 2 crushed (counted)') : T('e.g. 6 extra cartons, not on the packing list')}"></textarea></label>${snap(`photo_${l.id}`, 'Photos', 'labels, damage, the pallet', true, false, T)}</div>` : ''}</div>`)}</div>
+        <label class="wr-fld">${T('Note')} <span class="sub">${T('optional')}</span><textarea name="note" rows="2" placeholder="${T('Anything else about this container')}"></textarea></label>
+        <button class="btn wr-big">${s.diffs.length ? T('Submit with differences') : T('Submit — all match')}</button>
+        <a class="wr-alt" href="${`${B}/${x.r.c.id}`}">${T('Keep counting')}</a></form>` });
   }));
   router.post(`${B}/:cid/submit`, G(async (req, res) => {
-    const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
+    const T = Tq(req); const x = await rowOf(req.params.cid); const rc = await openRc(x.r.c.id);
     const { fields: f, files } = await parseForm(req, { limitBytes: 80 * 1024 * 1024 });
     const notes = {}; const photos = {};
     for (const l of rc.lines) { notes[l.id] = f[`note_${l.id}`] || ''; photos[l.id] = flat(files?.[`photo_${l.id}`]); }
-    try { await RV.submit(db, { rc, notes, photos, note: f.note, by: by(req), config }); } catch (e) { flash(res, 'warn', e.message); return res.redirect(`${B}/${x.r.c.id}/check`); }
-    flash(res, 'ok', 'Submitted — the office will review it'); res.redirect(B);
+    try { await RV.submit(db, { rc, notes, photos, note: f.note, by: by(req), config }); } catch (e) { flash(res, 'warn', T.err(e.message)); return res.redirect(`${B}/${x.r.c.id}/check`); }
+    flash(res, 'ok', T('Submitted — the office will review it')); res.redirect(B);
   }));
 
   router.get(`${B}/photo/:rid`, G(async (req, res) => {

@@ -973,7 +973,7 @@ module.exports = function adminRoutes(router, { db, config }) {
     if (!p) throw new HttpError(404, 'Product not found');
     const { fields, files } = await parseForm(req, { limitBytes: config.maxUploadBytes });
     const f = files.file && (Array.isArray(files.file) ? files.file[0] : files.file);
-    const kind = ['certificate', 'test_report', 'specification', 'other'].includes(fields.kind) ? fields.kind : 'other';
+    const kind = require('../views/product-workspace').UPLOAD_KINDS.includes(fields.kind) ? fields.kind : 'other';
     if (!f || !f.buffer || !f.buffer.length) { flash(res, 'error', 'Choose a file to upload'); return back(res, p.id, 'documents'); }
     const name = String(f.name || 'file').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 150);
     const ext = (name.match(/\.[a-z0-9]+$/i) || [''])[0].toLowerCase();
