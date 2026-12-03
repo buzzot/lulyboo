@@ -19,14 +19,17 @@ async function partsOf(db, l) {
 
 /** Amounts for a part of `keep` cartons (or pieces when the line has no carton count). */
 function divide(l, keep) {
-  const ctn = num(l.cartons); const qty = num(l.qty); const cbm = num(l.cbm); const kg = num(l.gross_kg); const upc = num(l.units_per_carton);
+  const qty = num(l.qty); const cbm = num(l.cbm); const kg = num(l.gross_kg); const upc = num(l.units_per_carton);
+  // no carton count on the line but pieces per carton known → cartons = pieces ÷ pcs/carton (rounded up), as the PO page shows
+  const own = num(l.cartons); const derived = !(own > 0) && upc > 0 && qty > 0;
+  const ctn = own > 0 ? own : derived ? Math.ceil(qty / upc) : own;
   const byCtn = ctn > 1;
   const whole = byCtn ? ctn : qty;
   if (!(whole > 1)) throw Object.assign(new Error('This line has only one carton / piece — nothing to split'), { status: 400 });
   const k = Math.round(Number(keep));
   if (!(k >= 1 && k < whole)) throw Object.assign(new Error(`Keep between 1 and ${whole - 1} ${byCtn ? 'cartons' : 'pcs'}`), { status: 400 });
   const ratio = k / whole;
-  const keepQty = qty == null ? null : byCtn ? (upc > 0 && upc * ctn === qty ? k * upc : Math.max(1, Math.min(qty - 1, Math.round(qty * ratio)))) : k;
+  const keepQty = qty == null ? null : byCtn ? (upc > 0 && (upc * ctn === qty || derived) ? Math.min(qty - 1, k * upc) : Math.max(1, Math.min(qty - 1, Math.round(qty * ratio)))) : k;
   const a = {
     cartons: byCtn ? k : ctn != null ? Math.max(0, Math.round(ctn * ratio)) || null : null,
     qty: keepQty, cbm: cbm == null ? null : r2(cbm * ratio), gross_kg: kg == null ? null : r1(kg * ratio),

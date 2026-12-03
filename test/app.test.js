@@ -6994,3 +6994,11 @@ test('warehouse receiving list: a container marked delivered leaves the list; su
   pg = (await req(base, 'GET', '/admin/wh', { cookie })).text;
   assert.doesNotMatch(pg, /TCLU9707538/, 'delivered → gone from the warehouse list'); assert.match(pg, /MSKU7730012/);
 });
+
+test('split: a line with pieces only but pcs/carton known splits by whole cartons', () => {
+  const S = require('../src/split');
+  const d = S.divide({ qty: 8808, cartons: null, units_per_carton: 24, cbm: 20.47, gross_kg: 3163.5 }, 200);
+  assert.equal(d.byCtn, true); assert.deepEqual(d.a, { cartons: 200, qty: 4800, cbm: 11.16, gross_kg: 1724 }); assert.equal(d.b.cartons, 167); assert.equal(d.b.qty, 4008); assert.equal(d.estimated, false);
+  assert.equal(S.divide({ qty: 1000, cartons: null, cbm: 2 }, 400).byCtn, false, 'no packing info → by pieces');
+  assert.throws(() => S.divide({ qty: 8808, units_per_carton: 24 }, 367), /Keep between 1 and 366 cartons/);
+});

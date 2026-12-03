@@ -1823,7 +1823,7 @@
   // Tick any number of lines; each starts at its full quantity and you reduce what stays. One button applies them all.
   var sd = document.createElement('dialog'); sd.className = 'rp-modal lp-sdlg'; sd.setAttribute('aria-labelledby', 'lp-sd-t'); document.body.appendChild(sd);
   var S = null; // { container, line, plan: { id: keep }, mem: { id: keep }, opt, opts }
-  function unitOf(o) { var byC = (o.cartons || 0) > 1; var whole = byC ? o.cartons : o.qty; return { byC: byC, whole: whole, per: o.cbm / whole, u: byC ? 'ctns' : 'pcs' }; }
+  function unitOf(o) { var ct = ctnOf(o); var byC = ct > 1; var whole = byC ? ct : o.qty; return { byC: byC, whole: whole, per: o.cbm / whole, u: byC ? 'ctns' : 'pcs' }; }
   function lateKey(o) { return o.ready || '9999-12-31'; }
   function moveCbm(o, keep) { var q = unitOf(o); return o.cbm * (q.whole - keep) / q.whole; }
   function planned() { return Object.keys(S.plan).filter(function (id) { var o = byId(id); return o && S.plan[id] < unitOf(o).whole; }); }
@@ -1880,7 +1880,7 @@
     }
     return '<label class="lp-sd-opt"><input type="radio" name="lp-sd-opt" value="' + i + '"' + (S.opt === i ? ' checked' : '') + '><span>' + what + '<span class="sub">' + why + '</span></span><b class="lp-sd-pct">' + Math.round(pct * 10) / 10 + '% full</b>' + tag + '</label>';
   }
-  function qtyOf(o, k) { var q = unitOf(o); if (!q.byC) return k; if (k >= q.whole) return o.qty; return o.upc && o.upc * o.cartons === o.qty ? k * o.upc : Math.max(1, Math.min(o.qty - 1, Math.round(o.qty * k / q.whole))); }
+  function qtyOf(o, k) { var q = unitOf(o); if (!q.byC) return k; if (k >= q.whole) return o.qty; return o.upc && (o.upc * q.whole === o.qty || !o.cartons) ? Math.min(o.qty - 1, k * o.upc) : Math.max(1, Math.min(o.qty - 1, Math.round(o.qty * k / q.whole))); }
   function sdRender() {
     var c = S.container ? cById(S.container) : null, t = c ? D.box[c.box] : null, u = c ? usedOf(c) : 0;
     var lines = c ? itemsOf(c).filter(function (o) { return o.cbm; }) : [byId(S.line)].filter(Boolean);
