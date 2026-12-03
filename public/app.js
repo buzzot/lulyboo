@@ -1772,7 +1772,9 @@
   var bd = document.createElement('dialog'); bd.className = 'rp-modal lp-bkdlg'; bd.setAttribute('aria-labelledby', 'lp-bk-t'); document.body.appendChild(bd);
   // Forwarder: custom dropdown from the Forwarders list (+ earlier bookings); "Other…" opens a text box
   function fwPick(cur) {
-    var list = (D.forwarders || []).slice(); if (cur && list.indexOf(cur) < 0) list.unshift(cur);
+    var canon = function (x) { return String(x || '').toLowerCase().replace(/[.,()&'’]/g, ' ').replace(/\b(inc|incorporated|llc|ltd|limited|co|corp|corporation|company|logistics?|shipping|international|intl|group)\b/g, ' ').replace(/\s+/g, ' ').trim(); };
+    var list = (D.forwarders || []).slice();
+    if (cur) { var same = list.filter(function (n) { return canon(n) === canon(cur); })[0]; if (same) cur = same; else list.unshift(cur); } // an earlier spelling → the list's name
     var v = cur || '', lab = cur || 'Choose forwarder…';
     return '<details class="dd dd-sel" data-dd data-ddsel data-lp-fwpick><summary class="dd-field"><span data-ddsel-label>' + esc(lab) + '</span><span class="dd-car" aria-hidden="true">▾</span></summary><div class="dd-menu">' +
       list.map(function (n) { return '<button type="button" data-v="' + esc(n) + '" class="' + (n === cur ? 'on' : '') + '">' + esc(n) + '</button>'; }).join('') +

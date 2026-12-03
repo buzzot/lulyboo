@@ -5000,7 +5000,13 @@ test('Load containers: Confirm booking locks the container, its POs show Booked,
   assert.equal(db.tables.plan_containers.find((x) => x.id === c.id).fwd.forwarder, 'Panda Logistics');
   await db.insert('forwarders', { company: 'Affinity Logistics' });
   const pg = (await req(base, 'GET', `${B}/load?port=CNYTN`, { cookie })).text;
-  assert.match(pg, /&quot;forwarders&quot;:\[&quot;Affinity Logistics&quot;,&quot;Panda Logistics&quot;\]/);
+  assert.match(pg, /&quot;forwarders&quot;:\[&quot;Affinity Logistics&quot;\]/, 'only the Forwarders list — not names typed on earlier bookings');
+  // spellings of one company show once; a typed spelling saves as the list's forwarder
+  await db.insert('forwarders', { company: 'Affinity Shipping (USA) Inc' }); await db.insert('forwarders', { company: 'Affinity Shipping (USA), Inc.' }); await db.insert('forwarders', { company: 'Panda' });
+  const pg2 = (await req(base, 'GET', `${B}/load?port=CNYTN`, { cookie })).text;
+  assert.match(pg2, /&quot;forwarders&quot;:\[&quot;Affinity Logistics&quot;,&quot;Affinity Shipping \(USA\) Inc&quot;,&quot;Panda&quot;\]/);
+  await req(base, 'POST', `${B}/containers/${c.id}/book`, { cookie, form: { forwarder: '_other', forwarder_other: 'Panda Logistics Co.,Ltd', ctns_0: '50' } });
+  const pf = db.tables.plan_containers.find((x) => x.id === c.id).fwd; assert.equal(pf.forwarder, 'Panda'); assert.equal(pf.forwarder_id, db.tables.forwarders.find((x) => x.company === 'Panda').id);
 });
 
 test('Inspections: new PO alert → request with requirements file → confirmations (inspector + supplier) → report read by AI on each PO → decision → invoice in Accountant view', async (t) => {

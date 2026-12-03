@@ -15,6 +15,14 @@ const FR = require('./forwarding');
 const RH = require('../rate-history');
 const SPL = require('../split');
 
+/** A forwarder name without punctuation and company suffixes, to match "Affinity Shipping (USA), Inc" with "Affinity Shipping (USA) Inc.". */
+const fwCanon = (s) => String(s || '').toLowerCase().replace(/[.,()&'’]/g, ' ').replace(/\b(inc|incorporated|llc|ltd|limited|co|corp|corporation|company|logistics?|shipping|international|intl|group)\b/g, ' ').replace(/\s+/g, ' ').trim();
+/** Active forwarders, one per company (first spelling wins), by name. */
+function fwUnique(rows) {
+  const seen = new Set(); const out = [];
+  for (const f of rows.filter((x) => x.active !== false && String(x.company || x.name || '').trim())) { const k = fwCanon(f.company || f.name); if (k && !seen.has(k)) { seen.add(k); out.push({ ...f, company: String(f.company || f.name).trim() }); } }
+  return out.sort((a, b) => a.company.localeCompare(b.company));
+}
 const BASE = '/admin/logistics/planning';
 const BOX = {
   '20GP': { name: "20' GP", cap: 25, inner: 33.2, cols: 6, rows: 5 },
@@ -100,8 +108,9 @@ function loadPlanRoutes(router, { db, config }) {
     const inspGate = {};
     for (const l of lines.filter((x) => x.container_id && !x.shipped)) { const k = `${l.supplier_id}|${PL.normPo(l.po)}`; if (!(k in inspGate)) { const g = IN.poGate(insRows, l.supplier_id, l.po); const sup = (await db.get('suppliers', l.supplier_id).catch(() => null)) || {}; inspGate[k] = sup.inspection_off ? { ok: true } : g; } }
     // forwarders for Confirm booking: the Forwarders list + names used on earlier bookings
-    const fwNames = [...new Set([...(await db.list('forwarders', { order: 'company.asc' }).catch(() => [])).filter((f) => f.active !== false).map((f) => f.company || f.name),
-      ...containers.map((c) => c.fwd?.forwarder)].map((x) => String(x || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    // only the Forwarders list — names typed on earlier bookings ("Affinity Shipping (USA) Inc." …) are the same companies
+    // written differently, so they are not offered again; spellings of one company show once
+    const fwNames = fwUnique(await db.list('forwarders', { order: 'company.asc' }).catch(() => [])).map((f) => f.company);
     const supIds = [...new Set(lines.map((l) => l.supplier_id))];
     const sups = Object.fromEntries((await Promise.all(supIds.map((id) => db.get('suppliers', id).catch(() => null)))).filter(Boolean).map((s) => [s.id, s]));
     const numbered = containers.filter((c) => c.port === port).map((c, i) => ({ ...c, no: i + 1 }));
@@ -245,7 +254,11 @@ function loadPlanRoutes(router, { db, config }) {
     const cutKey = c.box === 'LCL' ? 'cfs_cutoff' : 'cy_cutoff';
     const fwd = { ...(c.fwd || {}), confirmed: { at: now(), by: req.staff?.name || 'Owner', lines: conf, ctns: tot('ctns'), cbm: tot('cbm'), kg: tot('kg') } };
     const bk = String(f.booking || '').trim().slice(0, 60); if (bk) fwd.booking_no = bk;
-    const fw = String((f.forwarder === '_other' ? f.forwarder_other : f.forwarder) || '').trim().slice(0, 80); if (fw) fwd.forwarder = fw;
+    const fw = String((f.forwarder === '_other' ? f.forwarder_other : f.forwarder) || '').trim().slice(0, 80);
+    if (fw) { // a name from the Forwarders list (or typed the same company) → that forwarder, its name as on the list
+      const hit = fwUnique(await db.list('forwarders').catch(() => [])).find((x) => fwCanon(x.company) === fwCanon(fw));
+      fwd.forwarder = hit ? hit.company : fw; if (hit) fwd.forwarder_id = hit.id; else delete fwd.forwarder_id;
+    }
     const cut = PL.isoDay(f.cutoff); if (cut) fwd[cutKey] = cut;
     const etd = PL.isoDay(f.etd); if (etd) fwd.etd = etd;
     await db.update('plan_containers', { id: c.id }, { status: 'booked', fwd, ...(cut ? { loading_date: cut } : {}), updated_at: now() });
@@ -461,3 +474,5 @@ function loadPlanRoutes(router, { db, config }) {
 module.exports = loadPlanRoutes;
 module.exports.containerIndex = containerIndex;
 module.exports.BOX = BOX;
+module.exports.fwCanon = fwCanon;
+module.exports.fwUnique = fwUnique;
