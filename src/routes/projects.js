@@ -335,7 +335,7 @@ module.exports = function projectRoutes(router, { db, config }) {
     res.redirect(`/admin/projects/${p.id}`);
   }));
 
-  const TABS = [['spec', 'Spec'], ['files', 'Files'], ['suppliers', 'Suppliers'], ['quotes', 'Compare quotes'], ['milestones', 'Milestones'], ['notes', 'Notes']];
+  const TABS = [['spec', 'Spec'], ['files', 'Files'], ['suppliers', 'Suppliers'], ['quotes', 'Compare quotes'], ['samples', 'Samples'], ['milestones', 'Milestones'], ['notes', 'Notes']];
   router.get('/admin/projects/:id', G(async (req, res) => {
     const p = await loadProject(req.params.id);
     const tab = TABS.some(([k]) => k === req.query.tab) ? req.query.tab : 'spec';
@@ -346,6 +346,12 @@ module.exports = function projectRoutes(router, { db, config }) {
     ]);
     const cats = await db.list('categories', { order: 'sort.asc,name.asc' }); const cat = cats.find((c) => c.id === p.category_id) || null;
     const notes = await loadNotes(p);
+    // samples linked to the project (and the ones not linked to any project, to link from here)
+    const allSmps = await db.list('samples', { order: 'created_at.desc' }).catch(() => []);
+    const smps = allSmps.filter((x) => x.project_id === p.id); const unlinked = allSmps.filter((x) => !x.project_id && x.status !== 'Cancelled');
+    const smpIds = new Set(smps.map((x) => x.id));
+    const smpEvents = tab === 'samples' && smps.length ? (await db.list('sample_events', { order: 'at.desc' }).catch(() => [])).filter((e) => smpIds.has(e.sample_id)) : [];
+    const smpFiles = tab === 'samples' && smps.length ? (await db.list('sample_files', { order: 'created_at.asc' }).catch(() => [])).filter((f) => smpIds.has(f.sample_id)) : [];
     const pub = await published(p, files, invs); const changes = activeInvs(invs).length ? CK.diffStates(pub, CK.specState(p, files)) : [];
     const sname = Object.fromEntries(suppliers.map((s) => [s.id, s.name]));
     const invIds = new Set(invs.map((i) => i.id));
@@ -356,7 +362,7 @@ module.exports = function projectRoutes(router, { db, config }) {
     const header = html`<nav class="crumb"><a href="/admin/projects">Development</a></nav>
       <div class="head-row"><div><h1>${p.name}</h1><ul class="pp-meta"><li>${p.ref}</li>${p.category ? html`<li>${p.category}</li>` : ''}<li><span class="pill s-reviewing">${p.status}</span></li><li>Spec v${p.current_version}</li><li>${invs.length} supplier${invs.length === 1 ? '' : 's'} invited</li>${p.asana_url ? html`<li class="pp-asana"><a href="${p.asana_url}" target="_blank" rel="noopener" title="Open the Asana project">Asana ↗</a></li>` : ''}</ul></div>
       <div class="actions">${canDelete ? html`<form method="post" action="/admin/projects/${p.id}/delete" data-confirm="Delete this project, its files, threads and quotes? This cannot be undone."><button class="btn small ghost danger">Delete project</button></form>` : ''}</div></div>
-      <nav class="dp-tabs" aria-label="Project sections">${TABS.map(([k, l]) => html`<a href="${tabHref(k)}" class="${tab === k ? 'cur' : ''}">${l}${k === 'suppliers' && invs.length ? html` <b>${invs.length}</b>` : ''}${k === 'files' && files.length ? html` <b>${files.length}</b>` : ''}${k === 'notes' && notes.length ? html` <b>${notes.length}</b>` : ''}</a>`)}</nav>
+      <nav class="dp-tabs" aria-label="Project sections">${TABS.map(([k, l]) => html`<a href="${tabHref(k)}" class="${tab === k ? 'cur' : ''}">${l}${k === 'suppliers' && invs.length ? html` <b>${invs.length}</b>` : ''}${k === 'files' && files.length ? html` <b>${files.length}</b>` : ''}${k === 'notes' && notes.length ? html` <b>${notes.length}</b>` : ''}${k === 'samples' && smps.length ? html` <b>${smps.length}</b>` : ''}</a>`)}</nav>
       ${['spec', 'files'].includes(tab) || changes.length ? versionBar(p, versions, invs, changes, sname) : ''}`;
 
     let body;
@@ -386,6 +392,32 @@ module.exports = function projectRoutes(router, { db, config }) {
           <div class="nda-row"><label class="chk"><input type="checkbox" name="nda_required" value="1" ${p.nda_required ? raw('checked') : ''}> Suppliers accept an NDA before seeing the spec</label>
             <details class="q-more" ${p.nda_text ? raw('open') : ''}><summary>Custom NDA text</summary><textarea name="nda_text" rows="4" placeholder="Leave empty for the standard confidentiality wording.">${p.nda_text || ''}</textarea></details></div></section>
           <div class="form-actions"><button class="btn" data-save>Save</button><span class="dirty-note" data-dirty-note hidden>Unsaved changes</span></div></aside></form>`;
+    } else if (tab === 'samples') {
+      // every sample for this project: where it is, what we thought of it, and its history — one place for all sample feedback
+      const S = require('../samples');
+      const dd = (x) => (x ? new Date(x).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
+      const sp = (st) => html`<span class="stp ${S.pillCls(st)}"><i></i>${st}</span>`;
+      const latest = smps[0] || null;
+      const card = (x) => {
+        const ev = smpEvents.filter((e) => e.sample_id === x.id); const ph = smpFiles.filter((f) => f.sample_id === x.id && ['photo', 'other'].includes(f.kind) && THUMB_OK.test(f.name));
+        const fails = (x.eval_checks || []).filter((c) => c.result === 'fail'); const passes = (x.eval_checks || []).filter((c) => c.result === 'pass');
+        const verdict = S.EVALUATED.includes(x.status);
+        return html`<article class="ps-card ${verdict ? `v-${x.status.toLowerCase()}` : ''}" id="${`s-${x.id}`}">
+          <div class="ps-top">${ph[0] ? html`<button type="button" class="ps-th" data-preview="${`/admin/sample-files/${ph[0].id}?inline=1`}" data-type="image" data-gallery="${`ps-${x.id}`}" aria-label="Photo"><img src="${`/admin/sample-files/${ph[0].id}?inline=1`}" alt="" loading="lazy"></button>` : html`<span class="ps-th none">${icon('package', 18)}</span>`}
+            <div class="ps-id"><a href="/admin/samples/${x.id}"><b>${x.title}</b></a><div class="sub">${x.ref}${x.stage ? ` · ${x.stage}` : ''} · ${sname[x.supplier_id] || 'Supplier'}${x.qty ? ` · ${x.qty} pcs` : ''}</div></div>
+            <div class="ps-st">${sp(x.status)}<div class="sub">${x.evaluated_at ? `evaluated ${dd(x.evaluated_at)}` : x.delivered_at ? `delivered ${dd(x.delivered_at)}` : x.shipped_at ? `shipped ${dd(x.shipped_at)}` : `requested ${dd(x.created_at)}`}</div></div></div>
+          ${verdict || x.eval_notes || fails.length ? html`<div class="ps-fb"><div class="ps-fbh"><b>Feedback</b>${x.eval_score ? html`<span class="ps-score">${x.eval_score}/10</span>` : ''}${passes.length || fails.length ? html`<span class="sub">${passes.length} OK · ${fails.length} not OK</span>` : ''}</div>
+            ${fails.length ? html`<ul class="ps-fails">${fails.map((c) => html`<li>✕ ${c.label}</li>`)}</ul>` : ''}${x.eval_notes ? html`<p class="ps-notes">${x.eval_notes}</p>` : ''}</div>` : ''}
+          ${ph.length > 1 ? html`<div class="ps-phs">${ph.slice(1, 8).map((f) => html`<button type="button" data-preview="${`/admin/sample-files/${f.id}?inline=1`}" data-type="image" data-gallery="${`ps-${x.id}`}" aria-label="Photo"><img src="${`/admin/sample-files/${f.id}?inline=1`}" alt="" loading="lazy"></button>`)}</div>` : ''}
+          ${ev.length ? html`<details class="ps-ev" ${x === latest ? raw('open') : ''}><summary>Updates <span class="sub">${ev.length}</span></summary><ol>${ev.slice(0, 12).map((e) => html`<li><time>${dd(e.at)}</time><span>${e.description}</span></li>`)}</ol>${ev.length > 12 ? html`<a class="small" href="/admin/samples/${x.id}">All ${ev.length} updates →</a>` : ''}</details>` : ''}
+        </article>`; };
+      const invited = new Set(invs.map((i) => i.supplier_id));
+      const linkBtn = (x) => html`<form method="post" action="/admin/samples/${x.id}/project" class="inline"><input type="hidden" name="project_id" value="${p.id}"><input type="hidden" name="back" value="${`/admin/projects/${p.id}?tab=samples`}"><button class="ps-lk"><b>${x.ref}</b> ${x.title}<span class="sub">${sname[x.supplier_id] || ''} · ${x.status}</span></button></form>`;
+      const sugg = unlinked.filter((x) => invited.has(x.supplier_id)); const rest = unlinked.filter((x) => !invited.has(x.supplier_id)).slice(0, 30);
+      body = html`<section class="card ps-wrap"><div class="ps-head"><div><h2 class="sec">Samples</h2><p class="sub">Every sample for ${p.name}: status, evaluation feedback and updates.</p></div>
+          <div class="ps-acts">${unlinked.length ? html`<details class="dd" data-dd><summary class="btn small ghost">Link a sample ▾</summary><div class="dd-menu ps-menu">${sugg.length ? html`<div class="dd-h">From suppliers on this project</div>${sugg.map(linkBtn)}` : ''}${rest.length ? html`<div class="dd-h">Other samples</div>${rest.map(linkBtn)}` : ''}</div></details>` : ''}<a class="btn small" href="/admin/samples/new?project=${p.id}">+ Request a sample</a></div></div>
+        ${sugg.length ? html`<div class="ps-sugg"><span>${sugg.length === 1 ? 'A sample' : `${sugg.length} samples`} from ${[...new Set(sugg.map((x) => sname[x.supplier_id]))].join(', ')} ${sugg.length === 1 ? "isn't" : "aren't"} linked to a project yet:</span>${sugg.slice(0, 4).map(linkBtn)}</div>` : ''}
+        ${smps.length ? html`<div class="ps-list">${smps.map(card)}</div>` : html`<p class="d-empty">No samples linked yet. Request one here, or link an existing sample — its feedback and updates then show on this page.</p>`}</section>`;
     } else if (tab === 'notes') {
       body = notesView(p, notes, { canDelete, me: ST.current()?.name || 'Admin' });
     } else if (tab === 'files') {

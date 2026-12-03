@@ -4396,3 +4396,37 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
 .wh-cl .wh-shp{vertical-align:middle;margin-left:4px}
 .wh-rt td.wh-nw>span.sub{display:inline}.wh-rt td.wh-nw>div.sub{display:block}
 .lb-mark{white-space:nowrap;max-width:none}
+/* samples ↔ development project */
+.smp-proj{display:inline-flex;align-items:center;gap:5px;margin-left:10px;padding:2px 10px;border-radius:99px;background:#f4f1ed;color:#3d3a36;font-size:12.5px;text-decoration:none;vertical-align:1px;border:1px solid transparent}
+.smp-proj b{font-weight:700}.smp-proj:hover{border-color:#e3b2a8;background:#fdf6f4;color:#b3412e}
+.smp-proj.add{background:none;border:1px dashed #d6d1ca;color:#8a8379;cursor:pointer;list-style:none}.smp-proj.add::-webkit-details-marker{display:none}
+.smp-link{display:inline-block;position:relative}.smp-link .dd-menu{min-width:280px;max-height:340px;overflow:auto}
+.smp-link .dd-menu button,.ps-menu button{all:unset;box-sizing:border-box;display:block;width:100%;padding:7px 12px;cursor:pointer;font-size:13px}
+.smp-link .dd-menu button:hover,.ps-menu button:hover{background:#fdf6f4}
+.smp-thr{margin-left:8px;font-size:12px;color:#8a8379}
+.ps-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}.ps-head h2{margin:0}.ps-head .sub{margin:2px 0 0}
+.ps-acts{display:flex;gap:8px;align-items:center}.ps-acts .dd{position:relative}
+.ps-menu{right:0;left:auto;min-width:320px;max-height:380px;overflow:auto}.ps-menu .dd-h{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#8a8379;padding:8px 12px 4px}
+.ps-menu .ps-lk .sub,.ps-sugg .ps-lk .sub{display:block;font-size:11.5px}
+.ps-sugg{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0 0;padding:10px 12px;border-radius:10px;background:#fff8ec;border:1px solid #f1dcb2;font-size:13px}
+.ps-sugg .ps-lk{font:inherit;font-size:12.5px;text-align:left;border:1px solid #ecd6a8;background:#fff;border-radius:8px;padding:5px 10px;cursor:pointer}.ps-sugg .ps-lk:hover{border-color:#c0614f}
+.ps-sugg .ps-lk::before{content:"+ "}
+.ps-list{display:grid;gap:12px;margin-top:16px}
+.ps-card{border:1px solid var(--line,#e6e4e1);border-radius:12px;padding:14px 16px;background:#fff;border-left-width:4px}
+.ps-card.v-approved{border-left-color:#2e9b5f}.ps-card.v-revise{border-left-color:#d9932b}.ps-card.v-rejected{border-left-color:#c0614f}
+.ps-top{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center}
+.ps-th{width:56px;height:56px;border-radius:8px;overflow:hidden;border:1px solid #ece8e3;padding:0;background:#f6f4f1;cursor:zoom-in;display:flex;align-items:center;justify-content:center;color:#a19e99}
+.ps-th img{width:100%;height:100%;object-fit:cover}.ps-th.none{cursor:default}
+.ps-id b{font-size:15px}.ps-id a{color:inherit;text-decoration:none}.ps-id a:hover b{color:#b3412e;text-decoration:underline}
+.ps-st{text-align:right}.ps-st .sub{font-size:12px;margin-top:3px}
+.ps-fb{margin:12px 0 0;padding:10px 12px;border-radius:9px;background:#faf8f5}
+.ps-fbh{display:flex;align-items:center;gap:10px;font-size:13px}.ps-score{font-weight:700;font-size:12px;background:#fff;border:1px solid #e6e2dc;border-radius:99px;padding:0 8px}
+.ps-fails{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}.ps-fails li{font-size:12px;color:#a33a2a;background:#fbeae6;border-radius:6px;padding:1px 8px}
+.ps-notes{margin:6px 0 0;font-size:13.5px;white-space:pre-line;line-height:1.5}
+.ps-phs{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}.ps-phs button{width:48px;height:48px;padding:0;border:1px solid #ece8e3;border-radius:7px;overflow:hidden;cursor:zoom-in;background:#f6f4f1}.ps-phs img{width:100%;height:100%;object-fit:cover}
+.ps-ev{margin-top:10px}.ps-ev>summary{cursor:pointer;font-size:13px;font-weight:600;color:#6b6762}
+.ps-ev ol{list-style:none;margin:8px 0 0;padding:0 0 0 2px;border-left:2px solid #ece8e3}
+.ps-ev li{display:grid;grid-template-columns:60px 1fr;gap:8px;padding:3px 0 3px 12px;font-size:13px;position:relative}
+.ps-ev li::before{content:"";position:absolute;left:-5px;top:9px;width:8px;height:8px;border-radius:50%;background:#d6d1ca}
+.ps-ev li:first-child::before{background:#c0614f}.ps-ev time{color:#8a8379;font-size:12px}
+@media (max-width:640px){.ps-top{grid-template-columns:44px 1fr}.ps-st{grid-column:1/-1;text-align:left;display:flex;gap:8px;align-items:center}}

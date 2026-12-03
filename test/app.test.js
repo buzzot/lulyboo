@@ -6562,7 +6562,7 @@ test('samples ↔ development thread: a sample for the project + supplier shows 
   assert.match(th, new RegExp(`href="/admin/samples/${old.id}">SMP-1008`)); assert.doesNotMatch(th, /SMP-1009/); assert.doesNotMatch(th, /No samples yet/);
   // the sample page links to the thread and saves the link
   const sp = (await req(base, 'GET', `/admin/samples/${old.id}`, { cookie })).text;
-  assert.match(sp, new RegExp(`href="/admin/projects/${p.id}/suppliers/${inv.id}"[^>]*>DP-1002`));
+  assert.match(sp, new RegExp(`href="/admin/projects/${p.id}\\?tab=samples"[^>]*>.*<b>DP-1002</b>`)); assert.match(sp, new RegExp(`href="/admin/projects/${p.id}/suppliers/${inv.id}"[^>]*>conversation`));
   assert.equal((await db.get('samples', old.id)).invitation_id, inv.id);
   // a new sample from the Samples page with the project chosen is linked to the thread
   const r = await req(base, 'POST', '/admin/samples', { cookie, form: { supplier_id: s.id, project_id: p.id, title: 'Revised seat', qty: '2' } });
@@ -6859,4 +6859,38 @@ test('warehouse receiving: Telegram + bell when unloading starts; Telegram, bell
   assert.equal(tg.length, 2); assert.match(tg[1].text, /⚠️ <b>NB0025 · TCLU 9707538 — unloading finished, 1 item different/);
   assert.match(tg[1].text, /14 of 15 cartons on 2 pallets/); assert.match(tg[1].text, /DNP 001: 4 of 5 \(-1\) — one carton missing/);
   assert.equal(mails.length, 1); assert.deepEqual([...mails[0].to].sort(), ['jess@lulyboo.com', 'marsel@lulyboo.com']); assert.match(mails[0].subject, /NB0025 · TCLU 9707538 unloaded — 1 item different/);
+});
+
+test('samples ↔ development project: link / unlink from the sample, link from the project, Samples tab shows feedback and updates, evaluation lands in project notes', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const sup = await db.insert('suppliers', { name: 'Raffini', email: 'r@raffini.cn', active: true });
+  const other = await db.insert('suppliers', { name: 'Other Co', email: 'o@o.cn', active: true });
+  const p = await db.insert('dev_projects', { ref: 'DP-1007', name: "Kids' Meal Set", status: 'Sourcing', current_version: 1, created_at: new Date().toISOString() });
+  const inv = await db.insert('dev_invitations', { project_id: p.id, supplier_id: sup.id, status: 'Invited' });
+  const s1 = await db.insert('samples', { ref: 'SMP-1005', title: 'Feeding set', supplier_id: sup.id, status: 'Delivered', stage: 'Prototype', created_at: new Date().toISOString() });
+  const s2 = await db.insert('samples', { ref: 'SMP-1006', title: 'Spoon', supplier_id: other.id, status: 'Requested', created_at: new Date().toISOString() });
+  // sample page: not linked → offers the projects
+  let sp = (await req(base, 'GET', `/admin/samples/${s1.id}`, { cookie })).text;
+  assert.match(sp, /\+ Link to a development project/); assert.match(sp, /name="project_id"/);
+  // project Samples tab suggests the invited supplier's sample
+  let pg = (await req(base, 'GET', `/admin/projects/${p.id}?tab=samples`, { cookie })).text;
+  assert.match(pg, /from Raffini isn&#39;t linked|from Raffini isn't linked/); assert.match(pg, /No samples linked yet/);
+  // link from the project page
+  let r = await req(base, 'POST', `/admin/samples/${s1.id}/project`, { cookie, form: { project_id: p.id, back: `/admin/projects/${p.id}?tab=samples` } });
+  assert.equal(r.status, 303); assert.equal(r.location, `/admin/projects/${p.id}?tab=samples`);
+  let s = await db.get('samples', s1.id); assert.equal(s.project_id, p.id); assert.equal(s.invitation_id, inv.id, 'the supplier thread follows');
+  assert.ok(db.tables.sample_events.some((e) => e.sample_id === s1.id && /Linked to development project DP-1007/.test(e.description)));
+  // evaluation → project note + Samples tab feedback
+  await req(base, 'POST', `/admin/samples/${s1.id}/evaluate`, { cookie, form: { result: 'Approved', eval_score: '8', eval_notes: 'Colours good, lid tight', label_0: 'Colour', r_0: 'pass', label_1: 'Smell', r_1: 'fail' } });
+  assert.ok(db.tables.dev_notes.some((n) => n.project_id === p.id && n.author === 'Samples' && /SMP-1005 Feeding set \(Prototype\) from Raffini: Approved · 8\/10/.test(n.body) && /Not OK: Smell/.test(n.body)));
+  pg = (await req(base, 'GET', `/admin/projects/${p.id}?tab=samples`, { cookie })).text;
+  assert.match(pg, /Samples <b>1<\/b>/); assert.match(pg, /8\/10/); assert.match(pg, /✕ Smell/); assert.match(pg, /Colours good, lid tight/); assert.match(pg, /Evaluation: Approved/);
+  assert.match(pg, /Other samples/, 'other unlinked samples can be linked from the menu');
+  // sample page shows the project chip; unlink through the form
+  sp = (await req(base, 'GET', `/admin/samples/${s1.id}`, { cookie })).text; assert.match(sp, /class="smp-proj"[^>]*>.*<b>DP-1007<\/b>/);
+  await req(base, 'POST', `/admin/samples/${s1.id}/update`, { cookie, form: { title: 'Feeding set', supplier_id: sup.id, project_id: '' } });
+  s = await db.get('samples', s1.id); assert.equal(s.project_id, null); assert.equal(s.invitation_id, null);
+  assert.ok(db.tables.sample_events.some((e) => e.sample_id === s1.id && /Unlinked from DP-1007/.test(e.description)));
+  assert.equal((await req(base, 'POST', `/admin/samples/${s2.id}/project`, { cookie, form: { project_id: 'nope' } })).status, 404);
 });

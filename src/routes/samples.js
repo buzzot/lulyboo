@@ -269,6 +269,7 @@ module.exports = function sampleRoutes(router, { db, config }) {
   router.get('/admin/samples/:id', G(async (req, res) => {
     const s = await load(req.params.id);
     const allSup = await db.list('suppliers', { select: 'id,name,active,country,email,contact_name', order: 'name.asc' });
+    const projects = (await db.list('dev_projects', { order: 'created_at.desc' }).catch(() => [])).filter((p) => p.id === s.project_id || !['Cancelled', 'Archived'].includes(p.status));
     const [supplier, events, files, project] = await Promise.all([db.get('suppliers', s.supplier_id), db.list('sample_events', { filters: { sample_id: s.id }, order: 'at.desc' }), db.list('sample_files', { filters: { sample_id: s.id }, order: 'created_at.asc' }), s.project_id ? db.get('dev_projects', s.project_id) : null]);
     // the supplier's conversation in the project (older samples were saved without it): link it now
     let thread = s.invitation_id ? await db.get('dev_invitations', s.invitation_id).catch(() => null) : null;
@@ -284,7 +285,9 @@ module.exports = function sampleRoutes(router, { db, config }) {
       title: `${s.ref} ${s.title}`, nav: adminNav('samples'), flash: takeFlash(req, res), wide: true, req,
       body: html`<p class="sub crumbs"><a href="/admin/samples">Samples</a> › ${s.ref}</p>
       <div class="smp-head">${files.find((f) => f.kind === 'photo' && THUMB.test(f.name)) ? html`<button type="button" class="smp-thumb" data-preview="/admin/sample-files/${files.find((f) => f.kind === 'photo' && THUMB.test(f.name)).id}?inline=1" data-type="image" data-dl="/admin/sample-files/${files.find((f) => f.kind === 'photo' && THUMB.test(f.name)).id}" aria-label="View photo"><img src="/admin/sample-files/${files.find((f) => f.kind === 'photo' && THUMB.test(f.name)).id}?inline=1" alt=""></button>` : ''}<div class="smp-title"><h1>${s.title}${s.stage ? html` <span class="tag">${s.stage}</span>` : ''}</h1>
-        <p><a href="/admin/suppliers/${s.supplier_id}">${supplier?.name || 'Supplier'}</a> <button type="button" class="ic-btn sm-edit" data-change-supplier title="Change supplier" aria-label="Change supplier">${icon('pencil', 14)}</button>${project ? html` · <a href="/admin/projects/${project.id}${thread ? `/suppliers/${thread.id}` : ''}" title="${thread ? `${project.name} — conversation with this supplier` : project.name}">${project.ref}</a>` : ''}${s.qty ? ` · ${s.qty} pcs` : ''} · requested ${shortDate(s.created_at)}</p></div>
+        <p><a href="/admin/suppliers/${s.supplier_id}">${supplier?.name || 'Supplier'}</a> <button type="button" class="ic-btn sm-edit" data-change-supplier title="Change supplier" aria-label="Change supplier">${icon('pencil', 14)}</button>${s.qty ? ` · ${s.qty} pcs` : ''} · requested ${shortDate(s.created_at)}
+          ${project ? html`<a class="smp-proj" href="/admin/projects/${project.id}?tab=samples" title="${`Development project — this sample's feedback and updates show there`}">${icon('folder', 13)}<b>${project.ref}</b> ${project.name}</a>${thread ? html`<a class="smp-thr" href="/admin/projects/${project.id}/suppliers/${thread.id}" title="${`${project.name} — conversation with ${supplier?.name || 'this supplier'}`}">conversation</a>` : ''}`
+            : projects.length ? html`<details class="dd smp-link" data-dd><summary class="smp-proj add">+ Link to a development project</summary><div class="dd-menu">${projects.slice(0, 40).map((p) => html`<form method="post" action="/admin/samples/${s.id}/project"><input type="hidden" name="project_id" value="${p.id}"><button><b>${p.ref}</b> ${p.name}</button></form>`)}</div></details>` : ''}</p></div>
         <div class="smp-actions">${statusPill(s.status)}
           ${s.status === 'Revise' ? html`<a class="btn" href="/admin/samples/new?from=${s.id}">Request revised sample</a>` : ''}
           ${!['Delivered', ...S.CLOSED, ...S.EVALUATED].includes(s.status) ? html`<form method="post" action="/admin/samples/${s.id}/status" class="inline"><input type="hidden" name="to" value="Delivered"><button class="btn ghost">Mark delivered</button></form>` : ''}
@@ -322,6 +325,7 @@ module.exports = function sampleRoutes(router, { db, config }) {
             <div class="f2">
               <label class="full"><span class="lbl">What sample</span><input name="title" required maxlength="160" value="${s.title}"></label>
               <div class="full">${supplierPicker(pickableSuppliers(allSup, s.supplier_id), s.supplier_id)}</div>
+              <label class="full"><span class="lbl">Development project <span class="muted">feedback and updates show in the project</span></span><select name="project_id"><option value="">— Not linked —</option>${projects.map((p) => html`<option value="${p.id}" ${p.id === s.project_id ? raw('selected') : ''}>${p.ref} · ${p.name}</option>`)}</select></label>
               <label><span class="lbl">Ship by</span><input type="date" name="due_ship_date" value="${dt(s.due_ship_date)}"></label>
               <label><span class="lbl">Shipped</span><input type="date" name="shipped_at" value="${dt(s.shipped_at)}"></label>
               <label><span class="lbl">Quantity</span><input type="number" name="qty" min="0" value="${s.qty ?? ''}"></label>
@@ -358,6 +362,23 @@ module.exports = function sampleRoutes(router, { db, config }) {
     }));
   }));
 
+  /** Link a sample to a development project (or unlink): the supplier's thread follows, and both sides get a line in their history. */
+  async function linkProject(s, projectId, who = 'admin') {
+    const to = projectId ? await db.get('dev_projects', projectId).catch(() => null) : null;
+    if (projectId && !to) throw new HttpError(404, 'Project not found');
+    if ((to?.id || null) === (s.project_id || null)) return to;
+    const from = s.project_id ? await db.get('dev_projects', s.project_id).catch(() => null) : null;
+    await db.update('samples', { id: s.id }, { project_id: to?.id || null, invitation_id: (to && (await threadOf(to.id, s.supplier_id))?.id) || null, updated_at: now() });
+    await log(s.id, to ? `Linked to development project ${to.ref} ${to.name}` : `Unlinked from ${from ? `${from.ref} ${from.name}` : 'the project'}`, who);
+    return to;
+  }
+  router.post('/admin/samples/:id/project', G(async (req, res) => {
+    const s = await load(req.params.id); const { fields: f } = await parseForm(req);
+    const to = await linkProject(s, String(f.project_id || '') || null);
+    const back = /^\/admin\/(samples|projects)\/[\w-]+(\?[\w=&-]*)?(#[\w-]*)?$/.test(String(f.back || '')) ? String(f.back) : `/admin/samples/${s.id}`;
+    flash(res, 'ok', to ? `${s.ref} linked to ${to.ref} ${to.name}` : `${s.ref} unlinked from the project`); res.redirect(back);
+  }));
+
   /** The supplier's thread in a development project (the invitation), if they were invited. */
   async function threadOf(projectId, supplierId) {
     if (!projectId || !supplierId) return null;
@@ -379,6 +400,7 @@ module.exports = function sampleRoutes(router, { db, config }) {
     if (patch.due_ship_date !== s.due_ship_date) { patch.late_reminded_on = null; patch.late_reminders = 0; }
     await db.update('samples', { id: s.id }, patch);
     if (newSupplier) await log(s.id, `Supplier changed to ${newSupplier.name}`, 'admin');
+    if ('project_id' in f && (f.project_id || null) !== (s.project_id || null)) await linkProject({ ...s, ...patch, supplier_id: newSupplier?.id || s.supplier_id }, f.project_id || null);
     flash(res, 'ok', newSupplier ? `Saved · supplier is now ${newSupplier.name}` : 'Saved'); res.redirect(`/admin/samples/${s.id}`);
   }));
 
@@ -439,6 +461,12 @@ module.exports = function sampleRoutes(router, { db, config }) {
     if (result) {
       await log(s.id, `Evaluation: ${result}${patch.eval_score ? ` (${patch.eval_score}/10)` : ''}`, 'admin');
       const fails = checks.filter((c) => c.result === 'fail').map((c) => c.label);
+      // the project's notes keep the feedback too (internal: score and all)
+      if (s.project_id) {
+        const sup = await db.get('suppliers', s.supplier_id).catch(() => null);
+        await db.insert('dev_notes', { project_id: s.project_id, author: 'Samples', attachments: [], created_at: now(),
+          body: `${s.ref} ${s.title}${s.stage ? ` (${s.stage})` : ''} from ${sup?.name || 'supplier'}: ${result}${patch.eval_score ? ` · ${patch.eval_score}/10` : ''}.${fails.length ? `\nNot OK: ${fails.join('; ')}.` : ''}${patch.eval_notes ? `\n${patch.eval_notes}` : ''}` }).catch(() => {});
+      }
       if (s.project_id && s.invitation_id) {
         const body = `Sample ${s.ref} (${s.stage || 'sample'}) evaluated: ${result}.${fails.length ? `\nNot OK: ${fails.join('; ')}.` : ''}${patch.eval_notes ? `\n${patch.eval_notes}` : ''}`;
         await db.insert('dev_messages', { invitation_id: s.invitation_id, direction: 'admin', author: 'Lulyboo', body, attachments: [], created_at: now() }).catch(() => {});
