@@ -53,4 +53,4 @@ function shipNames(list, sailings = {}) {
   return out;
 }
 
-module.exports = { shipName, shipNames, shipRef, fmtCont, BOX };
+module.exports = { shipName, shipNames, shipRef, fmtCont, BOX, portName };

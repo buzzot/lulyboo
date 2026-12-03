@@ -63,6 +63,7 @@ function createApp({ db, config }) {
   require('./routes/fwd-statements')(router, { db, config });
   require('./routes/inspections')(router, { db, config });
   require('./routes/finance-inspections')(router, { db, config });
+  require('./routes/finance-logistics')(router, { db, config });
   require('./routes/rates')(router, { db, config });
   require('./routes/freight')(router, { db, config });
   require('./routes/customs')(router, { db, config });

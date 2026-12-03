@@ -6894,3 +6894,42 @@ test('samples ↔ development project: link / unlink from the sample, link from 
   assert.ok(db.tables.sample_events.some((e) => e.sample_id === s1.id && /Unlinked from DP-1007/.test(e.description)));
   assert.equal((await req(base, 'POST', `/admin/samples/${s2.id}/project`, { cookie, form: { project_id: 'nope' } })).status, 404);
 });
+
+test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping orders, POs, invoices, pay with proof)', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Anna', username: 'anna', email: 'anna@books.com', role: 'accountant', password: 'temp-pass-1234' } });
+  const anna = ck(await req(base, 'POST', '/admin/profile/password', { cookie: ck(await req(base, 'POST', '/admin/login', { form: { username: 'anna', password: 'temp-pass-1234' } })), form: { password: 'anna-pass-5678', confirm: 'anna-pass-5678' } }));
+  const s = await db.insert('suppliers', { name: 'Coooko' });
+  const c = await db.insert('plan_containers', { port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'MSKU7730012', fwd: { booking_no: 'NB0028', atd: '2026-11-12' } });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '600020', sku: 'GSPP 001', product: 'Silicone plate', cartons: 120, qty: 3000, container_id: c.id });
+  await db.docs.upload('customs/a.pdf', Buffer.from('%PDF-1.4'), 'application/pdf');
+  const e = await db.insert('customs_entries', { status: 'saved', entry_no: '9T2-0091044-2', entry_date: '2026-11-27', container_id: c.id, duty: 760.1, fees: 83.5, total: 843.6,
+    files: [{ name: 'notice.xlsx', path: 'x', type: 'application/vnd.ms-excel' }, { name: '7501.pdf', path: 'customs/a.pdf', type: 'application/pdf' }], lines: [{ hts: '3924.10.4000', products: [{ po: '600020', code: 'GSPP 001', name: 'Silicone plate', qty: 3000, duty: 760.1, fees: 83.5 }] }] });
+  await db.insert('customs_entries', { status: 'pending', entry_no: 'DRAFT', total: 5 });
+  let pg = (await req(base, 'GET', '/admin/finance/duties', { cookie: anna })).text;
+  assert.match(pg, /9T2-0091044-2/); assert.doesNotMatch(pg, /DRAFT/); assert.match(pg, /PDF 7501/); assert.match(pg, /NB0028/); assert.match(pg, /GSPP 001/); assert.match(pg, /3,000/); assert.match(pg, /\$843\.60/);
+  assert.doesNotMatch(pg, /notice\.xlsx/, 'only the PDF');
+  assert.equal((await req(base, 'GET', `/admin/finance/duties/${e.id}/pdf/1`, { cookie: anna })).status, 200);
+  assert.equal((await req(base, 'GET', `/admin/finance/duties/${e.id}/pdf/0`, { cookie: anna })).status, 404);
+  const pay = async (url, cookie, amount, withProof = true) => { const fd = new FormData(); fd.append('amount', String(amount)); fd.append('date', '2026-12-01'); fd.append('ref', 'ACH 1'); fd.append('back', url.split('/').slice(0, 4).join('/'));
+    if (withProof) fd.append('proof', new Blob(['%PDF'], { type: 'application/pdf' }), 'slip.pdf'); return fetch(base + url, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' }); };
+  await pay(`/admin/finance/duties/${e.id}/pay`, anna, 843.6, false);
+  assert.equal((await db.get('customs_entries', e.id)).duty_payments, undefined, 'the accountant must attach proof');
+  assert.equal((await pay(`/admin/finance/duties/${e.id}/pay`, anna, 500)).status, 303);
+  let x = await db.get('customs_entries', e.id); assert.equal(x.duty_payments.length, 1); assert.equal(x.duty_payments[0].files[0].name, 'slip.pdf'); assert.equal(x.duty_payments[0].by, 'Anna');
+  pg = (await req(base, 'GET', '/admin/finance/duties', { cookie: anna })).text; assert.match(pg, /Part paid/); assert.match(pg, /\$343\.60 open/);
+  assert.equal((await req(base, 'GET', `/admin/finance/duties/${e.id}/proof/0/0`, { cookie: anna })).status, 200);
+  await pay(`/admin/finance/duties/${e.id}/pay`, anna, 343.6);
+  assert.match((await req(base, 'GET', '/admin/finance/duties?show=paid', { cookie: anna })).text, /✓ Paid/);
+  // freight
+  const a = await db.insert('freight_actuals', { container_id: c.id, invoice_no: 'OI-268003', invoice_date: '2026-11-14', due_date: '2026-12-14', amount: 3980, company: 'Affinity', files: [{ name: 'OI-268003.pdf', path: 'customs/a.pdf', type: 'application/pdf' }] });
+  await db.insert('plan_containers', { port: 'CNNGB', box: '20GP', status: 'shipped', fwd: { booking_no: 'NB0031', atd: '2026-12-02' } });
+  pg = (await req(base, 'GET', '/admin/finance/freight', { cookie: anna })).text;
+  assert.match(pg, /NB0028/); assert.match(pg, /OI-268003/); assert.match(pg, /\$3,980\.00/); assert.match(pg, /Silicone plate/); assert.match(pg, /Awaiting invoice <b>1<\/b>/);
+  await pay(`/admin/finance/freight/${a.id}/pay`, anna, 3980);
+  const y = await db.get('freight_actuals', a.id); assert.equal(y.paid, 3980); assert.equal(y.balance, 0); assert.equal(y.payments[0].files.length, 1);
+  assert.equal((await req(base, 'GET', `/admin/finance/freight/inv/${a.id}/0`, { cookie: anna })).status, 200);
+  assert.match((await req(base, 'GET', '/admin/finance/freight?show=paid', { cookie: anna })).text, /✓ Paid/);
+});

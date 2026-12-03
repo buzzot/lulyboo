@@ -134,7 +134,7 @@ function adminNav(active) {
   const staff = STAFF.current();
   const on = (k) => k === active;
   if (staff?.role === 'accountant') {
-    const groups = [['finance', '/admin/finance', 'Payments'], ['finance-paid', '/admin/finance?tab=paid', 'Paid'], ['finance-docs', '/admin/finance/docs', 'Documents'], ['finance-insp', '/admin/finance/inspections', 'Inspections'], ['finance-reports', '/admin/finance/reports', 'Reports']].map(([k, href, label]) => ({ label, href, active: on(k) }));
+    const groups = [['finance', '/admin/finance', 'Payments'], ['finance-paid', '/admin/finance?tab=paid', 'Paid'], ['finance-docs', '/admin/finance/docs', 'Documents'], ['finance-insp', '/admin/finance/inspections', 'Inspections'], ['finance-duties', '/admin/finance/duties', 'Duties'], ['finance-freight', '/admin/finance/freight', 'Freight'], ['finance-reports', '/admin/finance/reports', 'Reports']].map(([k, href, label]) => ({ label, href, active: on(k) }));
     return { home: '/admin/finance', label: 'Finance', groups, settings: null, items: groups, admin: true, finance: true };
   }
   if (staff?.role === 'warehouse') {
