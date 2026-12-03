@@ -23,6 +23,10 @@ function fwUnique(rows) {
   for (const f of rows.filter((x) => x.active !== false && String(x.company || x.name || '').trim())) { const k = fwCanon(f.company || f.name); if (k && !seen.has(k)) { seen.add(k); out.push({ ...f, company: String(f.company || f.name).trim() }); } }
   return out.sort((a, b) => a.company.localeCompare(b.company));
 }
+/** Gross kg of a line: as entered, else cartons (or pieces ÷ pcs/carton) × carton gross weight — the same as the PO page. */
+const kgOf = (o) => { if (Number(o.gross_kg) > 0) return Number(o.gross_kg);
+  const c = Number(o.cartons) > 0 ? Number(o.cartons) : Number(o.qty) > 0 && Number(o.units_per_carton) > 0 ? Math.ceil(Number(o.qty) / Number(o.units_per_carton)) : 0;
+  return c && Number(o.carton_gw_kg) > 0 ? Math.round(c * Number(o.carton_gw_kg) * 10) / 10 : 0; };
 const BASE = '/admin/logistics/planning';
 const BOX = {
   '20GP': { name: "20' GP", cap: 25, inner: 33.2, cols: 6, rows: 5 },
@@ -142,7 +146,7 @@ function loadPlanRoutes(router, { db, config }) {
       base: BASE, port, portName: portName(port), today: day, box: BOX, forwarders: fwNames, insp: inspGate,
       orders: here.map((o, i) => ({
         id: o.id, po: o.po, supplier: sups[o.supplier_id]?.name || 'Supplier', product: o.product || '', sku: o.sku || '', qty: Number(o.qty) || 0,
-        cartons: Number(o.cartons) || 0, kg: Number(o.gross_kg) || 0, carton: [o.carton_l_cm, o.carton_w_cm, o.carton_h_cm].every((x) => Number(x) > 0) ? [o.carton_l_cm, o.carton_w_cm, o.carton_h_cm].map(Number) : null,
+        cartons: Number(o.cartons) || 0, kg: kgOf(o), carton: [o.carton_l_cm, o.carton_w_cm, o.carton_h_cm].every((x) => Number(x) > 0) ? [o.carton_l_cm, o.carton_w_cm, o.carton_h_cm].map(Number) : null,
         cbm: o.cbm ? Number(o.cbm) : null, est: !!o.cbm_estimated, ready: o.ready_date || null, readyText: o.ready_date ? PL.short(o.ready_date) : '',
         st: PL.state(o, day), container: cIds.has(o.container_id) ? o.container_id : null, pk: pkOf(o), color: COLORS[pkeys.indexOf(pkOf(o)) % COLORS.length],
         upc: Number(o.units_per_carton) || 0, urgent: !!o.urgent, part: o.split_no || 0, root: o.split_of || o.id,
@@ -310,7 +314,7 @@ function loadPlanRoutes(router, { db, config }) {
     return {};
   }));
 
-  const lineOut = (l) => ({ id: l.id, qty: Number(l.qty) || 0, cartons: Number(l.cartons) || 0, cbm: l.cbm != null ? Number(l.cbm) : null, kg: Number(l.gross_kg) || 0, est: !!l.cbm_estimated, part: l.split_no || 0, root: l.split_of || l.id, container: l.container_id || null });
+  const lineOut = (l) => ({ id: l.id, qty: Number(l.qty) || 0, cartons: Number(l.cartons) || 0, cbm: l.cbm != null ? Number(l.cbm) : null, kg: kgOf(l), est: !!l.cbm_estimated, part: l.split_no || 0, root: l.split_of || l.id, container: l.container_id || null });
   const slim = (r) => ({ removed: r.removed, kept: r.kept.map(lineOut) });
 
   /** Split a line by quantity: it keeps `keep` cartons (pcs without carton data); the rest becomes a new part, not loaded. */
@@ -342,7 +346,10 @@ function loadPlanRoutes(router, { db, config }) {
     if (!lines.length) throw new HttpError(400, 'Load some POs into this container first');
     const sups = Object.fromEntries((await Promise.all([...new Set(lines.map((l) => l.supplier_id))].map((id) => db.get('suppliers', id).catch(() => null)))).filter(Boolean).map((x) => [x.id, x]));
     const sailing = c.sailing_id ? await db.get('sailings', c.sailing_id).catch(() => null) : null;
-    return { lines, sups, sailing, box: BOX[c.box] || BOX['40GP'] };
+    // quote requests: cartons and weight worked out from the packing when the line has only pieces
+    const full = lines.map((l) => { const kg = kgOf(l); const ct = Number(l.cartons) > 0 ? Number(l.cartons) : Number(l.qty) > 0 && Number(l.units_per_carton) > 0 ? Math.ceil(Number(l.qty) / Number(l.units_per_carton)) : null;
+      return { ...l, cartons: ct ?? l.cartons, gross_kg: kg || l.gross_kg }; });
+    return { lines: full, sups, sailing, box: BOX[c.box] || BOX['40GP'] };
   }
   const fwList = async () => (await db.list('forwarders', { order: 'company.asc' }).catch(() => [])).filter((f) => f.active !== false);
 

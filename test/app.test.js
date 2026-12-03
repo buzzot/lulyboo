@@ -7008,3 +7008,15 @@ test('split: a line with pieces only but pcs/carton known splits by whole carton
   assert.equal(S.divide({ qty: 1000, cartons: null, cbm: 2 }, 400).byCtn, false, 'no packing info → by pieces');
   assert.throws(() => S.divide({ qty: 8808, units_per_carton: 24 }, 367), /Keep between 1 and 366 cartons/);
 });
+
+test('load plan: a line without gross kg gets it from cartons × carton gross weight (as on the PO page)', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const s = await db.insert('suppliers', { name: 'Ningbo Benno Childcare' });
+  const c = await db.insert('plan_containers', { box: '40HQ', port: 'CNNGB', status: 'planned', created_at: '2026-11-01' });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '200014', product: 'Basic Baby Car Mirror', qty: 4296, units_per_carton: 24, carton_gw_kg: 8.62, cbm: 9.98, ready_date: '2026-12-07', port: 'CNNGB', container_id: c.id });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '200016', product: 'Mirror 2', qty: 100, cartons: 10, carton_gw_kg: 5, gross_kg: 61, cbm: 1, ready_date: '2026-12-07', port: 'CNNGB', container_id: c.id });
+  const pg = (await req(base, 'GET', '/admin/logistics/planning/load?port=CNNGB', { cookie })).text;
+  assert.match(pg, /&quot;po&quot;:&quot;200014&quot;[^}]*&quot;kg&quot;:1543\.0?[,}]|&quot;kg&quot;:1543[,.]/);   // 179 ctns × 8.62
+  assert.match(pg, /&quot;kg&quot;:61[,}]/, 'entered weight wins');
+});
