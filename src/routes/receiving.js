@@ -78,7 +78,8 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const open = rows.filter((x) => !x.r.delivered);
     const busy = open.filter((x) => rcOf(x)?.status === 'unloading');
     const sched = open.filter((x) => !busy.includes(x) && x.d.date && rcOf(x)?.status !== 'submitted').sort((a, b) => `${a.d.date}${a.d.time || ''}`.localeCompare(`${b.d.date}${b.d.time || ''}`));
-    const sent = rows.filter((x) => ['submitted', 'reviewed'].includes(rcOf(x)?.status)).slice(0, 8);
+    // waiting for the office only — once it's marked delivered (reviewed) it leaves the warehouse list
+    const sent = rows.filter((x) => !x.r.delivered && rcOf(x)?.status === 'submitted').slice(0, 8);
     const card = (x) => { const rc = rcOf(x); const s = rc ? RV.summary(rc) : null; const isToday = x.d.date === today;
       return html`<a class="wr-card ${isToday ? 'today' : ''} ${rc?.status || ''}" href="${`${B}/${x.r.c.id}`}">
         <div class="wr-when"><b>${isToday ? T('Today') : x.d.date === PL.addDays(today, 1) ? T('Tomorrow') : T.wk(x.d.date)}</b>${!isToday && x.d.date !== PL.addDays(today, 1) ? html`<span>${T.day(x.d.date)}</span>` : ''}${x.d.time ? html`<span>${x.d.time}</span>` : ''}</div>

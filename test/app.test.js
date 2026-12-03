@@ -6978,3 +6978,19 @@ test('Spanish is only for the Warehouse role for now', async (t) => {
   assert.doesNotMatch((await req(base, 'GET', '/admin/profile', { cookie: mia })).text, /Default language/);
   assert.doesNotMatch((await req(base, 'GET', '/admin/wh', { cookie: `${owner}; wh_lang=es` })).text, /Recepción/);
 });
+
+test('warehouse receiving list: a container marked delivered leaves the list; submitted ones wait under Sent for review', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const RV = require('../src/receiving'); const PL = require('../src/planning'); const T = PL.today();
+  const img = { name: 'a.jpg', type: 'image/jpeg', buffer: Buffer.from('x') };
+  const mk = async (no) => { const c = await db.insert('plan_containers', { name: no, port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: no, fwd: { eta: PL.addDays(T, -3), ata: PL.addDays(T, -3), arrived: true }, delivery: { date: PL.addDays(T, -1), time: '8:30am', status: 'confirmed' } });
+    const l = await db.insert('plan_orders', { po: '6', sku: 'A', product: 'Bib', cartons: 2, qty: 10, container_id: c.id });
+    let rc = await RV.start(db, { r: { c, title: no, lines: [l] }, container: [img], papers: [img], by: 'W' }); rc = await RV.addPallet(db, rc, l.id, { ctns: 2 }); await RV.submit(db, { rc, by: 'W' }); return { c, rc: await RV.forContainer(db, c.id) }; };
+  const a = await mk('TCLU9707538'); await mk('MSKU7730012');
+  let pg = (await req(base, 'GET', '/admin/wh', { cookie })).text;
+  assert.match(pg, /Sent for review/); assert.match(pg, /TCLU9707538/); assert.match(pg, /MSKU7730012/);
+  assert.equal((await req(base, 'POST', `/admin/warehouse/receipts/${a.rc.id}/delivered`, { cookie })).status, 303);
+  pg = (await req(base, 'GET', '/admin/wh', { cookie })).text;
+  assert.doesNotMatch(pg, /TCLU9707538/, 'delivered → gone from the warehouse list'); assert.match(pg, /MSKU7730012/);
+});
