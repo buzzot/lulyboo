@@ -109,7 +109,11 @@ function decorate(req, res, { secureCookies }) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(body instanceof Raw ? body.s : String(body));
   };
-  res.redirect = (location, status = 303) => { res.statusCode = status; res.setHeader('Location', location); res.end(); };
+  // photo uploads sent by app.js (progress bar) ask for the next page as JSON, so the flash message is still there when the page opens
+  res.redirect = (location, status = 303) => {
+    if (req.headers['x-upload'] === '1') return res.json({ ok: true, redirect: location });
+    res.statusCode = status; res.setHeader('Location', location); res.end();
+  };
   res.json = (obj, status = 200) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(obj)); };
   res.setCookie = (name, value, { maxAge, httpOnly = true } = {}) => {
     const parts = [`${name}=${encodeURIComponent(value)}`, 'Path=/', 'SameSite=Lax'];

@@ -6939,6 +6939,16 @@ test('project Samples tab: no courier scans, supplier name links to the company,
   assert.equal((await req(base, 'POST', `/admin/samples/${s1.id}/received-email`, { cookie, form: { to: 'bad', subject: 'x', body: 'y', back } })).status, 303); assert.equal(mails.length, 1);
 });
 
+test('photo uploads: receiving forms are marked for shrinking; an upload sent by app.js gets the next page as JSON (flash kept)', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const r = await fetch(`${base}/admin/login`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-upload': '1' }, body: 'password=pw-test', redirect: 'manual' });
+  assert.equal(r.status, 200); const j = await r.json(); assert.equal(j.ok, true); assert.match(j.redirect, /^\/admin/);
+  const r2 = await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }); assert.equal(r2.status, 303, 'a normal form post still redirects');
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src/routes/receiving.js'), 'utf8');
+  assert.equal((src.match(/enctype="multipart\/form-data"(?! data-shrink)/g) || []).length, 0, 'every receiving upload form shrinks photos');
+  const js = require('fs').readFileSync(require('path').join(__dirname, '..', 'public/app.js'), 'utf8'); assert.match(js, /shrink\(it\.file, 2016,/);
+});
+
 test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping orders, POs, invoices, pay with proof)', async (t) => {
   const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
   const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');

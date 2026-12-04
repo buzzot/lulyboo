@@ -4491,3 +4491,11 @@ a.wr-pc{cursor:zoom-in}a.wr-pc:hover{border-color:#e3b2a8;background:#fdf6f4}
 .ps-id a.ps-sup{color:#1f5fa8;font-weight:600;font-size:13.5px;text-decoration:none}.ps-id a.ps-sup:hover{text-decoration:underline;color:#174a84}
 .ps-mail{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;border:1px solid var(--line,#e6e4e1);border-radius:6px;background:#fff;color:#6b6762;cursor:pointer;font:inherit;font-size:11px}
 .ps-mail:hover{border-color:#1f5fa8;color:#1f5fa8}.ps-mail.sent{color:#2e9b5f;border-color:#cfe8da;background:#f3faf6}.ps-mail i{font-style:normal}
+
+/* photo upload sheet: shrink + progress + retry */
+.up-sheet{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:1000;width:min(440px,calc(100vw - 32px));background:#fff;border:1px solid var(--line,#e6e4e1);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:14px 16px}
+.up-sheet[hidden]{display:none}
+.up-t{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:9px}.up-t b{font-size:15px}.up-t .sub{font-size:12px;white-space:nowrap}
+.ups-bar{height:8px;border-radius:6px;background:#efedea;overflow:hidden}.ups-bar i{display:block;height:100%;width:0;background:#2e7dd1;border-radius:6px;transition:width .25s}
+.up-sheet.saving .ups-bar i{background:#2e9b5f}.up-sheet.bad .ups-bar i{background:#d0453a}.up-sheet.bad b{color:#b3352b}
+.up-acts[hidden]{display:none}.up-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.up-acts .btn{min-height:44px;padding:0 18px}
