@@ -4485,3 +4485,9 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
 .wr-pc>span{font-size:11px;font-weight:700;color:#8a8379;background:#f4f1ed;border-radius:4px;padding:0 4px}
 a.wr-pc{cursor:zoom-in}a.wr-pc:hover{border-color:#e3b2a8;background:#fdf6f4}
 .wr-arrd{background:#fff;border:1px solid var(--line,#e6e4e1);border-radius:14px;padding:14px 16px;margin-top:14px}.wr-arrd .wr-sec{margin:0 0 4px}
+
+/* project Samples tab: supplier link + "sample received" email */
+.ps-supl{display:flex;align-items:center;gap:6px;margin:2px 0 1px}
+.ps-id a.ps-sup{color:#1f5fa8;font-weight:600;font-size:13.5px;text-decoration:none}.ps-id a.ps-sup:hover{text-decoration:underline;color:#174a84}
+.ps-mail{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;border:1px solid var(--line,#e6e4e1);border-radius:6px;background:#fff;color:#6b6762;cursor:pointer;font:inherit;font-size:11px}
+.ps-mail:hover{border-color:#1f5fa8;color:#1f5fa8}.ps-mail.sent{color:#2e9b5f;border-color:#cfe8da;background:#f3faf6}.ps-mail i{font-style:normal}

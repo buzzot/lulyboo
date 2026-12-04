@@ -6911,6 +6911,34 @@ test('samples ↔ development project: link / unlink from the sample, link from 
   assert.equal((await req(base, 'POST', `/admin/samples/${s2.id}/project`, { cookie, form: { project_id: 'nope' } })).status, 404);
 });
 
+test('project Samples tab: no courier scans, supplier name links to the company, envelope drafts the "sample received" email', async (t) => {
+  const db = seedDb(); const realFetch = global.fetch; const mails = [];
+  global.fetch = async (url, opts) => { if (String(url).startsWith('https://api.resend.com')) { mails.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ id: 'm1' }), { status: 200 }); } return realFetch(url, opts); };
+  process.env.RESEND_API_KEY = 're';
+  const { server, base } = await startServer(db); t.after(() => { server.close(); global.fetch = realFetch; delete process.env.RESEND_API_KEY; });
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const sup = await db.insert('suppliers', { name: 'Raffini', email: 'r@raffini.cn', contact_name: 'Lily', active: true });
+  const p = await db.insert('dev_projects', { ref: 'DP-1008', name: 'Bath Set', status: 'Sourcing', current_version: 1, created_at: new Date().toISOString() });
+  const s1 = await db.insert('samples', { ref: 'SMP-1010', title: 'Bath cup', supplier_id: sup.id, project_id: p.id, status: 'Delivered', stage: 'Prototype', qty: 2, delivered_at: '2026-12-02T18:00:00Z', created_at: new Date().toISOString() });
+  const s2 = await db.insert('samples', { ref: 'SMP-1011', title: 'Bath toy', supplier_id: sup.id, project_id: p.id, status: 'Requested', created_at: new Date().toISOString() });
+  await db.insert('sample_events', { sample_id: s1.id, at: '2026-11-28T10:00:00Z', code: 'transit', description: 'Arrived at DHL hub Leipzig', source: 'dhl' });
+  await db.insert('sample_events', { sample_id: s1.id, at: '2026-11-27T10:00:00Z', code: 'note', description: 'Tracking DHL 123 added', source: 'supplier' });
+  await db.insert('sample_events', { sample_id: s1.id, at: '2026-11-26T10:00:00Z', code: 'note', description: 'Supplier confirmed · free sample', source: 'supplier' });
+  let pg = (await req(base, 'GET', `/admin/projects/${p.id}?tab=samples`, { cookie })).text;
+  assert.doesNotMatch(pg, /DHL hub Leipzig/); assert.doesNotMatch(pg, /Tracking DHL 123 added/); assert.match(pg, /Supplier confirmed · free sample/);
+  assert.match(pg, new RegExp(`class="ps-sup" href="/admin/suppliers/${sup.id}"`));
+  assert.match(pg, new RegExp(`data-open-dialog="ps-mail-${s1.id}"`)); assert.doesNotMatch(pg, new RegExp(`ps-mail-${s2.id}`), 'nothing to confirm before it ships');
+  assert.match(pg, /value="r@raffini.cn"/); assert.match(pg, /value="marsel@lulyboo.com"/); assert.match(pg, /Sample received — SMP-1010 Bath cup/);
+  assert.match(pg, /Hello Lily,/); assert.match(pg, /received your sample Bath cup \(Prototype, 2 pcs\) for Bath Set on December 2, 2026/);
+  const back = `/admin/projects/${p.id}?tab=samples#s-${s1.id}`;
+  const r = await req(base, 'POST', `/admin/samples/${s1.id}/received-email`, { cookie, form: { to: 'r@raffini.cn', cc: 'marsel@lulyboo.com', subject: 'Sample received — SMP-1010 Bath cup', body: 'Hello Lily, received.', back } });
+  assert.equal(r.status, 303); assert.equal(r.location, back);
+  assert.equal(mails.length, 1); assert.deepEqual(mails[0].to, ['r@raffini.cn']); assert.deepEqual(mails[0].cc, ['marsel@lulyboo.com']);
+  assert.ok(db.tables.sample_events.some((e) => e.sample_id === s1.id && e.code === 'received_mail'));
+  pg = (await req(base, 'GET', `/admin/projects/${p.id}?tab=samples`, { cookie })).text; assert.match(pg, /class="ps-mail sent"/);
+  assert.equal((await req(base, 'POST', `/admin/samples/${s1.id}/received-email`, { cookie, form: { to: 'bad', subject: 'x', body: 'y', back } })).status, 303); assert.equal(mails.length, 1);
+});
+
 test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping orders, POs, invoices, pay with proof)', async (t) => {
   const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
   const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');

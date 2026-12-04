@@ -342,7 +342,7 @@ module.exports = function projectRoutes(router, { db, config }) {
     const [invs, files, versions, miles, suppliers, allQuotes, msgs] = await Promise.all([
       db.list('dev_invitations', { filters: { project_id: p.id }, order: 'created_at.asc' }), db.list('dev_files', { filters: { project_id: p.id }, order: 'created_at.asc' }),
       db.list('dev_spec_versions', { filters: { project_id: p.id }, order: 'version.desc' }), db.list('dev_milestones', { filters: { project_id: p.id }, order: 'sort.asc,due_date.asc' }),
-      db.list('suppliers', { select: 'id,name,country,email,active', order: 'name.asc' }), db.list('dev_quotes', { order: 'revision.desc' }), db.list('dev_messages', { order: 'created_at.desc' }),
+      db.list('suppliers', { select: 'id,name,country,email,active,contact_name', order: 'name.asc' }), db.list('dev_quotes', { order: 'revision.desc' }), db.list('dev_messages', { order: 'created_at.desc' }),
     ]);
     const cats = await db.list('categories', { order: 'sort.asc,name.asc' }); const cat = cats.find((c) => c.id === p.category_id) || null;
     const notes = await loadNotes(p);
@@ -398,18 +398,41 @@ module.exports = function projectRoutes(router, { db, config }) {
       const dd = (x) => (x ? new Date(x).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '');
       const sp = (st) => html`<span class="stp ${S.pillCls(st)}"><i></i>${st}</span>`;
       const latest = smps[0] || null;
+      // development view: what happened to the sample, not the courier's scans
+      const SHIP_SRC = ['dhl', 'fedex', 'ups', 'email', 'other'];
+      const isShipEv = (e) => SHIP_SRC.includes(e.source) || /^Tracking\b/.test(e.description || '');
+      // the "we received your sample" email: who gets it, and the draft
+      const supById = Object.fromEntries(suppliers.map((y) => [y.id, y]));
+      const rcpt = {}; for (const sid of new Set(smps.map((x) => x.supplier_id))) rcpt[sid] = supById[sid] ? await P.supplierRecipients(db, supById[sid]).catch(() => []) : [];
+      const me = ST.current()?.name || 'Lulyboo team';
+      const MAILABLE = (x) => !['Requested', 'Confirmed', 'Cancelled'].includes(x.status);
+      const mailSent = (x) => smpEvents.find((e) => e.sample_id === x.id && e.code === 'received_mail');
+      const rcvDraft = (x) => { const sup = supById[x.supplier_id] || {}; const got = x.delivered_at || x.evaluated_at;
+        const what = [x.stage, x.qty ? `${x.qty} pcs` : ''].filter(Boolean).join(', ');
+        return { subject: `Sample received — ${x.ref} ${x.title}`,
+          body: `Hello ${sup.contact_name || sup.name || ''},\n\nThis is to confirm that we have received your sample ${x.title}${what ? ` (${what})` : ''} for ${p.name}${got ? ` on ${new Date(got).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}` : ''}. Our reference: ${x.ref}.\n\n${S.EVALUATED.includes(x.status) ? 'Our evaluation result is available in the supplier portal.' : 'Our team is evaluating it now, and we will send you our feedback once the review is complete.'}\n\nThank you,\n${me}\nLulyboo` }; };
+      const mailDlg = (x) => { const m = rcvDraft(x); const id = `ps-mail-${x.id}`; const to = rcpt[x.supplier_id] || [];
+        return html`<dialog id="${id}" class="rp-modal wh-dlg" aria-labelledby="${`${id}-t`}"><form method="post" action="/admin/samples/${x.id}/received-email" data-busy><input type="hidden" name="back" value="${`/admin/projects/${p.id}?tab=samples#s-${x.id}`}">
+          <div class="rp-top"><h2 id="${`${id}-t`}">Confirm sample received · ${x.ref}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
+          <div class="wh-g2"><label>To <input name="to" value="${to.join(', ')}" placeholder="supplier@…" required></label><label>Cc <input name="cc" value="marsel@lulyboo.com"></label></div>
+          ${to.length ? '' : html`<p class="sub warn-text">No email on file for ${sname[x.supplier_id] || 'this supplier'} — type it, or add it on the supplier page.</p>`}
+          <label>Subject <input name="subject" value="${m.subject}" required></label><label>Message <textarea name="body" rows="10" required>${m.body}</textarea></label>
+          <div class="rp-acts"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn">Send</button></div></form></dialog>`; };
+      const mailBtn = (x) => { if (!MAILABLE(x)) return ''; const sent = mailSent(x);
+        return html`<button type="button" class="${`ps-mail ${sent ? 'sent' : ''}`}" data-open-dialog="${`ps-mail-${x.id}`}" title="${sent ? `Receipt confirmation sent ${dd(sent.at)} — send again` : 'Email the supplier: sample received'}" aria-label="Email the supplier: sample received">${icon('mail', 14)}${sent ? html`<i>${dd(sent.at)}</i>` : ''}</button>`; };
       const card = (x) => {
-        const ev = smpEvents.filter((e) => e.sample_id === x.id); const ph = smpFiles.filter((f) => f.sample_id === x.id && ['photo', 'other'].includes(f.kind) && THUMB_OK.test(f.name));
+        const ev = smpEvents.filter((e) => e.sample_id === x.id && !isShipEv(e)); const ph = smpFiles.filter((f) => f.sample_id === x.id && ['photo', 'other'].includes(f.kind) && THUMB_OK.test(f.name));
         const fails = (x.eval_checks || []).filter((c) => c.result === 'fail'); const passes = (x.eval_checks || []).filter((c) => c.result === 'pass');
         const verdict = S.EVALUATED.includes(x.status);
         return html`<article class="ps-card ${verdict ? `v-${x.status.toLowerCase()}` : ''}" id="${`s-${x.id}`}">
           <div class="ps-top">${ph[0] ? html`<button type="button" class="ps-th" data-preview="${`/admin/sample-files/${ph[0].id}?inline=1`}" data-type="image" data-gallery="${`ps-${x.id}`}" aria-label="Photo"><img src="${`/admin/sample-files/${ph[0].id}?inline=1`}" alt="" loading="lazy"></button>` : html`<span class="ps-th none">${icon('package', 18)}</span>`}
-            <div class="ps-id"><a href="/admin/samples/${x.id}"><b>${x.title}</b></a><div class="sub">${x.ref}${x.stage ? ` · ${x.stage}` : ''} · ${sname[x.supplier_id] || 'Supplier'}${x.qty ? ` · ${x.qty} pcs` : ''}</div></div>
+            <div class="ps-id"><a href="/admin/samples/${x.id}"><b>${x.title}</b></a><div class="ps-supl"><a class="ps-sup" href="/admin/suppliers/${x.supplier_id}" title="Open supplier">${sname[x.supplier_id] || 'Supplier'}</a>${mailBtn(x)}</div><div class="sub">${x.ref}${x.stage ? ` · ${x.stage}` : ''}${x.qty ? ` · ${x.qty} pcs` : ''}</div></div>
             <div class="ps-st">${sp(x.status)}<div class="sub">${x.evaluated_at ? `evaluated ${dd(x.evaluated_at)}` : x.delivered_at ? `delivered ${dd(x.delivered_at)}` : x.shipped_at ? `shipped ${dd(x.shipped_at)}` : `requested ${dd(x.created_at)}`}</div></div></div>
           ${verdict || x.eval_notes || fails.length ? html`<div class="ps-fb"><div class="ps-fbh"><b>Feedback</b>${x.eval_score ? html`<span class="ps-score">${x.eval_score}/10</span>` : ''}${passes.length || fails.length ? html`<span class="sub">${passes.length} OK · ${fails.length} not OK</span>` : ''}</div>
             ${fails.length ? html`<ul class="ps-fails">${fails.map((c) => html`<li>✕ ${c.label}</li>`)}</ul>` : ''}${x.eval_notes ? html`<p class="ps-notes">${x.eval_notes}</p>` : ''}</div>` : ''}
           ${ph.length > 1 ? html`<div class="ps-phs">${ph.slice(1, 8).map((f) => html`<button type="button" data-preview="${`/admin/sample-files/${f.id}?inline=1`}" data-type="image" data-gallery="${`ps-${x.id}`}" aria-label="Photo"><img src="${`/admin/sample-files/${f.id}?inline=1`}" alt="" loading="lazy"></button>`)}</div>` : ''}
           ${ev.length ? html`<details class="ps-ev" ${x === latest ? raw('open') : ''}><summary>Updates <span class="sub">${ev.length}</span></summary><ol>${ev.slice(0, 12).map((e) => html`<li><time>${dd(e.at)}</time><span>${e.description}</span></li>`)}</ol>${ev.length > 12 ? html`<a class="small" href="/admin/samples/${x.id}">All ${ev.length} updates →</a>` : ''}</details>` : ''}
+          ${MAILABLE(x) ? mailDlg(x) : ''}
         </article>`; };
       const invited = new Set(invs.map((i) => i.supplier_id));
       const linkBtn = (x) => html`<form method="post" action="/admin/samples/${x.id}/project" class="inline"><input type="hidden" name="project_id" value="${p.id}"><input type="hidden" name="back" value="${`/admin/projects/${p.id}?tab=samples`}"><button class="ps-lk"><b>${x.ref}</b> ${x.title}<span class="sub">${sname[x.supplier_id] || ''} · ${x.status}</span></button></form>`;

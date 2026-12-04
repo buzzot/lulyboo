@@ -379,6 +379,21 @@ module.exports = function sampleRoutes(router, { db, config }) {
     flash(res, 'ok', to ? `${s.ref} linked to ${to.ref} ${to.name}` : `${s.ref} unlinked from the project`); res.redirect(back);
   }));
 
+  /** "We received your sample": the email drafted on the project's Samples tab (English, cc marsel@). */
+  router.post('/admin/samples/:id/received-email', G(async (req, res) => {
+    const s = await load(req.params.id); const { fields: f } = await parseForm(req, { limitBytes: 200000 });
+    const back = /^\/admin\/(samples|projects)\/[\w-]+(\?[\w=&-]*)?(#[\w-]*)?$/.test(String(f.back || '')) ? String(f.back) : `/admin/samples/${s.id}`;
+    const list = (v) => [...new Set(String(v || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+    const to = list(f.to); const cc = list(f.cc).filter((e) => !to.includes(e));
+    const bad = [...to, ...cc].find((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
+    const subject = String(f.subject || '').trim().slice(0, 300); const body = String(f.body || '').trim().slice(0, 10000);
+    if (bad || !to.length || !subject || !body) { flash(res, 'warn', bad ? `Check this email address: ${bad}` : !to.length ? "Add the supplier's email" : 'Subject and message are required'); return res.redirect(back); }
+    try { await require('../email').sendEmail(config, { to, cc, subject, text: body }); }
+    catch (e) { flash(res, 'warn', `Not sent: ${e.message}`); return res.redirect(back); }
+    await log(s.id, `Receipt confirmation emailed to ${to.join(', ')}`, 'admin', 'received_mail');
+    flash(res, 'ok', `${s.ref}: receipt confirmation sent to ${to.join(', ')}`); res.redirect(back);
+  }));
+
   /** The supplier's thread in a development project (the invitation), if they were invited. */
   async function threadOf(projectId, supplierId) {
     if (!projectId || !supplierId) return null;
