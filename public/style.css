@@ -4479,3 +4479,9 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
 .wr-lang a.on{background:#2b2926;color:#fff}.wr-lang a:not(.on):hover{color:#b3412e}
 @media (max-width:640px){.wr-lang a{padding:7px 13px;font-size:13px}}
 .sd-ic.ph{background:#eef6f0;color:#1d7a43;border:1px dashed #9fd1b2;font-weight:400;font-size:20px}.sd-ic.ph:hover{background:#e1f1e7}
+/* receiving, done: pallet chips with photos + arrival photos */
+.wr-pchips{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.wr-pc{display:inline-flex;align-items:center;gap:5px;font-size:13px;border:1px solid var(--line,#e6e4e1);border-radius:8px;padding:3px 8px;background:#fff;color:inherit;text-decoration:none}
+.wr-pc>span{font-size:11px;font-weight:700;color:#8a8379;background:#f4f1ed;border-radius:4px;padding:0 4px}
+a.wr-pc{cursor:zoom-in}a.wr-pc:hover{border-color:#e3b2a8;background:#fdf6f4}
+.wr-arrd{background:#fff;border:1px solid var(--line,#e6e4e1);border-radius:14px;padding:14px 16px;margin-top:14px}.wr-arrd .wr-sec{margin:0 0 4px}

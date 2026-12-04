@@ -127,7 +127,9 @@ module.exports = function receivingRoutes(router, { db, config }) {
     if (rc.status !== 'unloading') {
       return wpage(req, res, { title: 'Received', back: B, body: html`${head}
         <div class="wr-done ${s.diffs.length ? 'diff' : ''}"><b>${rc.status === 'reviewed' ? T('Done — reviewed') : T('Submitted')}</b><span>${T('{got} of {exp} cartons', { got: fmtN(s.got), exp: fmtN(s.expected) })} · ${T.n(s.pallets, 'pallet')} · ${s.diffs.length ? T('{n} different', { n: T.n(s.diffs.length, 'item') }) : T('all match')}</span><span class="sub">${T.day(rc.submitted_at)} · ${rc.submitted_by || ''}</span></div>
-        ${lineList(rc, s, x.r.c.id, false, T)}` });
+        ${lineList(rc, s, x.r.c.id, false, T)}
+        <section class="wr-arrd"><h2 class="wr-sec">${T('Arrival photos')}</h2>${arrPhotos(rc, req, { back: `${B}/${x.r.c.id}` })}</section>
+        ${L.allowed(req) ? '' : html`<a class="wr-alt" href="${`/admin/warehouse/receipts/${rc.id}`}">Full receiving count — history, report →</a>`}` });
     }
     wpage(req, res, { title: 'Unloading', back: B, wide: true, body: html`${head}
       ${steps(T, 1)}
@@ -145,7 +147,9 @@ module.exports = function receivingRoutes(router, { db, config }) {
       const inner = html`<div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="sub">PO ${l.po}</span></div>
         <div class="wr-it-n"><b>${fmtN(l.got)}</b><span>/ ${fmtN(l.expected)}</span></div>
         <div class="wr-it-p"><span class="wr-prog sm ${st}"><span style="${`width:${pct}%`}"></span></span><span class="sub">${T.n(np, 'pallet')}${(l.pallets || []).some((p) => p.loose) ? ` + ${T('loose')}` : ''}${!live && l.diff ? html` · <b class="${l.diff > 0 ? 'wr-over' : 'wr-short'}">${l.diff > 0 ? '+' : ''}${l.diff}</b>` : ''}</span></div>`;
-      return live ? html`<a class="wr-it ${st}" href="${`${B}/${cid}/item/${l.id}`}">${inner}<span class="wr-chev" aria-hidden="true">›</span></a>` : html`<div class="wr-it ${st}">${inner}</div>`;
+      // done: the pallets with their photos (tap a photo → popup with pallet no., cartons and time)
+      const pals = !live && (l.pallets || []).length ? html`<div class="wr-pchips">${(l.pallets || []).map((p) => p.photo ? html`<a class="wr-pc" href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" data-preview="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" data-type="image" data-gallery="${`pal-${l.id}`}"${palCap(p, T)}><span>${p.loose ? 'L' : `#${p.n}`}</span><b>${fmtN(p.ctns)}</b> 📷</a>` : html`<span class="wr-pc"><span>${p.loose ? 'L' : `#${p.n}`}</span><b>${fmtN(p.ctns)}</b></span>`)}</div>` : '';
+      return live ? html`<a class="wr-it ${st}" href="${`${B}/${cid}/item/${l.id}`}">${inner}<span class="wr-chev" aria-hidden="true">›</span></a>` : html`<div class="wr-it ${st}">${inner}${pals}</div>`;
     })}</div>`;
   }
 
