@@ -3504,20 +3504,22 @@
 
 // Shipping documents: an empty document box takes a file — drop it on the box or click to choose (PDF / Excel / Word).
 (function () {
-  var OK = /\.(pdf|xlsx?|csv|docx?)$/i;
-  function send(box, file) {
-    if (!file) return;
-    if (!OK.test(file.name)) { box.classList.add('bad'); box.title = 'Documents only — PDF, Excel or Word'; setTimeout(function () { box.classList.remove('bad'); }, 1600); return; }
-    var fd = new FormData(); fd.append('file', file, file.name); fd.append('kind', box.getAttribute('data-kind')); fd.append('back', box.getAttribute('data-back') || location.pathname + location.search);
+  var OK = /\.(pdf|xlsx?|csv|docx?)$/i, IMG = /\.(jpe?g|png|webp|heic|heif|gif)$/i;
+  function send(box, files) {
+    var photos = box.hasAttribute('data-sd-photos');
+    files = [].filter.call(files || [], function (f) { return photos ? (/^image\//.test(f.type) || IMG.test(f.name)) : OK.test(f.name); });
+    if (!photos) files = files.slice(0, 1);
+    if (!files.length) { box.classList.add('bad'); box.title = photos ? 'Photos only — JPG, PNG or HEIC' : 'Documents only — PDF, Excel or Word'; setTimeout(function () { box.classList.remove('bad'); }, 1600); return; }
+    var fd = new FormData(); files.forEach(function (f, i) { fd.append('file', f, f.name || ('photo-' + (i + 1) + '.jpg')); }); fd.append('kind', box.getAttribute('data-kind')); fd.append('back', box.getAttribute('data-back') || location.pathname + location.search);
     box.classList.add('busy');
     fetch(box.getAttribute('data-sd-drop'), { method: 'POST', body: fd, credentials: 'same-origin' })
       .then(function (r) { if (!r.ok) throw new Error('Upload failed (' + r.status + ')'); location.reload(); })
       .catch(function (e) { box.classList.remove('busy'); box.classList.add('bad'); box.title = e.message; });
   }
-  document.addEventListener('change', function (e) { var i = e.target, box = i.closest && i.closest('[data-sd-drop]'); if (box && i.files && i.files[0]) send(box, i.files[0]); });
+  document.addEventListener('change', function (e) { var i = e.target, box = i.closest && i.closest('[data-sd-drop]'); if (box && i.files && i.files.length) send(box, i.files); });
   ['dragenter', 'dragover'].forEach(function (ev) { document.addEventListener(ev, function (e) { var box = e.target.closest && e.target.closest('[data-sd-drop]'); if (!box) return; e.preventDefault(); box.classList.add('over'); }); });
   document.addEventListener('dragleave', function (e) { var box = e.target.closest && e.target.closest('[data-sd-drop]'); if (box && !box.contains(e.relatedTarget)) box.classList.remove('over'); });
-  document.addEventListener('drop', function (e) { var box = e.target.closest && e.target.closest('[data-sd-drop]'); if (!box) return; e.preventDefault(); box.classList.remove('over'); send(box, e.dataTransfer.files[0]); });
+  document.addEventListener('drop', function (e) { var box = e.target.closest && e.target.closest('[data-sd-drop]'); if (!box) return; e.preventDefault(); box.classList.remove('over'); send(box, e.dataTransfer.files); });
 })();
 
 // Users: email optional for no-email roles; "Generate" makes an easy-to-type temporary password (word-word-word-00).

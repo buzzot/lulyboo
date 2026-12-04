@@ -6418,7 +6418,7 @@ test('PO lines: SKU first (from the line, else the product list), product name u
   assert.match(pg, /data-popcard>Head support pillow/); assert.match(pg, /<div class="or-pname">no SKU<\/div>/);
 });
 
-test('shipping documents: empty document boxes are upload targets (kind set), photos box and filled boxes are not', async (t) => {
+test('shipping documents: empty document boxes are upload targets (kind set), the photos box takes several photos, filled boxes are not', async (t) => {
   const db = seedDb();
   const { server, base } = await startServer(db);
   t.after(() => server.close());
@@ -6431,7 +6431,7 @@ test('shipping documents: empty document boxes are upload targets (kind set), ph
   const url = `/admin/orders/view?supplier=${s.id}&po=200016`;
   let pg = (await req(base, 'GET', url, { cookie })).text;
   assert.match(pg, /data-sd-drop="\/admin\/orders\/shipping\/[^"]+\/upload" data-kind="Invoice"/);
-  assert.match(pg, /data-kind="Packing list"/); assert.doesNotMatch(pg, /data-sd-drop[^>]+data-kind="Loading photos"/);
+  assert.match(pg, /data-kind="Packing list"/); assert.match(pg, /data-kind="Loading photos"[^>]*data-sd-photos/); assert.match(pg, /accept="image\/\*,\.heic" multiple hidden aria-label="Add loading photos"/);
   // what the box posts: one file + its kind
   const fd = new FormData(); fd.append('file', new Blob([Buffer.from('%PDF-1.4')], { type: 'application/pdf' }), 'CI-200016.pdf'); fd.append('kind', 'Invoice'); fd.append('back', url);
   const r = await fetch(`${base}/admin/orders/shipping/${sc.id}/upload`, { method: 'POST', body: fd, headers: { cookie }, redirect: 'manual' });
@@ -6439,6 +6439,11 @@ test('shipping documents: empty document boxes are upload targets (kind set), ph
   assert.equal((await db.list('plan_files')).find((f) => f.name === 'CI-200016.pdf').kind, 'Invoice');
   pg = (await req(base, 'GET', url, { cookie })).text;
   assert.doesNotMatch(pg, /data-sd-drop[^>]+data-kind="Invoice"/); assert.match(pg, /data-kind="Packing list"/);
+  // loading photos: several at once
+  const fp = new FormData(); for (const n of ['load-1.jpg', 'load-2.jpg']) fp.append('file', new Blob([Buffer.from('jpg')], { type: 'image/jpeg' }), n); fp.append('kind', 'Loading photos'); fp.append('back', url);
+  assert.equal((await fetch(`${base}/admin/orders/shipping/${sc.id}/upload`, { method: 'POST', body: fp, headers: { cookie }, redirect: 'manual' })).status, 303);
+  assert.deepEqual((await db.list('plan_files')).filter((f) => f.kind === 'Loading photos').map((f) => f.name).sort(), ['load-1.jpg', 'load-2.jpg']);
+  pg = (await req(base, 'GET', url, { cookie })).text; assert.match(pg, /data-kind="Loading photos"[^>]*data-sd-photos[^>]*title="[^"]*2 so far/, 'more photos can be added'); assert.match(pg, /load-1\.jpg/);
 });
 
 test('shipping documents: one file for CI + PL — detected by name, linked by hand, unlinked without deleting; other pairs via `also`', async (t) => {
