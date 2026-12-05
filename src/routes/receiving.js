@@ -40,7 +40,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
       body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back || L.allowed(req) ? html`<div class="wr-top">${back ? html`<a class="wr-back" href="${back}"><span aria-hidden="true">‹</span> ${T('Back')}</a>` : html`<span></span>`}${L.allowed(req) ? langSw(req, T) : ''}</div>` : ''}${body}</div>` })); };
   const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
   const stamp = (v) => (v ? new Date(v).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/, (\d{4}),/, ', $1 ·') : '');
-  const palCap = (p, T = EN, l = null) => raw(`${l ? html` data-cap-top="${l.sku || l.name}"` : ''} data-cap="${html`${p.loose ? T('Loose') : `${T.lang === 'es' ? 'Tarima' : 'Pallet'} #${p.n}`} · ${T.n(p.ctns, 'carton')}`}" data-cap-sub="${html`${stamp(p.at)}`}"`);
+  const palCap = (p, T = EN, l = null) => raw(` data-cap="${html`${l ? `${l.sku || l.name} · ` : ''}${p.loose ? T('Loose') : `${T.lang === 'es' ? 'Tarima' : 'Pallet'} #${p.n}`} · ${T.n(p.ctns, 'carton')}`}" data-cap-sub="${html`${stamp(p.at)}`}"`);
   const expSeal = (c) => String(c.fwd?.seal_no || c.seal_no || '').trim();
 
   router.get(`${B}/lang`, G(async (req, res) => {
