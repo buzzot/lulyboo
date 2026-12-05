@@ -243,12 +243,17 @@ module.exports = function outboundRoutes(router, { db, config }) {
     try { orders = await OB.extract({ text, file: file && !/^text\/|csv/.test(file.type || '') ? file : null }); }
     catch (e) { flash(res, 'warn', `Couldn't read it: ${e.message}`); return res.redirect(O); }
     if (!orders.length) { flash(res, 'warn', 'No orders found in that.'); return res.redirect(O); }
-    const made = []; const upd = []; const skip = [];
+    const made = []; const upd = []; const skip = []; const bad = [];
     for (const x of orders) {
       try { const r = await OB.create(db, x, x.lines || [], by(req)); (r.dup ? skip : r.updated ? upd : made).push(r.order); }
-      catch (e) { if (OB.isMissing(e)) throw new HttpError(400, 'Run supabase/outbound.sql in Supabase first'); skip.push({ po_no: x.po_no, err: e.message }); }
+      catch (e) { if (OB.isMissing(e)) throw new HttpError(400, 'Run supabase/outbound.sql in Supabase first'); console.error('Outbound import failed:', x.so_no, x.po_no, e.message); bad.push(`${x.so_no || x.po_no || 'order'}: ${e.message}`); }
     }
-    flash(res, made.length || upd.length ? 'ok' : 'warn', [made.length ? `${made.length} order${made.length > 1 ? 's' : ''} added` : '', upd.length ? `${upd.length} updated` : '', skip.length ? `${skip.length} skipped (already being shipped)` : ''].filter(Boolean).join(' · ') + ' — check the pick-up and routing plan.');
+    // say which order and why — never a vague "skipped"
+    const who = (o) => o.so_no || (o.po_no ? `PO ${o.po_no}` : o.customer || 'order');
+    flash(res, bad.length || (!made.length && !upd.length) ? 'warn' : 'ok', [
+      made.length ? `Added ${made.map(who).join(', ')}` : '', upd.length ? `Updated ${upd.map(who).join(', ')}` : '',
+      skip.length ? `Not changed — the warehouse already started: ${skip.map(who).join(', ')}` : '', bad.length ? `Couldn't add ${bad.join('; ')}` : '',
+    ].filter(Boolean).join(' · ') + (made.length || upd.length ? ' — check the pick-up and routing plan.' : ''));
     res.redirect(made.length + upd.length === 1 ? `${O}/${(made[0] || upd[0]).id}` : O);
   }));
   router.post(`${O}/new`, G(async (req, res) => {
