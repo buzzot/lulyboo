@@ -234,13 +234,14 @@ async function ship(db, o, { truck = [], papers = [], trailer = '', seal = '', n
   return done;
 }
 /** All pallets wrapped and labelled, standing at a spot in the warehouse (optional) — ready for the driver. Also used to change the spot. */
-async function markReady(db, o, { spot = '', by = '', config = null }) {
+async function markReady(db, o, { spot = '', photos = [], by = '', config = null }) {
   if (o.status === 'shipped' || o.status === 'loading') throw new Error(o.status === 'shipped' ? 'Already shipped' : 'Already loading');
   const sm = summary(o); if (!sm.pallets) throw new Error('Build the pallets first');
   if (sm.left > 0) throw new Error(`${sm.left} cartons are not on a pallet yet`);
   const sp = String(spot || '').trim().replace(/\s+/g, ' ').slice(0, 40) || null;
   const again = o.status === 'ready';
-  const patch = { status: 'ready', spot: sp, ...(again ? {} : { ready_at: now(), ready_by: by }), log: log(o, by, again ? `Moved to ${sp || 'no spot'}` : `Ready — ${sm.pallets} pallets${sp ? ` at ${sp}` : ''}`), updated_at: now() };
+  const ph = await store(db, o.id, photos, 'staged');
+  const patch = { status: 'ready', spot: sp, ...(ph.length ? { load: { ...(o.load || {}), staged: [...(o.load?.staged || []), ...ph] } } : {}), ...(again ? {} : { ready_at: now(), ready_by: by }), log: log(o, by, again ? (sp !== o.spot ? `Moved to ${sp || 'no spot'}` : `Added ${ph.length} photo${ph.length === 1 ? '' : 's'} of the pallets`) : `Ready — ${sm.pallets} pallets${sp ? ` at ${sp}` : ''}`), updated_at: now() };
   await db.update(T_, { id: o.id }, patch);
   const next = { ...o, ...patch };
   if (!again) await announce(db, config, next, 'ready').catch((e) => console.error('Outbound ready notice failed:', e.message));

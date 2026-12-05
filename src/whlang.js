@@ -69,6 +69,8 @@ const ES = {
   'Labels not printed yet': 'Etiquetas aún no impresas', 'Labels printed': 'Etiquetas impresas', 'Labels not printed yet — our 4×6 labels as a backup': 'Etiquetas aún no impresas — nuestras etiquetas 4×6 de respaldo',
   'Labels not printed yet — ask the office before you start': 'Etiquetas aún no impresas — pregunte a la oficina antes de empezar',
   'Carton labels on': 'Etiquetas en las cajas', 'Pallet label on (2 sides)': 'Etiqueta de tarima puesta (2 lados)', 'Already loading': 'Ya se está cargando',
+  '{n} pallets, wrapped and labelled.': '{n} tarimas, emplayadas y etiquetadas.', 'Where are the pallets? (optional)': '¿Dónde están las tarimas? (opcional)',
+  'Photo of the pallets': 'Foto de las tarimas', 'optional — all pallets together': 'opcional — todas las tarimas juntas',
   'Shipping': 'Envíos', 'No date': 'Sin fecha', 'Pallet labels (4×6) to print': 'Etiquetas de tarima (4×6) para imprimir', 'Labels': 'Etiquetas', 'Order': 'Pedido',
   'pick-up': 'recogida', 'Load': 'Carga', 'Routing plan vs built': 'Plan de ruta vs armado', 'of {n} pallets': 'de {n} tarimas', 'of {n} lb': 'de {n} lb',
   'Different from the routing — tell the office before the truck leaves:': 'Diferente al plan de ruta — avise a la oficina antes de que salga el camión:',

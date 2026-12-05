@@ -67,6 +67,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const lab = o.labels_at ? 'ok' : '';
     return html`<span class="wr-docs">${link ? html`<a class="${`wr-doc ${lab}`}" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener" title="${o.labels_at ? T('Labels printed') : T('Labels not printed yet — our 4×6 labels as a backup')}">${o.labels_at ? '✓ ' : ''}${T('Labels')}</a>` : html`<span class="${`wr-doc ${lab}`}">${o.labels_at ? '✓ ' : ''}${T('Labels')}</span>`}<span class="wr-doc ${s.pallets ? 'ok' : ''}">${s.pallets ? '✓ ' : ''}${T('Photos')}</span><span class="wr-doc ${(o.load?.papers || []).length ? 'ok' : ''}">${(o.load?.papers || []).length ? '✓ ' : ''}BOL</span></span>`; };
   const head = (o, T) => html`<div class="wr-chead"><div>${o.customer ? html`<span class="sh-cust">${o.customer}</span>` : ''}<h1>${o.po_no ? `PO ${o.po_no}` : o.so_no || T('Order')}</h1><div class="sub">${[o.so_no && o.po_no ? `SO ${o.so_no}` : '', `${T('pick-up')} ${when(o, T)}${o.pickup_time ? ` ${o.pickup_time}` : ''}`, o.load_no ? `${T('Load')} ${o.load_no}` : ''].filter(Boolean).join(' · ')}</div></div>${docChips(o, T)}</div>`;
+  const stagedThumbs = (o, T) => ((o.load?.staged || []).length ? html`<div class="sh-thumbs sh-stg">${o.load.staged.map((f) => html`<a class="sh-th" href="${purl(o, f)}" data-preview="${purl(o, f)}" data-type="image" data-gallery="staged" data-cap="${`${T('Ready')}${o.spot ? ` · ${o.spot}` : ''}`}" data-cap-sub="${stamp(f.at)}"><img src="${purl(o, f)}" alt="" loading="lazy"></a>`)}</div>` : '');
   const steps = (T, at) => html`<ol class="wr-steps">${['Build pallets', 'Load truck', 'Done'].map((s, i) => html`<li class="${i < at ? 'ok' : i === at ? 'on' : ''}">${T(s)}</li>`)}</ol>`;
   // the warehouse sees cartons and pallets only (no weight to fill in); the office sees the weight too
   const plan = (o, s, T, lite = false) => { const c = (got, want, done) => (!want ? '' : got === want ? 'ok' : done && got !== want ? 'warn' : '');
@@ -119,7 +120,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const last = (o.pallets || []).length ? o.pallets[o.pallets.length - 1] : null;
     wpage(req, res, { title: 'Build pallets', back: B, body: html`${head(o, T)}
       ${steps(T, 0)}
-      ${o.status === 'ready' ? html`<div class="sh-ready"><b>✓ ${T('Ready')}${o.spot ? html` · <span>${o.spot}</span>` : ''}</b><span class="sub">${[o.ready_by, `${T.day(laDay(o.ready_at))} ${tm(o.ready_at)}`].filter(Boolean).join(' · ')}</span><button type="button" class="btn ghost small" data-open-dialog="sh-rdy">${o.spot ? T('Moved?') : T('Add the spot')}</button></div>` : ''}
+      ${o.status === 'ready' ? html`<div class="sh-ready"><b>✓ ${T('Ready')}${o.spot ? html` · <span>${o.spot}</span>` : ''}</b><span class="sub">${[o.ready_by, `${T.day(laDay(o.ready_at))} ${tm(o.ready_at)}`].filter(Boolean).join(' · ')}</span><button type="button" class="btn ghost small" data-open-dialog="sh-rdy">${o.spot ? T('Moved?') : T('Add the spot')}</button>${stagedThumbs(o, T)}</div>` : ''}
       ${plan(o, s, T, L.allowed(req))}
       ${!o.labels_at ? html`<div class="sh-nolab big">${T('Labels not printed yet — ask the office before you start')}</div>` : ''}
       ${o.notes && !L.allowed(req) ? html`<div class="sh-note"><b>${T('Note')}:</b> ${o.notes}</div>` : ''}
@@ -134,12 +135,13 @@ module.exports = function outboundRoutes(router, { db, config }) {
       <div class="wr-sticky wr-two">${o.status === 'ready' ? html`<button type="button" class="btn ghost wr-big" data-open-dialog="sh-pal">+ ${P} #${nx}</button><a class="btn wr-big" href="${`${B}/${o.id}/load`}">${T('Load truck')}</a>`
         : s.pallets && s.left === 0 ? html`<button type="button" class="btn ghost wr-big" data-open-dialog="sh-pal">+ ${P} #${nx}</button><button type="button" class="btn wr-big sh-go" data-open-dialog="sh-rdy">✓ ${T('Mark ready')}</button>`
         : html`<a class="btn ghost wr-big" href="${`${B}/${o.id}/load`}">${T('Load truck')}</a><button type="button" class="btn wr-big" data-open-dialog="sh-pal">+ ${P} #${nx}</button>`}</div>
-      <dialog id="sh-rdy" class="rp-modal wr-sheet" aria-labelledby="sh-rdy-t"><form method="post" action="${`${B}/${o.id}/ready`}" data-busy>
-        <div class="rp-top"><h2 id="sh-rdy-t">${T('Where are the pallets?')}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
-        <p class="sub">${T('{n} pallets, wrapped and labelled. Pick the spot so anyone can find them when the driver comes.', { n: s.pallets })}</p>
+      <dialog id="sh-rdy" class="rp-modal wr-sheet" aria-labelledby="sh-rdy-t"><form method="post" action="${`${B}/${o.id}/ready`}" enctype="multipart/form-data" data-shrink data-busy>
+        <div class="rp-top"><h2 id="sh-rdy-t">${o.status === 'ready' ? T('Where are the pallets?') : T('Mark ready')}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
+        <p class="sub">${T('{n} pallets, wrapped and labelled.', { n: s.pallets })} ${T('Where are the pallets? (optional)')}</p>
         ${spotsList.length ? html`<div class="sh-spots" role="radiogroup" aria-label="${T('Spot')}">${spotsList.map((v) => html`<label class="sh-spot"><input type="radio" name="spot" value="${v}" ${o.spot === v ? raw('checked') : ''}><span>${v}</span></label>`)}</div>` : ''}
         <label class="wr-fld">${spotsList.length ? T('Or another spot') : T('Spot')} <span class="sub">${T('optional')}</span><input name="spot_new" autocomplete="off" maxlength="40" placeholder="${T('e.g. {s}', { s: 'Dock 2 / Back left' })}"></label>
-        <div class="sh-rdy-acts"><button class="btn ghost wr-big" name="skip" value="1">${T('Skip')}</button><button class="btn wr-big">✓ ${o.status === 'ready' ? T('Save') : T('Ready')}</button></div></form></dialog>
+        ${snap('staged', 'Photo of the pallets', 'optional — all pallets together', true, false, T)}
+        <button class="btn wr-big sh-go">${o.status === 'ready' ? T('Save') : `✓ ${T('Mark ready')}`}</button></form></dialog>
       <dialog id="sh-pal" class="rp-modal wr-sheet" aria-labelledby="sh-pal-t"><form method="post" action="${`${B}/${o.id}/pallet`}" enctype="multipart/form-data" data-shrink data-busy data-snap-msg="${T('Add at least one photo of')}" data-snap-and="${T('and')}">
         <div class="rp-top"><h2 id="sh-pal-t">${P} #${nx}${s.plan.plt ? html` <span class="sub">${T('of {n}', { n: Math.max(s.plan.plt, nx) })}</span>` : ''}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
         ${one ? html`<label class="wr-fld">${T('Cartons of {s}', { s: one.sku || one.name })}<input name="${`c_${one.id}`}" type="number" inputmode="numeric" min="1" max="9999" required class="wr-num" value="${last ? Math.min(last.ctns, one.need - one.got > 0 ? one.need - one.got : last.ctns) : ''}" data-wr-num></label>
@@ -160,9 +162,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
     res.redirect(`${B}/${o.id}`);
   }));
   router.post(`${B}/:id/ready`, G(async (req, res) => {
-    const T = Tq(req); const o = await load(req.params.id); const { fields: f } = await parseForm(req);
-    const spot = f.skip ? (o.status === 'ready' ? '' : '') : String(f.spot_new || '').trim() || String(f.spot || '').trim();
-    try { const n = await OB.markReady(db, o, { spot, by: by(req), config }); flash(res, 'ok', n.spot ? T('Ready — pallets at {s}', { s: n.spot }) : T('Ready')); }
+    const T = Tq(req); const o = await load(req.params.id); const { fields: f, files } = await parseForm(req, { limitBytes: 40 * 1024 * 1024 });
+    // a spot left empty when changing it keeps the one there was
+    const spot = String(f.spot_new || '').trim() || String(f.spot || '').trim() || (o.status === 'ready' ? o.spot || '' : '');
+    try { const n = await OB.markReady(db, o, { spot, photos: flat(files?.staged), by: by(req), config }); flash(res, 'ok', n.spot ? T('Ready — pallets at {s}', { s: n.spot }) : T('Ready')); }
     catch (e) { flash(res, 'warn', T.err(e.message)); }
     res.redirect(`${B}/${o.id}`);
   }));
@@ -186,7 +189,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
     wpage(req, res, { title: 'Load truck', back: `${B}/${o.id}`, body: html`${head(o, T)}
       ${steps(T, 1)}
       ${plan(o, s, T, L.allowed(req))}
-      ${o.spot ? html`<div class="sh-ready"><b>${T('Pallets are at')} <span>${o.spot}</span></b></div>` : ''}
+      ${o.spot || (o.load?.staged || []).length ? html`<div class="sh-ready">${o.spot ? html`<b>${T('Pallets are at')} <span>${o.spot}</span></b>` : ''}${stagedThumbs(o, T)}</div>` : ''}
       <div class="wr-check"><b>${T('Before the driver leaves')}</b><ul>
         ${o.trailer ? html`<li>${T('Trailer number is')} <b>${o.trailer}</b></li>` : ''}
         <li>${T('All {n} pallets are on the truck — tick each one', { n: s.pallets })}</li>
@@ -346,7 +349,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
       <aside class="ob-side">
         <div class="card ob-labs ${o.labels_at ? 'ok' : ''}"><div><b>${o.labels_at ? '✓ Labels printed' : 'Labels not printed yet'}</b><span class="sub">${o.labels_at ? `${o.labels_by || ''} · ${stamp(o.labels_at)}` : 'The warehouse sees this before they start building pallets.'}</span></div>
           <form method="post" action="${`${O}/${o.id}/labels`}"><input type="hidden" name="on" value="${o.labels_at ? '' : '1'}"><button class="${`btn small ${o.labels_at ? 'ghost' : ''}`}">${o.labels_at ? 'Undo' : 'Mark labels printed'}</button></form></div>
-        ${o.status === 'ready' ? html`<div class="card ob-labs ok"><div><b>✓ Ready${o.spot ? ` · ${o.spot}` : ''}</b><span class="sub">${o.ready_by || ''} · ${stamp(o.ready_at)}</span></div></div>` : ''}
+        ${o.ready_at ? html`<div class="card ob-rdyc"><div class="ob-labs ok"><div><b>✓ ${o.status === 'ready' ? 'Ready' : 'Was ready'}${o.spot ? ` · ${o.spot}` : ''}</b><span class="sub">${o.ready_by || ''} · ${stamp(o.ready_at)}</span></div></div>${stagedThumbs(o, L.tr('en'))}</div>` : ''}
         <div class="card"><h2 class="sec-h">Warehouse</h2>
           <div class="sh-cmp"><div class="${s.got && s.got === s.plan.ctns ? 'ok' : s.got ? 'warn' : ''}"><b>${fmtN(s.got)}</b><span>of ${fmtN(s.plan.ctns)} cartons</span></div><div class="${s.pallets && s.plan.plt ? (s.pallets === s.plan.plt ? 'ok' : 'warn') : ''}"><b>${s.pallets}</b><span>${s.plan.plt ? `of ${s.plan.plt} pallets` : 'pallets'}</span></div><div><b>${s.lb ? fmtN(s.lb) : '—'}</b><span>${s.plan.lb ? `of ${fmtN(s.plan.lb)} lb` : 'lb'}</span></div></div>
           ${s.diffs.length && s.pallets ? html`<p class="sh-warn">${s.diffs.join(' · ')}</p>` : ''}
@@ -381,7 +384,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
   router.post(`${O}/:id/delete`, G(async (req, res) => {
     if (!ST.can(req.staff?.role || ST.current()?.role, 'delete')) throw new HttpError(403, 'Only an Admin can delete');
     const o = await load(req.params.id);
-    const paths = [...(o.pallets || []).map((p) => p.photo?.path), ...(o.load?.truck || []).map((f) => f.path), ...(o.load?.papers || []).map((f) => f.path)].filter(Boolean);
+    const paths = [...(o.pallets || []).map((p) => p.photo?.path), ...(o.load?.truck || []).map((f) => f.path), ...(o.load?.papers || []).map((f) => f.path), ...(o.load?.staged || []).map((f) => f.path)].filter(Boolean);
     await db.remove(OB.T_, { id: o.id }); await Promise.resolve(db.docs.remove(paths)).catch(() => null);
     flash(res, 'ok', `Deleted ${o.customer || ''} ${o.po_no || ''}`.trim()); res.redirect(O);
   }));

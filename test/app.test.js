@@ -6997,6 +6997,10 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   assert.equal(db.tables.outbound_orders[0].status, 'ready'); assert.equal(db.tables.outbound_orders[0].spot, 'Dock 2'); assert.ok(db.tables.notifications.some((n) => /ready at Dock 2/.test(n.title)));
   pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /Ready for the driver/); assert.match(pg, /✓ Ready · Dock 2/);
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /name="spot" value="Dock 2" checked/);
+  assert.doesNotMatch(pg, /name="skip"/);
+  await post(`/admin/whs/${id}/ready`, { spot: 'Dock 2' }, { staged: 'all.jpg' });
+  assert.equal(db.tables.outbound_orders[0].load.staged.length, 1); assert.equal(db.tables.outbound_orders[0].spot, 'Dock 2', 'empty new spot keeps the spot');
+  pg = (await req(base, 'GET', `/admin/whs/${id}/load`, { cookie: jess })).text; assert.match(pg, /Pallets are at <span>Dock 2<\/span>/); assert.match(pg, /data-gallery="staged"/);
   pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text; assert.match(pg, /Ready · Dock 2/);
   await req(base, 'POST', `/admin/outbound/${id}/labels`, { cookie: owner, form: { on: '1' } }); assert.ok(db.tables.outbound_orders[0].labels_at);
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.doesNotMatch(pg, /Labels not printed yet/); assert.match(pg, /✓ Labels/);

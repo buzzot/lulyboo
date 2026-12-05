@@ -4589,3 +4589,4 @@ html{-webkit-tap-highlight-color:transparent}
 .sh-labchk input{width:22px;height:22px;accent-color:#2f8a55}.sh-labchk label:has(input:checked){border-color:#cfe8da;background:#f3faf6}
 .ob-st.ready{background:#e8f6ee;color:#2f8a55}.ob-late{color:#b3352b;font-weight:700}
 .ob-labs{display:flex;align-items:center;justify-content:space-between;gap:10px}.ob-labs>div{display:flex;flex-direction:column}.ob-labs.ok b{color:#2f8a55}.ob-labs:not(.ok) b{color:#a35f00}
+.sh-stg{flex-basis:100%;margin-top:4px}.sh-stg img{width:64px;height:64px}.ob-rdyc{display:flex;flex-direction:column;gap:8px}
