@@ -3934,7 +3934,7 @@ test('payments: terms → installments, dates follow the shipment, mark paid, re
   // weekly PDF, emailed to the accountant
   r = await req(base, 'POST', '/admin/orders/payments/report', { cookie, form: { from: PM.weekOf(today), send: '1' } });
   assert.equal(r.status, 303);
-  const rep = db.tables.payment_reports[0]; assert.equal(rep.sent_to, 'acc@books.com');
+  const rep = db.tables.payment_reports.at(-1); // the one just sent (on report day a scheduled one may already exist) assert.equal(rep.sent_to, 'acc@books.com');
   const pdfRes = await fetch(`${base}/admin/orders/payments/reports/${rep.id}`, { headers: { cookie } });
   const buf = Buffer.from(await pdfRes.arrayBuffer());
   assert.equal(pdfRes.headers.get('content-type'), 'application/pdf'); assert.equal(buf.slice(0, 5).toString(), '%PDF-'); assert.match(buf.toString('latin1'), /Huanger/);

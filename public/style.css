@@ -4499,3 +4499,14 @@ a.wr-pc{cursor:zoom-in}a.wr-pc:hover{border-color:#e3b2a8;background:#fdf6f4}
 .ups-bar{height:8px;border-radius:6px;background:#efedea;overflow:hidden}.ups-bar i{display:block;height:100%;width:0;background:#2e7dd1;border-radius:6px;transition:width .25s}
 .up-sheet.saving .ups-bar i{background:#2e9b5f}.up-sheet.bad .ups-bar i{background:#d0453a}.up-sheet.bad b{color:#b3352b}
 .up-acts[hidden]{display:none}.up-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.up-acts .btn{min-height:44px;padding:0 18px}
+
+/* Tap feedback (all pages): the button darkens and gives a little while the finger is on it; after a submit it shows a spinner */
+html{-webkit-tap-highlight-color:transparent}
+.btn,button,.wr-chip,.wr-snap,.wr-lang a,.wr-card,.wr-it,.wr-ph,.wr-pc,.wr-alt,.wr-back{touch-action:manipulation;transition:transform .09s ease,filter .09s ease,background-color .09s ease}
+.btn:active:not(:disabled),button:active:not(:disabled),.wr-chip:active,.wr-lang a:active,.wr-ph:active,.wr-pc:active{transform:scale(.96);filter:brightness(.88)}
+.wr-card:active,.wr-it:active,.wr-snap:active{transform:scale(.985);background-color:#f3efec}
+.wr-alt:active{opacity:.6}
+.btn.is-busy{pointer-events:none;filter:none;transform:none;opacity:.9}
+.btn.is-busy::before{content:"";display:inline-block;width:1em;height:1em;margin-right:.5em;vertical-align:-.15em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:lb-spin .7s linear infinite}
+@keyframes lb-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.btn:active:not(:disabled),button:active:not(:disabled),.wr-chip:active,.wr-card:active,.wr-it:active,.wr-snap:active{transform:none}}

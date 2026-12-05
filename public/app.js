@@ -3708,3 +3708,22 @@
     }, { cancel: function () { btns.forEach(function (b) { b.disabled = false; if (b.dataset.label) b.textContent = b.dataset.label; }); document.body.classList.remove('busy'); } });
   }, true);
 })();
+
+// Tap feedback: iPhone only shows :active styles when the page listens for touches. After a submit the button shows "Saving…"
+// with a spinner so a second tap can't save twice (warehouse forms); Android phones also give a short buzz.
+(function () {
+  document.addEventListener('touchstart', function () {}, { passive: true });
+  var es = (document.documentElement.lang || '').slice(0, 2) === 'es';
+  document.addEventListener('submit', function (e) {
+    var form = e.target; if (e.defaultPrevented || !form.matches || !form.closest('.wr')) return;
+    var b = e.submitter || form.querySelector('button:not([type=button]), input[type=submit]');
+    if (!b || !b.classList.contains('btn') || b.classList.contains('is-busy')) return;
+    if (navigator.vibrate) { try { navigator.vibrate(10); } catch (err) { /* not allowed */ } }
+    b.dataset.was = b.innerHTML; b.classList.add('is-busy'); b.textContent = es ? 'Guardando…' : 'Saving…';
+    setTimeout(function () { b.disabled = true; }, 0); // after the browser has read the button's name/value
+  });
+  // coming back with the Back button: buttons are normal again
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('.btn.is-busy').forEach(function (b) { b.classList.remove('is-busy'); b.disabled = false; if (b.dataset.was != null) b.innerHTML = b.dataset.was; });
+  });
+})();
