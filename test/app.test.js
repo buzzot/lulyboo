@@ -6951,7 +6951,7 @@ test('photo uploads: receiving forms are marked for shrinking; an upload sent by
 
 test('pallet photo captions carry the SKU, pallet number and cartons (phone item screen too)', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src/routes/receiving.js'), 'utf8');
-  assert.match(src, /const palCap = \(p, T = EN, l = null\) => raw\(` data-cap="\$\{html`\$\{l \? `\$\{l\.sku \|\| l\.name\} · ` : ''\}/);
+  assert.match(src, /data-cap-mid="\$\{l\.sku \|\| l\.name\}"/);
   assert.match(src, /photo\(rc\.id, p\.photo, 'sm', 'rc', palCap\(p, T, l\)\)/);
   assert.doesNotMatch(src, /palCap\(p\)|palCap\(x\.p\)|palCap\(p, T\)/);
 });

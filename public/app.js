@@ -467,6 +467,7 @@
         if (cap) { // a text mark on the photo (e.g. pallet number + date/time)
           var fig = document.createElement('div'); fig.className = 'lb-fig'; fig.appendChild(im);
           var m = document.createElement('div'); m.className = 'lb-mark'; var t = document.createElement('b'); t.textContent = cap; m.appendChild(t);
+          var mid = b.getAttribute('data-cap-mid'); if (mid) { var md = document.createElement('span'); md.className = 'lb-mid'; md.textContent = mid; m.appendChild(md); } // e.g. the SKU
           var sub = b.getAttribute('data-cap-sub'); if (sub) { var sm = document.createElement('small'); sm.textContent = sub; m.appendChild(sm); }
           fig.appendChild(m); body.appendChild(fig);
         } else body.appendChild(im);
