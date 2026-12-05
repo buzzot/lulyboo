@@ -28,6 +28,8 @@ const fmtN = (n) => Number(n || 0).toLocaleString('en-US');
 const by = (req) => req.staff?.name || 'Warehouse';
 const flat = (v) => [].concat(v || []).flat().filter((f) => f && f.buffer && f.buffer.length);
 
+// warehouse staff on a phone don't need the PO (hidden by CSS: .wr-wh .po-m on small screens) — unless the same item comes on two POs
+const poHide = (lines, l) => ((lines || []).filter((y) => (y.sku || y.name) === (l.sku || l.name)).length > 1 ? '' : 'po-m');
 module.exports = function receivingRoutes(router, { db, config }) {
   const G = (fn) => guard(config, fn);
   const EN = L.tr('en');
@@ -37,7 +39,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     return html`<div class="wr-lang" role="group" aria-label="Language / Idioma">${L.LANGS.map((l) => html`<a href="${`${B}/lang?l=${l}&back=${encodeURIComponent(here)}`}" class="${T.lang === l ? 'on' : ''}" lang="${l}" ${T.lang === l ? raw('aria-current="true"') : ''}>${l.toUpperCase()}</a>`)}</div>`; };
   const wpage = (req, res, { title, body, back = '', wide = false }) => { const T = Tq(req);
     res.html(page({ title: T(title), req, nav: adminNav('wh'), flash: takeFlash(req, res), wide, uiLang: T.lang,
-      body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back || L.allowed(req) ? html`<div class="wr-top">${back ? html`<a class="wr-back" href="${back}"><span aria-hidden="true">‹</span> ${T('Back')}</a>` : html`<span></span>`}${L.allowed(req) ? langSw(req, T) : ''}</div>` : ''}${body}</div>` })); };
+      body: html`<div class="wr ${wide ? 'wr-wide' : ''} ${L.allowed(req) ? 'wr-wh' : ''}">${back || L.allowed(req) ? html`<div class="wr-top">${back ? html`<a class="wr-back" href="${back}"><span aria-hidden="true">‹</span> ${T('Back')}</a>` : html`<span></span>`}${L.allowed(req) ? langSw(req, T) : ''}</div>` : ''}${body}</div>` })); };
   const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
   const stamp = (v) => (v ? new Date(v).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/, (\d{4}),/, ', $1 ·') : '');
   const palCap = (p, T = EN, l = null) => raw(` data-cap="${html`${p.loose ? T('Loose') : `${T.lang === 'es' ? 'Tarima' : 'Pallet'} #${p.n}`} · ${T.n(p.ctns, 'carton')}`}" data-cap-sub="${html`${stamp(p.at)}`}"${l ? html` data-cap-mid="${l.sku || l.name}"` : ''}`);
@@ -144,7 +146,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     return html`<div class="wr-items">${s.lines.map((l) => {
       const pct = l.expected ? Math.min(100, Math.round((l.got / l.expected) * 100)) : 0; const st = !l.got ? '' : l.diff === 0 ? 'ok' : l.diff > 0 ? 'over' : 'part';
       const np = (l.pallets || []).filter((p) => !p.loose).length;
-      const inner = html`<div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="sub">PO ${l.po}</span></div>
+      const inner = html`<div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="${`sub ${poHide(rc.lines, l)}`}">PO ${l.po}</span></div>
         <div class="wr-it-n"><b>${fmtN(l.got)}</b><span>/ ${fmtN(l.expected)}</span></div>
         <div class="wr-it-p"><span class="wr-prog sm ${st}"><span style="${`width:${pct}%`}"></span></span><span class="sub">${T.n(np, 'pallet')}${(l.pallets || []).some((p) => p.loose) ? ` + ${T('loose')}` : ''}${!live && l.diff ? html` · <b class="${l.diff > 0 ? 'wr-over' : 'wr-short'}">${l.diff > 0 ? '+' : ''}${l.diff}</b>` : ''}</span></div>`;
       // done: the pallets with their photos (tap a photo → popup with pallet no., cartons and time)
@@ -162,7 +164,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
       ${s.lines.map((l, k) => { const st = !l.got ? '' : l.diff === 0 ? 'ok' : l.diff > 0 ? 'over' : 'part'; const lp = l.expected ? Math.min(100, Math.round((l.got / l.expected) * 100)) : 0;
         const last = [...(l.pallets || [])].reverse().find((p) => !p.loose)?.ctns || ''; const nx = (l.pallets || []).filter((p) => !p.loose).length + 1;
         return html`<div class="wb-r ${st}" role="row" id="${`l-${l.id}`}">
-        <a class="wb-it" href="${`${B}/${cid}/item/${l.id}`}"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="sub">PO ${l.po}</span></a>
+        <a class="wb-it" href="${`${B}/${cid}/item/${l.id}`}"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="${`sub ${poHide(rc.lines, l)}`}">PO ${l.po}</span></a>
         <div class="wb-ps">${(l.pallets || []).map((p, i) => html`<form method="post" action="${`${B}/${cid}/item/${l.id}/pallet/${i}/remove?back=board`}" class="wb-p ${p.loose ? 'loose' : ''}" data-confirm="${T('Remove {what} ({n})?', { what: p.loose ? T('the loose cartons') : T('pallet {n}', { n: p.n }), n: p.ctns })}"><span class="wb-pn">${p.loose ? 'L' : `#${p.n}`}</span><b>${p.ctns}</b>${p.photo ? html`<span class="wb-cam" title="${T('photo')}">●</span>` : ''}<button aria-label="${`${T('Remove')} ${p.loose ? T('loose') : T('pallet {n}', { n: p.n })}`}" title="${T('Remove')}">×</button></form>`)}
           <form method="post" action="${`${B}/${cid}/item/${l.id}/pallet?back=board`}" class="wb-add" enctype="multipart/form-data" data-shrink><input name="ctns" type="number" inputmode="numeric" min="1" max="9999" placeholder="${last ? String(last) : T('ctns')}" aria-label="${T('Cartons on pallet #{n} of {s}', { n: nx, s: l.sku || l.name })}" data-wb-in="${k}" ${k === 0 && !s.got ? raw('autofocus') : ''}><label class="wb-loose" title="${T('Loose cartons, not on a pallet')}"><input type="checkbox" name="loose" value="1">${T('loose')}</label><button class="btn small">+ ${P} #${nx}</button></form></div>
         <span class="r wb-n"><b>${fmtN(l.got)}</b><span class="wr-prog sm ${st}"><span style="${`width:${lp}%`}"></span></span></span><span class="r wb-l">${fmtN(l.expected)}</span><span class="r wb-d ${l.diff > 0 ? 'wr-over' : l.diff < 0 && l.got ? 'wr-short' : ''}">${!l.got ? '—' : l.diff === 0 ? '✓' : `${l.diff > 0 ? '+' : ''}${l.diff}`}</span></div>`; })}
@@ -212,7 +214,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const nextN = (l.pallets || []).filter((p) => !p.loose).length + 1;
     const live = rc.status === 'unloading';
     wpage(req, res, { title: l.sku || l.name, back: `${B}/${x.r.c.id}`, body: html`
-      <div class="wr-ihead"><span class="sub">${x.r.c.container_no || x.r.title} · PO ${l.po}</span><h1>${l.sku || l.name}</h1>${l.sku ? html`<div class="wr-sub">${l.name}</div>` : ''}</div>
+      <div class="wr-ihead"><span class="sub">${x.r.c.container_no || x.r.title}<span class="${poHide(rc.lines, l)}"> · PO ${l.po}</span></span><h1>${l.sku || l.name}</h1>${l.sku ? html`<div class="wr-sub">${l.name}</div>` : ''}</div>
       <div class="wr-tot"><div class="${l.got === l.expected && l.got ? 'ok' : ''}"><b>${fmtN(l.got)}</b><span>${T('counted')}</span></div><div><b>${fmtN(l.expected)}</b><span>${T('packing list')}</span></div><div class="${l.got > l.expected ? 'over' : ''}"><b>${l.got > l.expected ? `+${fmtN(l.got - l.expected)}` : fmtN(left)}</b><span>${l.got > l.expected ? T('over') : T('to go')}</span></div></div>
       <div class="wr-pals">${(l.pallets || []).length ? (l.pallets || []).map((p, i) => html`<div class="wr-pal"><span class="wr-pn">${p.loose ? T('Loose') : `#${p.n}`}</span><b>${fmtN(p.ctns)} ${T('ctns')}</b>${photo(rc.id, p.photo, 'sm', 'rc', palCap(p, T, l))}<span class="sub">${p.at ? tm(p.at) : ''}</span>
         ${live ? html`<form method="post" action="${`${B}/${x.r.c.id}/item/${l.id}/pallet/${i}/remove`}" data-confirm="${T('Remove {what} ({n})?', { what: p.loose ? T('these loose cartons') : T('pallet {n}', { n: p.n }), n: `${p.ctns} ${T('ctns')}` })}"><button class="icon-btn" aria-label="${T('Remove')}">×</button></form>` : ''}</div>`) : html`<p class="wr-empty">${T('No pallets yet. Tap + Pallet when the first pallet is full.')}</p>`}</div>
@@ -248,7 +250,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
       <div class="wr-done ${s.diffs.length ? 'diff' : 'match'}"><b>${s.diffs.length ? T('{n} different from the packing list', { n: T.n(s.diffs.length, 'item') }) : T('Everything matches the packing list')}</b><span>${T('{got} of {exp} cartons', { got: fmtN(s.got), exp: fmtN(s.expected) })} · ${T.n(s.pallets, 'pallet')}</span></div>
       <form method="post" action="${`${B}/${x.r.c.id}/submit`}" enctype="multipart/form-data" data-shrink class="wr-form" data-busy>
         <div class="wr-cmp">${s.lines.map((l) => html`<div class="wr-cr ${l.diff ? (l.diff > 0 ? 'over' : 'short') : 'ok'}">
-          <div class="wr-cr-h"><div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="sub">PO ${l.po}</span></div>
+          <div class="wr-cr-h"><div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku ? html`<span>${l.name}</span>` : ''}<span class="${`sub ${poHide(rc.lines, l)}`}">PO ${l.po}</span></div>
             <div class="wr-cr-n"><span><span class="sub">${T('list')}</span>${fmtN(l.expected)}</span><span><span class="sub">${T('counted')}</span><b>${fmtN(l.got)}</b></span><span class="wr-d">${l.diff ? `${l.diff > 0 ? '+' : ''}${l.diff}` : '✓'}</span></div></div>
           ${l.diff ? html`<div class="wr-cr-b"><label class="wr-fld">${T('What happened?')} <span class="sub">${T('required')}</span><textarea name="${`note_${l.id}`}" rows="2" required placeholder="${l.diff < 0 ? T('e.g. 4 cartons missing, 2 crushed (counted)') : T('e.g. 6 extra cartons, not on the packing list')}"></textarea></label>${snap(`photo_${l.id}`, 'Photos', 'labels, damage, the pallet', true, false, T)}</div>` : ''}</div>`)}</div>
         <label class="wr-fld">${T('Note')} <span class="sub">${T('optional')}</span><textarea name="note" rows="2" placeholder="${T('Anything else about this container')}"></textarea></label>

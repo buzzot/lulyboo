@@ -6057,7 +6057,7 @@ test('warehouse receiving: warehouse role only sees Receiving; arrival photos â†
   let rc = db.tables.wh_receipts[0]; assert.equal(rc.status, 'unloading'); assert.equal(rc.lines.length, 2); assert.equal(rc.seal_no, 'YM1');
   assert.equal(rc.seal_off, false);
   pg = (await req(base, 'GET', `/admin/wh/${c.id}`, { cookie: jess })).text;
-  assert.match(pg, /wb-add/); assert.doesNotMatch(pg, /Ningbo Coooko/);
+  assert.match(pg, /wb-add/); assert.doesNotMatch(pg, /Ningbo Coooko/); assert.match(pg, /class="wr  wr-wh"|class="wr wr-wide wr-wh"|wr-wh/); assert.match(pg, /class="sub po-m">PO 600014/, 'PO hidden on phones for warehouse staff');
   assert.ok((await db.get('plan_containers', c.id)).delivery_files.some((f) => f.kind === 'Proof of delivery'));
   // 2) pallets
   for (const q of [120, 120]) assert.equal(await send(`/admin/wh/${c.id}/item/${a.id}/pallet${q === 120 ? '?back=board' : ''}`, [['ctns', String(q)]]), 303);
