@@ -4572,3 +4572,4 @@ html{-webkit-tap-highlight-color:transparent}
 .ob-sugi{display:grid;grid-template-columns:40px 1fr auto auto;gap:10px;align-items:center;background:#fff;border:1px solid #dbe7f4;border-radius:8px;padding:6px 8px}
 .ob-sugi img{width:40px;height:40px;object-fit:cover;border-radius:6px}.ob-sugi.alt{opacity:.92}.ob-sugt{display:flex;flex-direction:column}.ob-sugt .sub{font-size:12px}
 .ob-nopic.sm{width:40px;height:40px;font-size:13px}
+.sh-cmp.two{grid-template-columns:1fr 1fr}

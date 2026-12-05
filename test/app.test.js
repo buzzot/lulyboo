@@ -6982,7 +6982,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text;
   assert.match(pg, /href="\/admin\/whs" class="on"|class="on"[^>]*href="\/admin\/whs"|>Shipping</); assert.match(pg, /PO 385509302/); assert.doesNotMatch(pg, /\$/, 'no prices');
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text;
-  assert.match(pg, /of 50 cartons/); assert.match(pg, /Photo of the wrapped pallet/); assert.match(pg, /data-wr-set="17"/, 'chip: cartons per routed pallet');
+  assert.match(pg, /of 50 cartons/); assert.match(pg, /Photo of the wrapped pallet/); assert.doesNotMatch(pg, /name="lb"|name="h"|sh-note|of 900 lb/, 'warehouse: no notes, weight or height'); assert.match(pg, /data-wr-set="17"/, 'chip: cartons per routed pallet');
   const post = async (p, fields, files = {}) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) [].concat(v).forEach((x) => fd.append(k, x)); for (const [k, n] of Object.entries(files)) fd.append(k, new Blob([Buffer.from('jpg')], { type: 'image/jpeg' }), n);
     const r = await fetch(base + p, { method: 'POST', body: fd, redirect: 'manual', headers: { cookie: jess } }); return { status: r.status, location: r.headers.get('location'), cookies: r.headers.getSetCookie() }; };
   const line = o.lines[0].id;

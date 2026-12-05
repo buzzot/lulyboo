@@ -67,13 +67,14 @@ module.exports = function outboundRoutes(router, { db, config }) {
     return html`<span class="wr-docs">${link ? html`<a class="wr-doc ok" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener" title="${T('Pallet labels (4×6) to print')}">${T('Labels')}</a>` : html`<span class="wr-doc ok">${T('Labels')}</span>`}<span class="wr-doc ${s.pallets ? 'ok' : ''}">${s.pallets ? '✓ ' : ''}${T('Photos')}</span><span class="wr-doc ${(o.load?.papers || []).length ? 'ok' : ''}">${(o.load?.papers || []).length ? '✓ ' : ''}BOL</span></span>`; };
   const head = (o, T) => html`<div class="wr-chead"><div>${o.customer ? html`<span class="sh-cust">${o.customer}</span>` : ''}<h1>${o.po_no ? `PO ${o.po_no}` : o.so_no || T('Order')}</h1><div class="sub">${[o.so_no && o.po_no ? `SO ${o.so_no}` : '', `${T('pick-up')} ${when(o, T)}${o.pickup_time ? ` ${o.pickup_time}` : ''}`, o.load_no ? `${T('Load')} ${o.load_no}` : ''].filter(Boolean).join(' · ')}</div></div>${docChips(o, T)}</div>`;
   const steps = (T, at) => html`<ol class="wr-steps">${['Build pallets', 'Load truck', 'Done'].map((s, i) => html`<li class="${i < at ? 'ok' : i === at ? 'on' : ''}">${T(s)}</li>`)}</ol>`;
-  const plan = (o, s, T) => { const c = (got, want, done) => (!want ? '' : got === want ? 'ok' : done && got !== want ? 'warn' : '');
+  // the warehouse sees cartons and pallets only (no weight to fill in); the office sees the weight too
+  const plan = (o, s, T, lite = false) => { const c = (got, want, done) => (!want ? '' : got === want ? 'ok' : done && got !== want ? 'warn' : '');
     const done = s.left === 0;
     return html`<div class="sh-route"><div class="sh-rh"><span>${T('Routing plan vs built')}</span><span>${o.routing || ''}</span></div>
-      <div class="sh-cmp"><div class="${c(s.got, s.plan.ctns, done)}"><b>${fmtN(s.got)}</b><span>${T('of {n} cartons', { n: fmtN(s.plan.ctns) })}</span></div>
+      <div class="${`sh-cmp ${lite ? 'two' : ''}`}"><div class="${c(s.got, s.plan.ctns, done)}"><b>${fmtN(s.got)}</b><span>${T('of {n} cartons', { n: fmtN(s.plan.ctns) })}</span></div>
       <div class="${c(s.pallets, s.plan.plt, done)}"><b>${s.pallets}</b><span>${s.plan.plt ? T('of {n} pallets', { n: s.plan.plt }) : T('pallets')}</span></div>
-      <div class="${s.plan.lb && done ? (s.diffs.some((d) => /lb/.test(d)) ? 'warn' : 'ok') : ''}"><b>${s.lb ? fmtN(s.lb) : '—'}</b><span>${s.plan.lb ? T('of {n} lb', { n: fmtN(s.plan.lb) }) : 'lb'}</span></div></div>
-      ${s.diffs.length && done ? html`<p class="sh-warn">${T('Different from the routing — tell the office before the truck leaves:')} ${s.diffs.join(' · ')}</p>` : ''}</div>`; };
+      ${lite ? '' : html`<div class="${s.plan.lb && done ? (s.diffs.some((d) => /lb/.test(d)) ? 'warn' : 'ok') : ''}"><b>${s.lb ? fmtN(s.lb) : '—'}</b><span>${s.plan.lb ? T('of {n} lb', { n: fmtN(s.plan.lb) }) : 'lb'}</span></div>`}</div>
+      ${(lite ? s.diffs.filter((d) => !/ lb/.test(d)) : s.diffs).length && done ? html`<p class="sh-warn">${T('Different from the routing — tell the office before the truck leaves:')} ${(lite ? s.diffs.filter((d) => !/ lb/.test(d)) : s.diffs).join(' · ')}</p>` : ''}</div>`; };
 
   // ── warehouse: list ───────────────────────────────────────────────────────
   router.get(B, G(async (req, res) => {
@@ -114,8 +115,8 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const last = (o.pallets || []).length ? o.pallets[o.pallets.length - 1] : null;
     wpage(req, res, { title: 'Build pallets', back: B, body: html`${head(o, T)}
       ${steps(T, 0)}
-      ${plan(o, s, T)}
-      ${o.notes ? html`<div class="sh-note"><b>${T('Note')}:</b> ${o.notes}</div>` : ''}
+      ${plan(o, s, T, L.allowed(req))}
+      ${o.notes && !L.allowed(req) ? html`<div class="sh-note"><b>${T('Note')}:</b> ${o.notes}</div>` : ''}
       <div class="wr-items">${s.lines.map((l) => { const st = !l.got ? '' : l.got === l.need ? 'ok' : l.got > l.need ? 'over' : 'part';
         return html`<div class="wr-it ${st} ${th[l.product_id] ? 'sh-hasimg' : ''}">${th[l.product_id] ? html`<img class="sh-itimg" src="${th[l.product_id]}" alt="">` : ''}<div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku && l.name ? html`<span>${l.name}</span>` : ''}<span class="sub">${fmtN(l.qty)} ${T('pcs')}${l.upc ? ` · ${l.upc} ${T('pcs/ctn')}` : ''}</span></div>
           <div class="wr-it-n"><b>${fmtN(l.got)}</b><span>/ ${fmtN(l.need)} ${T('ctns')}</span></div>
@@ -130,7 +131,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
         ${one ? html`<label class="wr-fld">${T('Cartons of {s}', { s: one.sku || one.name })}<input name="${`c_${one.id}`}" type="number" inputmode="numeric" min="1" max="9999" required class="wr-num" value="${last ? Math.min(last.ctns, one.need - one.got > 0 ? one.need - one.got : last.ctns) : ''}" data-wr-num></label>
           ${(() => { const left = one.need - one.got; const ch = [...new Set([last?.ctns, s.plan.plt && s.plan.plt > s.pallets ? Math.ceil(left / (s.plan.plt - s.pallets)) : null, left].filter((v) => v > 0))]; return ch.length ? html`<div class="wr-quick">${ch.map((v) => html`<button type="button" class="wr-chip" data-wr-set="${v}">${v}${v === left ? ` ${T('(all left)')}` : ''}</button>`)}</div>` : ''; })()}`
         : html`<div class="sh-mix"><span class="wr-fl">${T('Cartons of each item on this pallet')}</span>${s.lines.map((l) => html`<label class="sh-mixr"><span><b>${l.sku || l.name}</b><span class="sub">${T('{n} left', { n: Math.max(0, l.need - l.got) })}</span></span><input name="${`c_${l.id}`}" type="number" inputmode="numeric" min="0" max="9999" placeholder="0"></label>`)}</div>`}
-        <div class="sh-wt"><label class="wr-fld">${T('Weight')} <span class="sub">${T('lb · optional')}</span><input name="lb" type="number" inputmode="numeric" min="0" max="5000" ${lbPer ? raw(`placeholder="~${Math.round(lbPer * (one.need - one.got > 0 && s.plan.plt > s.pallets ? Math.ceil((one.need - one.got) / (s.plan.plt - s.pallets)) : last?.ctns || 1) + 45)}"`) : ''}></label><label class="wr-fld">${T('Height')} <span class="sub">${T('in · optional')}</span><input name="h" type="number" inputmode="numeric" min="0" max="120"></label></div>
+        ${L.allowed(req) ? '' : html`<div class="sh-wt"><label class="wr-fld">${T('Weight')} <span class="sub">${T('lb · optional')}</span><input name="lb" type="number" inputmode="numeric" min="0" max="5000" ${lbPer ? raw(`placeholder="~${Math.round(lbPer * (one.need - one.got > 0 && s.plan.plt > s.pallets ? Math.ceil((one.need - one.got) / (s.plan.plt - s.pallets)) : last?.ctns || 1) + 45)}"`) : ''}></label><label class="wr-fld">${T('Height')} <span class="sub">${T('in · optional')}</span><input name="h" type="number" inputmode="numeric" min="0" max="120"></label></div>`}
         ${snap('photo', 'Photo of the wrapped pallet', 'required', false, true, T, 'The sticker must be readable in the photo')}
         <p class="wr-need" data-snap-need role="status"></p>
         <button class="btn wr-big" data-snap-go>${T('Save pallet')}</button></form></dialog>` });
@@ -162,7 +163,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const ld = o.load || {};
     wpage(req, res, { title: 'Load truck', back: `${B}/${o.id}`, body: html`${head(o, T)}
       ${steps(T, 1)}
-      ${plan(o, s, T)}
+      ${plan(o, s, T, L.allowed(req))}
       <div class="wr-check"><b>${T('Before the driver leaves')}</b><ul>
         ${o.trailer ? html`<li>${T('Trailer number is')} <b>${o.trailer}</b></li>` : ''}
         <li>${T('All {n} pallets are on the truck — tick each one', { n: s.pallets })}</li>
