@@ -29,14 +29,61 @@ function parseNote(s) {
 
 /** Cartons per line: qty ÷ pieces per carton (rounded up). */
 const ctnsOf = (l) => (n0(l.upc) ? Math.ceil(n0(l.qty) / n0(l.upc)) : n0(l.ctns));
-/** Pieces per carton for a SKU from our POs (the latest PO line with that SKU). */
-async function packOf(db, sku) {
-  const k = String(sku || '').replace(/\s+/g, '').toUpperCase(); if (!k) return null;
-  const rows = await db.list('plan_orders', { order: 'created_at.desc' }).catch(() => []);
-  const r = rows.find((x) => String(x.sku || '').replace(/\s+/g, '').toUpperCase() === k && (Number(x.units_per_carton) || (Number(x.qty) && Number(x.cartons))));
-  if (!r) return null;
-  const upc = Math.round(Number(r.units_per_carton) || Number(r.qty) / Number(r.cartons));
-  return { upc, kg: Number(r.carton_gw_kg) || null, name: r.product || '' };
+const nsku = (v) => String(v || '').replace(/[\s\-_.]+/g, '').toUpperCase();
+const num = (v) => (Number(v) > 0 ? Number(v) : null);
+/** Everything needed to match SKUs: the catalog, our PO lines, and SKUs linked by hand on earlier orders. */
+async function packCtx(db) {
+  const [products, pos, prev] = await Promise.all([db.list('products').catch(() => []), db.list('plan_orders', { order: 'created_at.desc' }).catch(() => []), all(db).catch(() => [])]);
+  const linked = {}; for (const o of prev) for (const l of o.lines || []) if (l.product_id && l.sku && l.pack_from === 'link') linked[nsku(l.sku)] = l.product_id;
+  return { products, pos, linked };
+}
+/**
+ * Packing for a SKU: 1. the catalog product with that SKU (or the one picked / linked before), 2. our latest PO line with that SKU.
+ * → { product_id, name, upc, l, w, h (cm), kg (gross per carton), from: 'catalog' | 'link' | 'po' } or null.
+ */
+function packFor(ctx, sku, pickedId = null) {
+  const k = nsku(sku);
+  const pid = pickedId || (k && ctx.linked[k]) || null;
+  const p = (pid && ctx.products.find((x) => x.id === pid)) || (k && ctx.products.find((x) => nsku(x.supplier_sku) === k)) || null;
+  const po = k ? ctx.pos.find((x) => nsku(x.sku) === k && (num(x.units_per_carton) || (num(x.qty) && num(x.cartons)))) : null;
+  if (!p && !po) return null;
+  const pick = (a, b) => num(a) ?? num(b);
+  const upc = Math.round(pick(p?.units_per_carton, po ? po.units_per_carton || Number(po.qty) / Number(po.cartons) : null) || 0) || null;
+  return { product_id: p?.id || null, name: p?.product_name || po?.product || '', upc,
+    l: pick(p?.carton_l_cm, po?.carton_l_cm), w: pick(p?.carton_w_cm, po?.carton_w_cm), h: pick(p?.carton_h_cm, po?.carton_h_cm), kg: pick(p?.carton_gw_kg, po?.carton_gw_kg),
+    from: p ? (pickedId || (pid && p.id === pid) ? 'link' : 'catalog') : 'po' };
+}
+async function packOf(db, sku) { return packFor(await packCtx(db), sku); }
+
+const PALLET = { l: 121.9, w: 101.6, h: 167, lb: 45, fill: 0.8 }; // 48×40 in, cartons up to ~72 in high incl. the pallet, ~45 lb per pallet; ~80% of that space is usable
+/** Cartons that fit on one 48×40 pallet (either way round). */
+function perPallet(l) {
+  if (!(l.l && l.w && l.h)) return null;
+  const lay = Math.max(Math.floor(PALLET.l / l.l) * Math.floor(PALLET.w / l.w), Math.floor(PALLET.l / l.w) * Math.floor(PALLET.w / l.l));
+  const n = lay * Math.floor(PALLET.h / l.h); return n > 0 ? n : null;
+}
+/** From the catalog packing: cartons, m³, gross lb (with pallets), pallets — and what's missing. */
+function calc(o) {
+  const lines = o.lines || []; let ctns = 0; let cbm = 0; let kg = 0; let plt = 0; const noSize = []; const noKg = []; const noPack = [];
+  for (const l of lines) {
+    const c = ctnsOf(l); ctns += c;
+    if (!n0(l.upc) && !n0(l.ctns)) noPack.push(l.sku || l.name);
+    if (l.l && l.w && l.h) cbm += (c * l.l * l.w * l.h) / 1e6; else noSize.push(l.sku || l.name);
+    if (l.kg) kg += c * l.kg; else noKg.push(l.sku || l.name);
+  }
+  // pallets by volume: a 48×40 pallet holds ~1.66 m³ of cartons (closer to how the warehouse really stacks than a strict carton grid)
+  plt = cbm && !noSize.length ? cbm / ((PALLET.l * PALLET.w * PALLET.h) / 1e6 * PALLET.fill) : 0;
+  const pallets = plt ? Math.max(1, Math.ceil(plt - 0.05)) : null;
+  const lb = kg ? Math.round(kg * 2.20462 + (pallets || 0) * PALLET.lb) : null;
+  return { ctns, cbm: cbm ? Math.round(cbm * 100) / 100 : null, cuft: cbm ? Math.round(cbm * 35.3147) : null, kg: kg ? Math.round(kg) : null, lb, pallets, noSize, noKg, noPack, complete: lines.length > 0 && !noSize.length && !noKg.length && !noPack.length };
+}
+/** The routing plan vs what the catalog says (more than ~10% off on weight, or other pallets / cartons). */
+function planCheck(o) {
+  const c = calc(o); const out = [];
+  if (n0(o.plan_ctns) && c.ctns && !c.noPack.length && n0(o.plan_ctns) !== c.ctns) out.push(`Routing says ${n0(o.plan_ctns)} cartons, calculated ${c.ctns}`);
+  if (n0(o.plan_lb) && c.lb && !c.noKg.length && Math.abs(c.lb - n0(o.plan_lb)) > Math.max(30, n0(o.plan_lb) * 0.1)) out.push(`Routing says ${n0(o.plan_lb).toLocaleString('en-US')} lb, calculated ~${c.lb.toLocaleString('en-US')} lb`);
+  if (n0(o.plan_plt) && c.pallets && !c.noSize.length && n0(o.plan_plt) < c.pallets) out.push(`Routing says ${n0(o.plan_plt)} pallets, ~${c.pallets} needed (48×40)`);
+  return out;
 }
 
 /** Totals: built vs the routing plan, per line picked. */
@@ -76,14 +123,16 @@ function clean(f, lines) {
     pickup_date: d(f.pickup_date), pickup_time: s(f.pickup_time, 20), routing: s(f.routing, 60), load_no: s(f.load_no, 60), carrier: s(f.carrier, 80),
     trailer: s(f.trailer, 30) || note.trailer || null, notes: s(f.notes, 2000),
     plan_ctns: n0(f.plan_ctns) || note.ctns || null, plan_plt: n0(f.plan_plt) || note.plt || null, plan_lb: n0(f.plan_lb) || note.lb || null,
-    lines: (lines || []).filter((l) => s(l.sku) || s(l.name) || n0(l.qty)).map((l, i) => ({ id: String(l.id || `l${Date.now().toString(36)}${i}`), sku: s(l.sku, 40) || '', name: s(l.name, 160) || '', qty: n0(l.qty), upc: n0(l.upc) || null, ctns: n0(l.ctns) || null })),
+    lines: (lines || []).filter((l) => s(l.sku) || s(l.name) || n0(l.qty)).map((l, i) => ({ id: String(l.id || `l${Date.now().toString(36)}${i}`), sku: s(l.sku, 40) || '', name: s(l.name, 160) || '', qty: n0(l.qty), upc: n0(l.upc) || null, ctns: n0(l.ctns) || null, product_id: /^[\w-]{8,}$/.test(String(l.product_id || '')) ? String(l.product_id) : null,
+      ...(l.pack_from ? { pack_from: l.pack_from, l: num(l.l), w: num(l.w), h: num(l.h), kg: num(l.kg) } : {}) })),
   };
 }
-/** Fill pieces per carton from our POs where the office left it blank. */
+/** Each line gets its product and packing (a copy, so a later catalog change doesn't change a shipped order). Pieces per carton typed by the office win. */
 async function fillPack(db, lines) {
-  const out = [];
-  for (const l of lines) { if (l.upc || l.ctns) { out.push(l); continue; } const p = await packOf(db, l.sku); out.push(p ? { ...l, upc: p.upc, name: l.name || p.name } : l); }
-  return out;
+  const ctx = await packCtx(db);
+  return lines.map((l) => { const p = packFor(ctx, l.sku, l.product_id || null);
+    if (!p) return { ...l, product_id: null, pack_from: null };
+    return { ...l, product_id: p.product_id, pack_from: p.from, name: l.name || p.name, upc: n0(l.upc) || p.upc, l: p.l, w: p.w, h: p.h, kg: p.kg }; });
 }
 
 async function create(db, f, lines, by = '') {
@@ -234,4 +283,4 @@ async function extract({ text = '', file = null }) {
   return result.orders || [];
 }
 
-module.exports = { STATUS, all, get, parseNote, ctnsOf, packOf, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };
+module.exports = { STATUS, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };

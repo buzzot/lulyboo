@@ -4550,9 +4550,19 @@ html{-webkit-tap-highlight-color:transparent}
 .ob-form{display:flex;flex-direction:column;gap:12px}.ob-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600}
 .ob-f3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.ob-f4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 .ob-lines{width:100%;border-collapse:collapse;font-size:13px}.ob-lines th{text-align:left;font-size:11px;text-transform:uppercase;color:var(--muted,#8a8680);padding:4px 6px}
-.ob-lines td{padding:4px 6px}.ob-lines input{width:100%}.ob-lines td:nth-child(2){width:40%}
+.ob-lines td{padding:4px 6px}.ob-lines input{width:100%}.ob-lines tr.ob-lr td:nth-child(2){width:150px}.ob-lines tr.ob-lr td:nth-child(3){width:42%}.ob-lines tr.ob-lr td:nth-child(4),.ob-lines tr.ob-lr td:nth-child(5){width:100px}
 .ob-save{display:flex;justify-content:flex-end}
 .ob-side{display:flex;flex-direction:column;gap:14px}.ob-side .card{padding:14px 16px}.ob-h3{font-size:13px;margin:14px 0 0}
 .ob-acts{display:flex;gap:8px;flex-wrap:wrap}
 .ob-log{list-style:none;margin:0;padding:0;font-size:13px;display:flex;flex-direction:column;gap:6px}
 @media (max-width:900px){.ob-add,.ob-grid{grid-template-columns:1fr}.ob-f3,.ob-f4{grid-template-columns:1fr 1fr}.ob-tbl{display:block;overflow-x:auto}}
+/* outbound: catalog match + calculated volume / weight */
+.ob-calc{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;background:#f6f4f1;border-radius:10px;padding:10px 12px;font-size:13.5px}
+.ob-calc.ok{background:#eef8f1}.ob-calc.warn{background:#fdf1e3}.ob-calc .sub{flex-basis:100%;font-size:12.5px}
+.ob-flag{color:#a35f00;font-weight:600}.ob-okk{color:#2f8a55;font-weight:600}
+.ob-lines .ob-pic{width:52px;vertical-align:top;padding-top:6px}.ob-pic img{width:46px;height:46px;object-fit:cover;border-radius:8px;display:block;border:1px solid var(--line)}
+.ob-nopic{display:grid;place-items:center;width:46px;height:46px;border-radius:8px;border:1px dashed #d8d2ca;color:#b6aea4;font-size:16px}
+.ob-lines tr.ob-lp td{padding-top:0;padding-bottom:12px;border-bottom:1px solid #f0eeea}.ob-ct{font-weight:600}
+.ob-prodrow{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}.ob-prodrow .sub{font-size:12.5px}
+.ob-dd{min-width:280px;max-width:420px}.ob-dd .dd-menu{max-height:320px;overflow:auto}.ob-dd.need>summary{border-color:#e7b07a;background:#fffaf0;color:#a35f00}
+.wr-it.sh-hasimg{grid-template-columns:50px 1fr auto 18px;grid-template-areas:"i t n c" "i p p c"}.sh-itimg{grid-area:i;width:48px;height:48px;object-fit:cover;border-radius:8px;align-self:start}

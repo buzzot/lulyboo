@@ -23,12 +23,22 @@ const OB = require('../outbound');
 const ST = require('../staff');
 const L = require('../whlang');
 const AI = require('../ai');
+const SV = require('../services');
+const { ddSel } = require('./logistics-costs');
 
 // the short name in "Add at least one photo of …"
 const SHORT = { 'Photo of the wrapped pallet': 'the wrapped pallet' };
 const B = '/admin/whs'; const O = '/admin/outbound';
 const fmtN = (n) => Number(n || 0).toLocaleString('en-US');
 const by = (req) => req.staff?.name || 'Warehouse';
+const cm = (v) => (v ? String(Math.round(v * 10) / 10) : '?');
+/** "60/ctn · 50×40×35 cm · 8.2 kg" */
+const packTxt = (l) => [l.upc ? `${l.upc}/ctn` : '', l.l && l.w && l.h ? `${cm(l.l)}×${cm(l.w)}×${cm(l.h)} cm` : 'no carton size', l.kg ? `${l.kg} kg` : 'no carton weight'].filter(Boolean).join(' · ');
+const FROM = { catalog: 'catalog', link: 'catalog (linked)', po: 'our PO' };
+/** First photo (thumbnail URL) per product. */
+async function thumbs(db, ids) { ids = [...new Set(ids.filter(Boolean))]; if (!ids.length) return {};
+  const imgs = await SV.imagesFor(db, ids).catch(() => ({})); const urls = await db.storage.signedUrls(ids.map((i) => imgs[i]?.[0]?.thumb_path).filter(Boolean)).catch(() => ({}));
+  return Object.fromEntries(ids.map((i) => [i, urls[imgs[i]?.[0]?.thumb_path] || null])); }
 const flat = (v) => [].concat(v || []).flat().filter((f) => f && f.buffer && f.buffer.length);
 const la = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
@@ -98,13 +108,16 @@ module.exports = function outboundRoutes(router, { db, config }) {
     if (o.status === 'shipped') return doneView(req, res, o, s, T);
     const P = T.lang === 'es' ? 'Tarima' : 'Pallet'; const nx = s.pallets + 1;
     const one = s.lines.length === 1 ? s.lines[0] : null;
+    const th = await thumbs(db, (o.lines || []).map((l) => l.product_id));
+    // weight to expect on the next pallet: cartons × carton weight + the pallet (~45 lb)
+    const lbPer = one?.kg ? one.kg * 2.20462 : null;
     const last = (o.pallets || []).length ? o.pallets[o.pallets.length - 1] : null;
     wpage(req, res, { title: 'Build pallets', back: B, body: html`${head(o, T)}
       ${steps(T, 0)}
       ${plan(o, s, T)}
       ${o.notes ? html`<div class="sh-note"><b>${T('Note')}:</b> ${o.notes}</div>` : ''}
       <div class="wr-items">${s.lines.map((l) => { const st = !l.got ? '' : l.got === l.need ? 'ok' : l.got > l.need ? 'over' : 'part';
-        return html`<div class="wr-it ${st}"><div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku && l.name ? html`<span>${l.name}</span>` : ''}<span class="sub">${fmtN(l.qty)} ${T('pcs')}${l.upc ? ` · ${l.upc} ${T('pcs/ctn')}` : ''}</span></div>
+        return html`<div class="wr-it ${st} ${th[l.product_id] ? 'sh-hasimg' : ''}">${th[l.product_id] ? html`<img class="sh-itimg" src="${th[l.product_id]}" alt="">` : ''}<div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku && l.name ? html`<span>${l.name}</span>` : ''}<span class="sub">${fmtN(l.qty)} ${T('pcs')}${l.upc ? ` · ${l.upc} ${T('pcs/ctn')}` : ''}</span></div>
           <div class="wr-it-n"><b>${fmtN(l.got)}</b><span>/ ${fmtN(l.need)} ${T('ctns')}</span></div>
           <div class="wr-it-p"><span class="wr-prog sm ${st}"><span style="${`width:${l.need ? Math.min(100, Math.round((l.got / l.need) * 100)) : 0}%`}"></span></span><span class="sub">${l.got > l.need ? html`<b class="wr-over">+${l.got - l.need}</b>` : T('on pallets')}</span></div></div>`; })}</div>
       <h2 class="wr-sec">${T('Pallets')}</h2>
@@ -117,7 +130,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
         ${one ? html`<label class="wr-fld">${T('Cartons of {s}', { s: one.sku || one.name })}<input name="${`c_${one.id}`}" type="number" inputmode="numeric" min="1" max="9999" required class="wr-num" value="${last ? Math.min(last.ctns, one.need - one.got > 0 ? one.need - one.got : last.ctns) : ''}" data-wr-num></label>
           ${(() => { const left = one.need - one.got; const ch = [...new Set([last?.ctns, s.plan.plt && s.plan.plt > s.pallets ? Math.ceil(left / (s.plan.plt - s.pallets)) : null, left].filter((v) => v > 0))]; return ch.length ? html`<div class="wr-quick">${ch.map((v) => html`<button type="button" class="wr-chip" data-wr-set="${v}">${v}${v === left ? ` ${T('(all left)')}` : ''}</button>`)}</div>` : ''; })()}`
         : html`<div class="sh-mix"><span class="wr-fl">${T('Cartons of each item on this pallet')}</span>${s.lines.map((l) => html`<label class="sh-mixr"><span><b>${l.sku || l.name}</b><span class="sub">${T('{n} left', { n: Math.max(0, l.need - l.got) })}</span></span><input name="${`c_${l.id}`}" type="number" inputmode="numeric" min="0" max="9999" placeholder="0"></label>`)}</div>`}
-        <div class="sh-wt"><label class="wr-fld">${T('Weight')} <span class="sub">${T('lb · optional')}</span><input name="lb" type="number" inputmode="numeric" min="0" max="5000"></label><label class="wr-fld">${T('Height')} <span class="sub">${T('in · optional')}</span><input name="h" type="number" inputmode="numeric" min="0" max="120"></label></div>
+        <div class="sh-wt"><label class="wr-fld">${T('Weight')} <span class="sub">${T('lb · optional')}</span><input name="lb" type="number" inputmode="numeric" min="0" max="5000" ${lbPer ? raw(`placeholder="~${Math.round(lbPer * (one.need - one.got > 0 && s.plan.plt > s.pallets ? Math.ceil((one.need - one.got) / (s.plan.plt - s.pallets)) : last?.ctns || 1) + 45)}"`) : ''}></label><label class="wr-fld">${T('Height')} <span class="sub">${T('in · optional')}</span><input name="h" type="number" inputmode="numeric" min="0" max="120"></label></div>
         ${snap('photo', 'Photo of the wrapped pallet', 'required', false, true, T, 'The sticker must be readable in the photo')}
         <p class="wr-need" data-snap-need role="status"></p>
         <button class="btn wr-big" data-snap-go>${T('Save pallet')}</button></form></dialog>` });
@@ -200,6 +213,11 @@ module.exports = function outboundRoutes(router, { db, config }) {
   }));
 
   // ── office ────────────────────────────────────────────────────────────────
+  const calcBox = (o) => { const c = OB.calc(o); const fl = OB.planCheck(o); if (!(o.lines || []).length) return '';
+    const miss = [...new Set([...c.noSize, ...c.noKg])];
+    return html`<div class="ob-calc ${fl.length ? 'warn' : c.complete ? 'ok' : ''}"><b>Calculated</b> <span>${c.ctns ? `${fmtN(c.ctns)} ctns` : 'pieces per carton unknown'}${c.cbm ? ` · ${c.cbm} m³ (${fmtN(c.cuft)} ft³)` : ''}${c.pallets ? ` · ${c.pallets} plt` : ''}${c.lb ? ` · ~${fmtN(c.lb)} lb` : ''}</span>
+      ${fl.length ? html`<span class="ob-flag">⚠ ${fl.join(' · ')}</span>` : c.complete && (o.plan_lb || o.plan_plt) ? html`<span class="ob-okk">✓ matches the routing plan</span>` : ''}
+      ${miss.length ? html`<span class="sub">No carton ${c.noSize.length && c.noKg.length ? 'size / weight' : c.noSize.length ? 'size' : 'weight'} for ${miss.join(', ')} — link the product or add it in the catalog</span>` : ''}</div>`; };
   const opage = (req, res, { title, body }) => res.html(page({ title, req, nav: adminNav('outbound'), flash: takeFlash(req, res), wide: true, body }));
   const stChip = (o) => { const s = OB.summary(o); const cls = { planned: 'plan', building: 'pick', loading: 'pick', shipped: 'ship' }[o.status] || 'plan';
     return html`<span class="ob-st ${cls}">${o.status === 'shipped' ? `Shipped ${tm(o.shipped_at)}` : OB.STATUS[o.status] || o.status}</span>${o.status === 'shipped' && s.diffs.length ? html`<div class="sub ob-diff">${s.diffs.join(' · ')}</div>` : ''}`; };
@@ -221,7 +239,8 @@ module.exports = function outboundRoutes(router, { db, config }) {
       return html`<tr><td><a href="${`${O}/${o.id}`}"><b>${o.pickup_date === t ? 'Today' : o.pickup_date ? `${PL.short(o.pickup_date)}` : 'No date'}</b></a>${o.pickup_time ? html`<div class="sub">${o.pickup_time}</div>` : ''}</td>
         <td>${o.customer || '—'}</td><td><a href="${`${O}/${o.id}`}">${o.so_no || '—'}</a><div class="sub">PO ${o.po_no || '—'}</div></td>
         <td>${(o.lines || []).length === 1 ? `${o.lines[0].sku || o.lines[0].name}` : `${(o.lines || []).length} SKUs`}<div class="sub">${fmtN((o.lines || []).reduce((a, l) => a + (Number(l.qty) || 0), 0))} pcs</div></td>
-        <td class="ob-plan">${fmtN(s.plan.ctns)} ctns${s.plan.plt ? ` · ${s.plan.plt} plt` : ''}${s.plan.lb ? ` · ${fmtN(s.plan.lb)} lb` : ''}</td>
+        <td class="ob-plan">${fmtN(s.plan.ctns)} ctns${s.plan.plt ? ` · ${s.plan.plt} plt` : ''}${s.plan.lb ? ` · ${fmtN(s.plan.lb)} lb` : ''}${(() => { const c = OB.calc(o); const fl = OB.planCheck(o);
+          return html`<div class="sub ${fl.length ? 'ob-diff' : ''}" title="${fl.join(' · ')}">${c.lb || c.cbm ? `calc ${c.cbm ? `${c.cbm} m³` : ''}${c.lb ? ` · ~${fmtN(c.lb)} lb` : ''}${c.pallets ? ` · ${c.pallets} plt` : ''}` : (o.lines || []).length ? 'no carton data' : ''}${fl.length ? ' ⚠' : c.complete && (o.plan_lb || o.plan_plt) ? ' ✓' : ''}</div>`; })()}</td>
         <td>${s.pallets ? html`${fmtN(s.got)} ctns · ${s.pallets} plt${s.lb ? ` · ${fmtN(s.lb)} lb` : ''}${o.status === 'loading' ? html`<div class="sub">${s.loaded} of ${s.pallets} loaded</div>` : ''}` : '—'}</td>
         <td>${o.load_no ? `Load ${o.load_no}` : '—'}${o.routing ? html`<div class="sub">${o.routing}</div>` : ''}</td>
         <td>${docChips(o, L.tr('en'))}</td><td>${stChip(o)}</td></tr>`; };
@@ -264,6 +283,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const o = await load(req.params.id); const s = OB.summary(o); const ld = o.load || {}; const shipped = o.status === 'shipped';
     const inp = (n, l, v, extra = '') => html`<label>${l}<input name="${n}" value="${v ?? ''}" ${raw(extra)}></label>`;
     const lines = [...(o.lines || []), {}, ...(o.lines || []).length ? [] : [{}]];
+    const prods = (await db.list('products', { select: 'id,product_name,supplier_sku', order: 'product_name.asc' }).catch(() => [])).filter((p) => p.product_name);
+    const pOpts = (l) => [['', l.pack_from === 'po' ? 'Packing from our PO — link a product' : '⚠ Link product…'], ...prods.map((p) => [p.id, `${p.supplier_sku ? `${p.supplier_sku} · ` : ''}${p.product_name}`])];
+    const th = await thumbs(db, (o.lines || []).map((l) => l.product_id));
+    const pname = Object.fromEntries(prods.map((p) => [p.id, p.product_name]));
     opage(req, res, { title: `${o.customer || 'Order'} ${o.po_no || ''}`, body: html`
       <div class="page-heading"><div><a class="small" href="${O}">← Outbound shipments</a><h1>${o.customer || 'New order'} ${o.po_no ? `· PO ${o.po_no}` : ''}</h1><p class="sub">${[o.so_no, OB.STATUS[o.status], o.pickup_date ? `pick-up ${PL.short(o.pickup_date)}${o.pickup_time ? ` ${o.pickup_time}` : ''}` : ''].filter(Boolean).join(' · ')}</p></div>
         <div class="ob-acts"><a class="btn ghost" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener">Pallet labels (4×6)</a><a class="btn ghost" href="${`${B}/${o.id}`}">Warehouse view</a></div></div>
@@ -275,11 +298,17 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <h2 class="sec-h">Routing plan <span class="sub">what the customer approved — the warehouse sees built vs plan</span></h2>
         <div class="ob-f4">${inp('plan_ctns', 'Cartons', o.plan_ctns, 'type="number" min="0"')}${inp('plan_plt', 'Pallets', o.plan_plt, 'type="number" min="0"')}${inp('plan_lb', 'Weight (lb)', o.plan_lb, 'type="number" min="0"')}${inp('trailer', 'Trailer #', o.trailer)}</div>
         <label>Notes <textarea name="notes" rows="2" placeholder="e.g. 50b, 3p, 900lbs DFSU7357159">${o.notes || ''}</textarea></label>
+        ${calcBox(o)}
         <h2 class="sec-h">Items</h2>
-        <table class="ob-lines"><thead><tr><th>SKU</th><th>Description</th><th>Qty (pcs)</th><th>Pcs / carton</th><th>Cartons</th></tr></thead><tbody>
-          ${lines.map((l) => html`<tr><td><input type="hidden" name="l_id" value="${l.id || ''}"><input name="l_sku" value="${l.sku || ''}" ${shipped ? raw('disabled') : ''}></td><td><input name="l_name" value="${l.name || ''}" ${shipped ? raw('disabled') : ''}></td><td><input name="l_qty" type="number" min="0" value="${l.qty || ''}" ${shipped ? raw('disabled') : ''}></td><td><input name="l_upc" type="number" min="0" value="${l.upc || ''}" placeholder="from our POs" ${shipped ? raw('disabled') : ''}></td><td class="sub">${l.id ? fmtN(OB.ctnsOf(l)) || '—' : ''}</td></tr>`)}
+        <table class="ob-lines"><thead><tr><th></th><th>SKU</th><th>Description</th><th>Qty (pcs)</th><th>Pcs / carton</th><th>Cartons</th></tr></thead><tbody>
+          ${lines.map((l) => { const c = l.id ? OB.calc({ lines: [l] }) : null; const dis = shipped ? raw('disabled') : '';
+            return html`<tr class="ob-lr"><td rowspan="2" class="ob-pic">${l.product_id && th[l.product_id] ? html`<img src="${th[l.product_id]}" alt="">` : html`<span class="ob-nopic" aria-hidden="true">${l.id ? (l.product_id ? '□' : '?') : ''}</span>`}</td>
+              <td><input type="hidden" name="l_id" value="${l.id || ''}"><input name="l_sku" value="${l.sku || ''}" ${dis}></td><td><input name="l_name" value="${l.name || ''}" ${dis}></td><td><input name="l_qty" type="number" min="0" value="${l.qty || ''}" ${dis}></td><td><input name="l_upc" type="number" min="0" value="${l.upc || ''}" placeholder="from catalog" ${dis}></td><td class="ob-ct">${l.id ? fmtN(OB.ctnsOf(l)) || '—' : ''}</td></tr>
+            <tr class="ob-lp"><td colspan="5"><div class="ob-prodrow">${ddSel('l_pid', l.product_id || '', pOpts(l), { cls: `ob-dd ${l.id && !l.product_id ? 'need' : ''}` })}
+              ${l.product_id ? html`<a class="small" href="${`/admin/products/${l.product_id}`}" target="_blank" rel="noopener">Open product ↗</a>` : ''}
+              ${l.id && (l.upc || l.kg || l.l) ? html`<span class="sub">${packTxt(l)}${l.pack_from ? ` · from ${FROM[l.pack_from]}` : ''}${c?.cbm ? ` → ${c.cbm} m³` : ''}${c?.kg ? ` · ${fmtN(Math.round(c.kg * 2.20462))} lb` : ''}</span>` : ''}</div></td></tr>`; })}
         </tbody></table>
-        <p class="sub">Pieces per carton come from our POs for that SKU when left blank. Leave a row empty to remove it; save to get another empty row.</p>
+        <p class="sub">Each SKU is matched to the catalog product with the same SKU; packing comes from it (or from our latest PO). Pick a product to link a SKU — the next orders with that SKU link by themselves. Leave a row empty to remove it.</p>
         <div class="ob-save"><button class="btn">Save</button></div></form>
       <aside class="ob-side">
         <div class="card"><h2 class="sec-h">Warehouse</h2>
@@ -296,7 +325,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
   router.post(`${O}/:id`, G(async (req, res) => {
     const o = await load(req.params.id); const { fields: f } = await parseForm(req);
     const arr = (k) => [].concat(f[k] ?? []);
-    const ids = arr('l_id'); const lines = arr('l_sku').map((sku, i) => ({ id: ids[i] || '', sku, name: arr('l_name')[i], qty: arr('l_qty')[i], upc: arr('l_upc')[i] }));
+    const ids = arr('l_id'); const pids = arr('l_pid'); const old = Object.fromEntries((o.lines || []).map((l) => [l.id, l]));
+    // pieces per carton: blank = from the product; a product picked by hand counts as a link (remembered for next orders)
+    const lines = arr('l_sku').map((sku, i) => { const pid = pids[i] || ''; const was = old[ids[i]] || {}; const changed = pid !== (was.product_id || '');
+      return { id: ids[i] || '', sku, name: arr('l_name')[i], qty: arr('l_qty')[i], upc: changed && String(arr('l_upc')[i]) === String(was.upc || '') ? '' : arr('l_upc')[i], product_id: changed ? pid || null : was.pack_from === 'link' ? was.product_id : null }; });
     try { await OB.save(db, o, f, lines, by(req)); flash(res, 'ok', 'Saved'); } catch (e) { flash(res, 'warn', e.message); }
     res.redirect(`${O}/${o.id}`);
   }));

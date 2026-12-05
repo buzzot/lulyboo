@@ -7035,6 +7035,32 @@ test('outbound: pasted rows from the order system → AI reads them → orders (
   assert.equal(db.tables.outbound_orders.length, 1); assert.equal(db.tables.outbound_orders[0].pickup_date, '2026-12-08');
 });
 
+test('outbound: SKUs match catalog products (or a product picked once) → cartons, m³, lb, pallets vs the routing plan', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const owner = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  const OB = require('../src/outbound');
+  const s = await db.insert('suppliers', { name: 'N' });
+  const g = await db.insert('products', { supplier_id: s.id, product_name: 'Grooming kit pink', supplier_sku: 'GKP-001', units_per_carton: 60, carton_l_cm: 52, carton_w_cm: 38, carton_h_cm: 36, carton_gw_kg: 7.4 });
+  const n = await db.insert('products', { supplier_id: s.id, product_name: 'Nasal aspirator', supplier_sku: 'NA-B60', units_per_carton: 60, carton_l_cm: 48, carton_w_cm: 40, carton_h_cm: 42, carton_gw_kg: 8 });
+  const a = (await OB.create(db, { customer: 'Burlington', so_no: 'S1', po_no: 'P1', notes: '50b, 3p, 900lbs' }, [{ sku: 'GKP 001', qty: 3000 }])).order;
+  assert.equal(a.lines[0].product_id, g.id, 'GKP 001 = GKP-001'); assert.equal(a.lines[0].pack_from, 'catalog');
+  const c = OB.calc(a); assert.equal(c.ctns, 50); assert.equal(c.cbm, 3.56); assert.equal(c.pallets, 3); assert.equal(c.lb, Math.round(50 * 7.4 * 2.20462 + 3 * 45)); assert.deepEqual(OB.planCheck(a), []);
+  const b = (await OB.create(db, { customer: 'Burlington', so_no: 'S2', po_no: 'P2', notes: '38b, 2p, 500lbs' }, [{ sku: 'NAKB 001', qty: 2280 }])).order;
+  assert.equal(b.lines[0].product_id, null); assert.equal(OB.calc(b).complete, false);
+  let pg = (await req(base, 'GET', `/admin/outbound/${b.id}`, { cookie: owner })).text; assert.match(pg, /⚠ Link product…/); assert.match(pg, /No carton size \/ weight for NAKB 001/);
+  // pick the product → linked, packing copied, routing weight flagged
+  await req(base, 'POST', `/admin/outbound/${b.id}`, { cookie: owner, form: { customer: 'Burlington', so_no: 'S2', po_no: 'P2', notes: '38b, 2p, 500lbs', plan_ctns: '38', plan_plt: '2', plan_lb: '500', l_id: b.lines[0].id, l_sku: 'NAKB 001', l_name: '', l_qty: '2280', l_upc: '', l_pid: n.id } });
+  const b2 = db.tables.outbound_orders.find((x) => x.id === b.id);
+  assert.equal(b2.lines[0].product_id, n.id); assert.equal(b2.lines[0].pack_from, 'link'); assert.equal(b2.lines[0].kg, 8); assert.equal(OB.ctnsOf(b2.lines[0]), 38);
+  assert.match(OB.planCheck(b2).join(), /Routing says 500 lb, calculated ~760 lb/);
+  pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text; assert.match(pg, /calc 3\.06 m³ · ~760 lb · 2 plt ⚠/);
+  // the next order with that SKU links by itself; saving again keeps the link
+  const c3 = (await OB.create(db, { customer: 'Burlington', so_no: 'S3', po_no: 'P3' }, [{ sku: 'nakb-001', qty: 600 }])).order;
+  assert.equal(c3.lines[0].product_id, n.id); assert.equal(c3.lines[0].upc, 60);
+  await req(base, 'POST', `/admin/outbound/${b.id}`, { cookie: owner, form: { customer: 'Burlington', so_no: 'S2', po_no: 'P2', l_id: b.lines[0].id, l_sku: 'NAKB 001', l_name: '', l_qty: '2280', l_upc: '60', l_pid: n.id } });
+  assert.equal(db.tables.outbound_orders.find((x) => x.id === b.id).lines[0].pack_from, 'link');
+});
+
 test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping orders, POs, invoices, pay with proof)', async (t) => {
   const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
   const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
