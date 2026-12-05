@@ -1,0 +1,237 @@
+'use strict';
+// Outbound shipments: retail orders (Burlington, Ross, TJ Maxx…) picked up from our warehouse by the customer's carrier.
+//   Office    adds orders (pasted / dropped from the order system, AI reads them; or typed) → SO, PO, customer, items, pick-up,
+//             routing # and load #, and the routing plan (cartons · pallets · lb) the customer approved.
+//   Warehouse 1. Build pallets  find the goods, put them on pallets, wrap, sticker, photo of each pallet (required)
+//             2. Load truck     tick each pallet as it goes on, photo of the truck, photo of the signed BOL, trailer / seal
+//             3. Shipped        the office gets a notice (Telegram + bell + email) with built vs routing plan
+// Built vs the routing plan matters: a retailer can charge back when the truck leaves with other counts than routed.
+const now = () => new Date().toISOString();
+const n0 = (v) => Math.max(0, Math.round(Number(String(v ?? '').replace(/[, ]/g, '')) || 0));
+const T_ = 'outbound_orders';
+const isMissing = (e) => /outbound_orders|does not exist|relation|schema cache/i.test(e?.message || '');
+const safe = (s) => String(s || 'photo').replace(/[^\w.\-]+/g, '_').slice(-80);
+const STATUS = { planned: 'Planned', building: 'Building pallets', loading: 'Loading', shipped: 'Shipped' };
+
+async function all(db) { try { return await db.list(T_, { order: 'pickup_date.asc' }); } catch (e) { if (isMissing(e)) return []; throw e; } }
+async function get(db, id) { const o = await db.get(T_, id).catch(() => null); if (!o) { const e = new Error('Order not found'); e.status = 404; throw e; } return o; }
+
+/** "50b, 3p, 900lbs  DFSU7357159" → { ctns: 50, plt: 3, lb: 900, trailer: 'DFSU7357159' } (what's there). */
+function parseNote(s) {
+  const t = String(s || ''); const out = {};
+  const m = (re) => { const x = t.match(re); return x ? n0(x[1]) : null; };
+  const c = m(/(\d[\d,]*)\s*(?:b|bx|box(?:es)?|ctns?|cartons?|cs)\b/i); if (c) out.ctns = c;
+  const p = m(/(\d+)\s*(?:p|plts?|pallets?|pl)\b/i); if (p) out.plt = p;
+  const w = m(/(\d[\d,]*)\s*(?:lbs?|#)\b/i); if (w) out.lb = w;
+  const tr = t.match(/\b([A-Z]{4}\s?\d{6,7})\b/); if (tr) out.trailer = tr[1].replace(/\s/g, '');
+  return out;
+}
+
+/** Cartons per line: qty ÷ pieces per carton (rounded up). */
+const ctnsOf = (l) => (n0(l.upc) ? Math.ceil(n0(l.qty) / n0(l.upc)) : n0(l.ctns));
+/** Pieces per carton for a SKU from our POs (the latest PO line with that SKU). */
+async function packOf(db, sku) {
+  const k = String(sku || '').replace(/\s+/g, '').toUpperCase(); if (!k) return null;
+  const rows = await db.list('plan_orders', { order: 'created_at.desc' }).catch(() => []);
+  const r = rows.find((x) => String(x.sku || '').replace(/\s+/g, '').toUpperCase() === k && (Number(x.units_per_carton) || (Number(x.qty) && Number(x.cartons))));
+  if (!r) return null;
+  const upc = Math.round(Number(r.units_per_carton) || Number(r.qty) / Number(r.cartons));
+  return { upc, kg: Number(r.carton_gw_kg) || null, name: r.product || '' };
+}
+
+/** Totals: built vs the routing plan, per line picked. */
+function summary(o) {
+  const pals = o.pallets || [];
+  const per = {}; for (const p of pals) for (const it of p.items || []) per[it.line] = (per[it.line] || 0) + n0(it.ctns);
+  const lines = (o.lines || []).map((l) => ({ ...l, need: ctnsOf(l), got: per[l.id] || 0 }));
+  const need = lines.reduce((a, l) => a + l.need, 0); const got = lines.reduce((a, l) => a + l.got, 0);
+  const lb = pals.reduce((a, p) => a + n0(p.lb), 0);
+  const plan = { ctns: n0(o.plan_ctns) || need, plt: n0(o.plan_plt), lb: n0(o.plan_lb) };
+  const diffs = [];
+  if (got && plan.ctns && got !== plan.ctns) diffs.push(`${got} cartons, routed ${plan.ctns}`);
+  if (pals.length && plan.plt && pals.length !== plan.plt) diffs.push(`${pals.length} pallets, routed ${plan.plt}`);
+  if (lb && plan.lb && Math.abs(lb - plan.lb) > Math.max(25, plan.lb * 0.05)) diffs.push(`${lb} lb, routed ${plan.lb}`);
+  return { lines, need, got, lb, pallets: pals.length, loaded: pals.filter((p) => p.loaded).length, plan, diffs, left: Math.max(0, need - got) };
+}
+
+async function store(db, id, files, tag) {
+  const out = [];
+  for (const f of files || []) {
+    if (!f?.buffer?.length) continue;
+    const path = `outbound/${id}/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}-${tag}-${safe(f.name)}`;
+    await db.docs.upload(path, f.buffer, f.type || 'image/jpeg');
+    out.push({ name: String(f.name || 'photo.jpg').slice(0, 160), path, type: f.type || 'image/jpeg', at: now() });
+  }
+  return out;
+}
+const log = (o, by, text) => [...(o.log || []), { at: now(), by, text }];
+
+/** Clean the fields of an order (from the office form or the AI). Lines: [{ id, sku, name, qty, upc }]. */
+function clean(f, lines) {
+  const d = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '').slice(0, 10)) ? String(v).slice(0, 10) : null);
+  const s = (v, n = 120) => String(v ?? '').trim().slice(0, n) || null;
+  const note = parseNote(f.notes);
+  return {
+    customer: s(f.customer, 80), so_no: s(f.so_no, 40), po_no: s(f.po_no, 40), order_date: d(f.order_date), ship_date: d(f.ship_date),
+    pickup_date: d(f.pickup_date), pickup_time: s(f.pickup_time, 20), routing: s(f.routing, 60), load_no: s(f.load_no, 60), carrier: s(f.carrier, 80),
+    trailer: s(f.trailer, 30) || note.trailer || null, notes: s(f.notes, 2000),
+    plan_ctns: n0(f.plan_ctns) || note.ctns || null, plan_plt: n0(f.plan_plt) || note.plt || null, plan_lb: n0(f.plan_lb) || note.lb || null,
+    lines: (lines || []).filter((l) => s(l.sku) || s(l.name) || n0(l.qty)).map((l, i) => ({ id: String(l.id || `l${Date.now().toString(36)}${i}`), sku: s(l.sku, 40) || '', name: s(l.name, 160) || '', qty: n0(l.qty), upc: n0(l.upc) || null, ctns: n0(l.ctns) || null })),
+  };
+}
+/** Fill pieces per carton from our POs where the office left it blank. */
+async function fillPack(db, lines) {
+  const out = [];
+  for (const l of lines) { if (l.upc || l.ctns) { out.push(l); continue; } const p = await packOf(db, l.sku); out.push(p ? { ...l, upc: p.upc, name: l.name || p.name } : l); }
+  return out;
+}
+
+async function create(db, f, lines, by = '') {
+  const c = clean(f, await fillPack(db, clean(f, lines).lines));
+  if (!c.customer && !c.po_no && !c.so_no) throw new Error('Add at least the customer and the PO');
+  // the same SO + PO again: update it instead of a duplicate
+  const have = (await all(db)).find((o) => (c.so_no && o.so_no === c.so_no) || (!c.so_no && c.po_no && o.po_no === c.po_no && o.customer === c.customer));
+  if (have) { if (have.status !== 'planned') return { order: have, dup: true }; await db.update(T_, { id: have.id }, { ...c, log: log(have, by, 'Updated from the order system'), updated_at: now() }); return { order: { ...have, ...c }, updated: true }; }
+  const o = await db.insert(T_, { ...c, status: 'planned', pallets: [], load: {}, log: [{ at: now(), by, text: 'Added' }], created_by: by, created_at: now(), updated_at: now() });
+  return { order: o };
+}
+async function save(db, o, f, lines, by = '') {
+  const c = clean(f, await fillPack(db, clean(f, lines).lines));
+  if (o.status === 'shipped') { delete c.lines; }
+  // a line that already has cartons on pallets keeps its id (and can't be dropped while it's on a pallet)
+  if (c.lines) { const used = new Set((o.pallets || []).flatMap((p) => (p.items || []).map((x) => x.line))); const gone = [...used].filter((id) => !c.lines.some((l) => l.id === id));
+    if (gone.length) throw new Error('An item that is already on a pallet can’t be removed — remove its pallet first'); }
+  await db.update(T_, { id: o.id }, { ...c, log: log(o, by, 'Edited'), updated_at: now() });
+}
+
+async function addPallet(db, o, { items = {}, lb, h, photo = [], by = '', config = null }) {
+  if (o.status === 'shipped') throw new Error('Already shipped');
+  const list = (o.lines || []).map((l) => ({ line: l.id, ctns: n0(items[l.id]) })).filter((x) => x.ctns);
+  if (!list.length) throw new Error('Enter the cartons');
+  const ph = await store(db, o.id, photo, 'pallet'); if (!ph.length) throw new Error('Take a photo of the wrapped pallet');
+  const pallets = [...(o.pallets || []), { n: (o.pallets || []).length + 1, items: list, ctns: list.reduce((a, x) => a + x.ctns, 0), lb: n0(lb) || null, h: n0(h) || null, photo: ph[0], at: now(), by, loaded: false }];
+  const first = o.status === 'planned';
+  const patch = { pallets, status: first ? 'building' : o.status, ...(first ? { started_at: now(), started_by: by } : {}), updated_at: now() };
+  await db.update(T_, { id: o.id }, patch);
+  const next = { ...o, ...patch };
+  if (first) await announce(db, config, next, 'start').catch((e) => console.error('Outbound start notice failed:', e.message));
+  return next;
+}
+async function removePallet(db, o, n, by = '') {
+  if (o.status === 'shipped') throw new Error('Already shipped');
+  const p0 = (o.pallets || []).find((p) => p.n === Number(n)); if (!p0) throw new Error('Pallet not found');
+  const pallets = (o.pallets || []).filter((p) => p !== p0).map((p, i) => ({ ...p, n: i + 1 }));
+  await db.update(T_, { id: o.id }, { pallets, log: log(o, by, `Removed pallet ${p0.n} (${p0.ctns} ctns)`), updated_at: now() });
+  await Promise.resolve(db.docs.remove([p0.photo?.path].filter(Boolean))).catch(() => null);
+}
+/** Tick / untick a pallet as it goes on the truck. The first tick → status "loading". */
+async function tick(db, o, n, on, by = '') {
+  if (o.status === 'shipped') throw new Error('Already shipped');
+  const pallets = (o.pallets || []).map((p) => (p.n === Number(n) ? { ...p, loaded: !!on, loaded_at: on ? now() : null, loaded_by: on ? by : null } : p));
+  const load = { ...(o.load || {}) }; if (on && !load.started_at) load.started_at = now();
+  await db.update(T_, { id: o.id }, { pallets, load, status: 'loading', updated_at: now() });
+  return { ...o, pallets, load, status: 'loading' };
+}
+
+/** Truck left: every pallet ticked, a truck photo and the signed BOL. */
+async function ship(db, o, { truck = [], papers = [], trailer = '', seal = '', note = '', loaded = [], by = '', config = null }) {
+  if (o.status === 'shipped') throw new Error('Already shipped');
+  if (!(o.pallets || []).length) throw new Error('Build the pallets first');
+  // ticks sent with the form count too (the phone may have lost a tick on a weak signal)
+  const ticked = new Set([...(o.pallets || []).filter((p) => p.loaded).map((p) => p.n), ...[].concat(loaded).map(Number)]);
+  const at = now();
+  // photos and ticks sent are kept even when something is still missing (nothing to retake on a second try)
+  const tp = await store(db, o.id, truck, 'truck'); const pp = await store(db, o.id, papers, 'bol');
+  const pallets = (o.pallets || []).map((p) => (p.loaded || !ticked.has(p.n) ? p : { ...p, loaded: true, loaded_at: at, loaded_by: by }));
+  const load = { ...(o.load || {}), started_at: o.load?.started_at || at, truck: [...(o.load?.truck || []), ...tp], papers: [...(o.load?.papers || []), ...pp], trailer: String(trailer || o.load?.trailer || o.trailer || '').trim().slice(0, 30), seal: String(seal || o.load?.seal || '').trim().slice(0, 30), note: String(note || o.load?.note || '').trim().slice(0, 1000) };
+  const miss = pallets.filter((p) => !p.loaded);
+  const err = miss.length ? `Tick pallet ${miss.map((p) => `#${p.n}`).join(', ')} — is it on the truck?` : !load.truck.length ? 'Take a photo of the truck (trailer number)' : !load.papers.length ? "Take a photo of the driver's papers (signed BOL)" : '';
+  if (err) { await db.update(T_, { id: o.id }, { pallets, load, status: 'loading', updated_at: at }); throw new Error(err); }
+  const s = summary({ ...o, pallets });
+  const patch = { pallets, load, status: 'shipped', shipped_at: at, shipped_by: by, result: { ctns: s.got, plt: s.pallets, lb: s.lb, diffs: s.diffs }, log: log(o, by, `Shipped — ${s.pallets} pallets, ${s.got} cartons${s.lb ? `, ${s.lb} lb` : ''}${s.diffs.length ? ` (${s.diffs.join('; ')})` : ''}`), updated_at: at };
+  await db.update(T_, { id: o.id }, patch);
+  const done = { ...o, ...patch };
+  await announce(db, config, done, 'shipped').catch((e) => console.error('Outbound shipped notice failed:', e.message));
+  return done;
+}
+/** Admin: undo "shipped" (a mistake) — back to loading. */
+async function reopen(db, o, by = '') {
+  if (o.status !== 'shipped') return;
+  await db.update(T_, { id: o.id }, { status: 'loading', shipped_at: null, shipped_by: null, log: log(o, by, 'Reopened — not shipped yet'), updated_at: now() });
+}
+
+const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
+const took = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+const nameOf = (o) => [o.customer, o.po_no ? `PO ${o.po_no}` : '', o.so_no].filter(Boolean).join(' · ') || 'Order';
+/** Pallets started (bell + Telegram) / truck left (bell + Telegram + email to the owners and Jess). */
+async function announce(db, config, o, phase) {
+  const P = require('./placement'); const link = `/admin/outbound/${o.id}`; const s = summary(o);
+  if (phase === 'start') {
+    await P.notify(db, { kind: 'outbound', ref: o.id, link, action: false, icon: '📦', title: `${nameOf(o)} — building pallets`,
+      body: `${tm(o.started_at)}${o.started_by ? ` by ${o.started_by}` : ''} · ${s.need} cartons to ship${o.pickup_date ? ` · pick-up ${o.pickup_date}${o.pickup_time ? ` ${o.pickup_time}` : ''}` : ''}` });
+    return;
+  }
+  const title = `${nameOf(o)} — shipped${s.diffs.length ? ', different from the routing' : ''}`;
+  const facts = `${s.pallets} pallet${s.pallets === 1 ? '' : 's'} · ${s.got} cartons${s.lb ? ` · ${s.lb} lb` : ''}${o.load?.trailer ? ` · trailer ${o.load.trailer}` : ''}${o.shipped_by ? ` · ${o.shipped_by}` : ''}`
+    + `\nRouting plan: ${s.plan.ctns || '—'} ctns · ${s.plan.plt || '—'} plt · ${s.plan.lb || '—'} lb${s.diffs.length ? ` — ${s.diffs.join('; ')}` : ' ✓'}`
+    + (o.started_at ? `\nPallets ${tm(o.started_at)} → truck left ${tm(o.shipped_at)} (${took(o.started_at, o.shipped_at)})` : '');
+  await P.notify(db, { kind: 'outbound', ref: o.id, link, icon: s.diffs.length ? '⚠️' : '🚛', title, body: facts, action: !!s.diffs.length });
+  if (!config) return;
+  try {
+    const { sendEmail, layout, esc } = require('./email');
+    const to = [...new Set([...require('./projects').ownerEmails(), 'jess@lulyboo.com'])];
+    const text = `${title}.\n\n${facts}\n\nPhotos and the signed BOL:\n${process.env.PUBLIC_URL || ''}${link}`;
+    await sendEmail(config, { to, subject: title, text,
+      html: layout({ english: true, preheader: facts.split('\n')[0], body: `<tr><td style="padding:24px 0 30px;">${esc(text).split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px;font-size:15px;line-height:24px;">${x.replace(/\n/g, '<br>')}</p>`).join('')}</td></tr>` }) });
+  } catch (e) { console.error('Outbound shipped email failed:', e.message); }
+}
+
+/** 4×6 pallet labels: one per pallet (built, or the routed count before they're built). */
+function labelsPdf(o) {
+  const PDF = require('./pdf'); const d = PDF.doc({ w: 288, h: 432 }); const s = summary(o);
+  const N = Math.max(s.pallets, n0(o.plan_plt), 1);
+  for (let i = 1; i <= N; i++) {
+    if (i > 1) d.page();
+    const p = (o.pallets || []).find((x) => x.n === i);
+    d.rect(14, 14, 260, 404, { fill: '#ffffff', stroke: '#000000' });
+    d.text(24, 26, 'SHIP TO', { size: 8, color: '#555555' });
+    d.text(24, 38, PDF.fit(String(o.customer || '').toUpperCase(), 240, 24, true), { size: 24, bold: true });
+    d.line(14, 76, 274, 76, { color: '#000000', width: 1 });
+    d.text(24, 86, 'PO', { size: 8, color: '#555555' }); d.text(24, 98, PDF.fit(o.po_no || '—', 240, 22, true), { size: 22, bold: true });
+    d.text(24, 132, 'SO', { size: 8, color: '#555555' }); d.text(24, 144, PDF.fit(o.so_no || '—', 240, 13), { size: 13 });
+    d.line(14, 168, 274, 168, { color: '#000000', width: 1 });
+    d.text(14, 182, 'PALLET', { size: 10, bold: true, align: 'center', width: 260 });
+    d.text(14, 198, `${i} OF ${N}`, { size: 54, bold: true, align: 'center', width: 260 });
+    d.line(14, 266, 274, 266, { color: '#000000', width: 1 });
+    const items = p ? p.items.map((x) => { const l = (o.lines || []).find((y) => y.id === x.line) || {}; return `${l.sku || l.name || ''}  ·  ${x.ctns} ctns`; }) : (o.lines || []).map((l) => l.sku || l.name || '');
+    d.text(24, 276, p ? `CARTONS ON THIS PALLET: ${p.ctns}` : 'CARTONS: ______', { size: 11, bold: true });
+    items.slice(0, 5).forEach((t, k) => d.text(24, 294 + k * 14, PDF.fit(t, 240, 10), { size: 10 }));
+    d.line(14, 368, 274, 368, { color: '#000000', width: 1 });
+    d.text(24, 376, PDF.fit(`Load ${o.load_no || '—'}${o.routing ? `   ·   ${o.routing}` : ''}`, 240, 9), { size: 9 });
+    d.text(24, 392, PDF.fit(`Pick-up ${o.pickup_date || '—'}${o.carrier ? `   ·   ${o.carrier}` : ''}   ·   From: Lulyboo`, 240, 8), { size: 8, color: '#555555' });
+  }
+  return d.end();
+}
+
+/** AI: read orders from a screenshot / PDF / pasted text of the order system. */
+async function extract({ text = '', file = null }) {
+  const AI = require('./ai'); const str = { type: 'string' }; const int = { type: 'integer' };
+  const tool = { name: 'record_orders', description: 'Record every customer order (sales order) in the input.',
+    input_schema: { type: 'object', properties: { orders: { type: 'array', items: { type: 'object', properties: {
+      customer: { type: 'string', description: 'The retail customer, e.g. Burlington, Ross, TJ Maxx' }, so_no: { type: 'string', description: 'Sales order no., e.g. S-ORD134310' }, po_no: { type: 'string', description: "The customer's PO no." },
+      order_date: { type: 'string', description: 'YYYY-MM-DD' }, ship_date: { type: 'string', description: 'Requested ship date YYYY-MM-DD' },
+      pickup_date: { type: 'string', description: 'Pickup date YYYY-MM-DD' }, pickup_time: str,
+      routing: { type: 'string', description: 'Routing no., e.g. "RTS ID: 42640977"' }, load_no: { type: 'string', description: 'Carrier load no., e.g. CS0001158524' }, carrier: str,
+      notes: { type: 'string', description: 'The notes exactly as written (e.g. "50b, 3p, 900lbs DFSU7357159")' },
+      plan_ctns: { type: 'integer', description: 'Cartons/boxes in the routing (e.g. 50 from "50b")' }, plan_plt: { type: 'integer', description: 'Pallets (e.g. 3 from "3p")' }, plan_lb: { type: 'integer', description: 'Weight in lb' },
+      trailer: { type: 'string', description: 'Trailer / container no. if written (4 letters + 6-7 digits)' },
+      lines: { type: 'array', items: { type: 'object', properties: { sku: str, name: { type: 'string', description: 'Item description' }, qty: { type: 'integer', description: 'Quantity in pieces' } }, required: ['qty'] } },
+    }, required: ['lines'] } } }, required: ['orders'] } };
+  const content = [];
+  if (file) { const data = file.buffer.toString('base64'); content.push(file.type === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } } : { type: 'image', source: { type: 'base64', media_type: file.type || 'image/png', data } }); }
+  content.push({ type: 'text', text: `Read the customer orders to ship from our warehouse.${text ? `\n\n${String(text).slice(0, 30000)}` : ''}` });
+  const { result } = await AI.callTool({ tool, content, maxTokens: 8000, system: 'You read sales orders from an order-management system (screenshots, PDFs, pasted rows) for a US importer that ships to retailers. Copy numbers and IDs exactly. Prices are not needed. Dates as YYYY-MM-DD (the year is 2026 unless written). Never invent values.' });
+  return result.orders || [];
+}
+
+module.exports = { STATUS, all, get, parseNote, ctnsOf, packOf, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };

@@ -140,11 +140,11 @@ function adminNav(active) {
     return { home: '/admin/finance', label: 'Finance', groups, settings: null, items: groups, admin: true, finance: true };
   }
   if (staff?.role === 'warehouse') {
-    const groups = [{ label: 'Receiving', href: '/admin/wh', active: on('wh') }];
+    const groups = [{ label: 'Receiving', href: '/admin/wh', active: on('wh') }, { label: 'Shipping', href: '/admin/whs', active: on('whs') }];
     return { home: '/admin/wh', label: 'Receiving', groups, settings: null, items: groups, admin: true, wh: true, lite: true };
   }
   if (staff?.role === 'whmanager') {
-    const groups = [{ label: 'Warehouse', href: '/admin/warehouse', active: on('warehouse') }, { label: 'Receiving', href: '/admin/wh', active: on('wh') }];
+    const groups = [{ label: 'Warehouse', href: '/admin/warehouse', active: on('warehouse') }, { label: 'Receiving', href: '/admin/wh', active: on('wh') }, { label: 'Shipping', href: '/admin/whs', active: on('whs') }];
     return { home: '/admin/warehouse', label: 'Warehouse', groups, settings: null, items: groups, admin: true, lite: true };
   }
   if (staff?.role === 'development') {
@@ -166,7 +166,7 @@ function adminNav(active) {
     group('Sourcing', [['suppliers', '/admin/suppliers', 'Suppliers', 'Factories, contacts, CRM status'], ['requests', '/admin/requests', 'RFQs & requests', 'Info requests to suppliers'], ['projects', '/admin/projects', 'Development', 'New product projects'], ['samples', '/admin/samples', 'Samples', 'Sample requests & tracking']]),
     group('Catalog', [['products', '/admin/products', 'Products', 'Supplier products'], ['pricing', '/admin/pricing', 'Pricing', 'Landed cost & margins'], ['categories', '/admin/categories', 'Categories', 'Category list'], ['archive', '/admin/archive', 'Archive', 'Archived products']]),
     group('Orders', [['orders', '/admin/orders', 'Purchase orders', 'All POs'], ['placement', '/admin/orders/placement', 'PO placement', 'Sent POs waiting for the supplier'], ['planning', '/admin/logistics/planning', 'Container planning', 'Group POs by ready date'], ['load', '/admin/logistics/planning/load', 'Load containers', 'Fill 20GP / 40GP / 40HQ / LCL'], ['inspections', '/admin/orders/inspections', 'Inspections', 'Quality checks before shipping'], ['shipping', '/admin/orders/shipping', 'Shipping documents', 'Loading confirmations & docs'], ['shipments', '/admin/orders/shipments', 'Shipments', 'In transit & delivered'], ['payments', '/admin/orders/payments', 'Payments', 'Supplier payments & reminders'], ['finance', '/admin/finance', 'Accountant view', 'Payments, documents, slips'], ['orders-import', '/admin/logistics/planning/import', 'Import orders', 'PO / PL with AI']]),
-    group('Operations', [['logistics', '/admin/logistics', 'Logistics', 'Shipments & forwarders'], ['warehouse', '/admin/warehouse', 'Warehouse', 'Deliveries, LFD, POD & receipts'], ['crm', '/admin/crm', 'Follow-ups', 'CRM tasks'], ['calendar', '/admin/crm/calendar', 'Calendar', 'Activities & supplier holidays']]),
+    group('Operations', [['logistics', '/admin/logistics', 'Logistics', 'Shipments & forwarders'], ['warehouse', '/admin/warehouse', 'Warehouse', 'Deliveries, LFD, POD & receipts'], ['outbound', '/admin/outbound', 'Outbound shipments', 'Retail orders picked up from our warehouse'], ['crm', '/admin/crm', 'Follow-ups', 'CRM tasks'], ['calendar', '/admin/crm/calendar', 'Calendar', 'Activities & supplier holidays']]),
     group('AI Tools', [['ai', '/admin/ai', 'AI Assistant', 'Ask about your data']]),
   ];
   const showSettings = !staff || STAFF.can(staff.role, 'settings');

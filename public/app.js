@@ -3727,3 +3727,26 @@
     document.querySelectorAll('.btn.is-busy').forEach(function (b) { b.classList.remove('is-busy'); b.disabled = false; if (b.dataset.was != null) b.innerHTML = b.dataset.was; });
   });
 })();
+
+// Shipping → Load truck: each tick is saved right away (no reload, photos already chosen stay); "Truck left" needs every pallet ticked.
+(function () {
+  var form = document.querySelector('form[data-sh-load]'); if (!form) return;
+  var base = form.getAttribute('data-sh-load'), need = form.querySelector('[data-sh-need]');
+  form.querySelectorAll('[data-sh-tick]').forEach(function (cb) {
+    cb.addEventListener('change', function () {
+      var row = cb.closest('.sh-pal'); if (row) row.classList.toggle('on', cb.checked);
+      if (navigator.vibrate) { try { navigator.vibrate(8); } catch (e) { /* not allowed */ } }
+      if (need && need.hasAttribute('data-sh-shown')) { need.textContent = ''; need.removeAttribute('data-sh-shown'); }
+      var x = new XMLHttpRequest(); x.open('POST', base + '/pallet/' + cb.getAttribute('data-sh-tick') + '/tick'); x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded'); x.send('on=' + (cb.checked ? '1' : '0'));
+    });
+  });
+  // before the photo upload takes the submit over
+  window.addEventListener('submit', function (e) {
+    if (e.target !== form) return;
+    var open = Array.prototype.filter.call(form.querySelectorAll('[data-sh-tick]'), function (cb) { return !cb.checked; });
+    if (!open.length) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (need) { need.textContent = form.getAttribute('data-sh-msg') + ': #' + open.map(function (cb) { return cb.getAttribute('data-sh-tick'); }).join(', #'); need.setAttribute('data-sh-shown', ''); }
+    open[0].closest('.sh-pal').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, true);
+})();

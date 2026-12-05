@@ -6956,6 +6956,85 @@ test('pallet photo captions carry the SKU, pallet number and cartons (phone item
   assert.doesNotMatch(src, /palCap\(p\)|palCap\(x\.p\)|palCap\(p, T\)/);
 });
 
+test('outbound shipping: office adds an order, warehouse builds pallets (photo each), ticks them on the truck, BOL photo → shipped', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((c) => c.split(';')[0]).join('; ');
+  const flashOf = (r) => { const c = r.cookies.find((x) => x.startsWith('lb_flash=')); return c ? decodeURIComponent(c.split(';')[0].slice(9)) : ''; };
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const OB = require('../src/outbound');
+  assert.deepEqual(OB.parseNote('50b, 3p, 900lbs\nDFSU7357159'), { ctns: 50, plt: 3, lb: 900, trailer: 'DFSU7357159' });
+  // our PO knows the pieces per carton for the SKU
+  const s = await db.insert('suppliers', { name: 'Ningbo' });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '600030', sku: 'GKP 001', product: 'Grooming kit', qty: 6000, cartons: 100, created_at: '2026-10-01T00:00:00Z' });
+  // office: type an order
+  const nw = await req(base, 'POST', '/admin/outbound/new', { cookie: owner }); const id = nw.location.split('/').pop();
+  const T = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+  await req(base, 'POST', `/admin/outbound/${id}`, { cookie: owner, form: { customer: 'Burlington', so_no: 'S-ORD134310', po_no: '385509302', pickup_date: T, pickup_time: '2:00pm', routing: 'RTS ID: 42640977', load_no: 'CS0001158524', notes: '50b, 3p, 900lbs DFSU7357159', l_id: '', l_sku: 'GKP 001', l_name: 'Grooming kit 14 piece set - pink', l_qty: '3000', l_upc: '' } });
+  let o = db.tables.outbound_orders[0];
+  assert.equal(o.plan_ctns, 50); assert.equal(o.plan_plt, 3); assert.equal(o.plan_lb, 900); assert.equal(o.trailer, 'DFSU7357159'); assert.equal(o.lines[0].upc, 60, 'pcs per carton from our PO');
+  let pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text;
+  assert.match(pg, /Burlington/); assert.match(pg, /50 ctns · 3 plt · 900 lb/);
+  // warehouse login
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jess Ruiz', username: 'jess', email: 'jess@lulyboo.com', role: 'warehouse', password: 'temp-pass-1234' } });
+  const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'jess', password: 'temp-pass-1234' } }));
+  const jess = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'jess-pass-5678', confirm: 'jess-pass-5678' } }));
+  assert.equal((await req(base, 'GET', '/admin/outbound', { cookie: jess })).status, 403, 'office page is not for the warehouse');
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text;
+  assert.match(pg, /href="\/admin\/whs" class="on"|class="on"[^>]*href="\/admin\/whs"|>Shipping</); assert.match(pg, /PO 385509302/); assert.doesNotMatch(pg, /\$/, 'no prices');
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text;
+  assert.match(pg, /of 50 cartons/); assert.match(pg, /Photo of the wrapped pallet/); assert.match(pg, /data-wr-set="17"/, 'chip: cartons per routed pallet');
+  const post = async (p, fields, files = {}) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) [].concat(v).forEach((x) => fd.append(k, x)); for (const [k, n] of Object.entries(files)) fd.append(k, new Blob([Buffer.from('jpg')], { type: 'image/jpeg' }), n);
+    const r = await fetch(base + p, { method: 'POST', body: fd, redirect: 'manual', headers: { cookie: jess } }); return { status: r.status, location: r.headers.get('location'), cookies: r.headers.getSetCookie() }; };
+  const line = o.lines[0].id;
+  let r = await post(`/admin/whs/${id}/pallet`, { [`c_${line}`]: '17', lb: '305' });
+  assert.match(flashOf(r), /photo of the wrapped pallet/i, 'photo required'); assert.equal(db.tables.outbound_orders[0].pallets.length, 0);
+  await post(`/admin/whs/${id}/pallet`, { [`c_${line}`]: '17', lb: '305' }, { photo: 'p1.jpg' });
+  await post(`/admin/whs/${id}/pallet`, { [`c_${line}`]: '17', lb: '300' }, { photo: 'p2.jpg' });
+  await post(`/admin/whs/${id}/pallet`, { [`c_${line}`]: '16', lb: '300' }, { photo: 'p3.jpg' });
+  o = db.tables.outbound_orders[0]; assert.equal(o.status, 'building'); assert.equal(o.pallets.length, 3); assert.equal(OB.summary(o).got, 50); assert.deepEqual(OB.summary(o).diffs, []);
+  assert.ok(db.tables.notifications.some((n) => /building pallets/.test(n.title)));
+  // labels PDF: 3 pages
+  const lab = await fetch(`${base}/admin/whs/${id}/labels.pdf`, { headers: { cookie: jess } }); const pdf = Buffer.from(await lab.arrayBuffer()).toString('latin1');
+  assert.equal(lab.headers.get('content-type'), 'application/pdf'); assert.match(pdf, /\/Count 3/); assert.match(pdf, /MediaBox \[0 0 288 432\]/); assert.match(pdf, /1 OF 3/);
+  // load truck: tick 2 of 3, ship refused; tick sent with the form counts
+  for (const n of [1, 2]) { const x = await req(base, 'POST', `/admin/whs/${id}/pallet/${n}/tick`, { cookie: jess, form: { on: '1' } }); assert.equal(JSON.parse(x.text).loaded, n); }
+  assert.equal(db.tables.outbound_orders[0].status, 'loading');
+  pg = (await req(base, 'GET', `/admin/whs/${id}/load`, { cookie: jess })).text; assert.match(pg, /data-sh-tick="3"/); assert.match(pg, /value="DFSU7357159"/);
+  r = await post(`/admin/whs/${id}/ship`, { trailer: 'DFSU7357159' }, { truck: 't.jpg', papers: 'bol.jpg' });
+  assert.match(flashOf(r), /Tick pallet #3/); assert.equal(db.tables.outbound_orders[0].status, 'loading');
+  assert.equal(db.tables.outbound_orders[0].load.papers.length, 1, 'photos sent are kept — nothing to retake');
+  r = await post(`/admin/whs/${id}/ship`, { trailer: 'DFSU7357159', seal: '0451123', loaded: '3' }, {});
+  o = db.tables.outbound_orders[0]; assert.equal(o.status, 'shipped'); assert.equal(o.load.papers.length, 1); assert.equal(o.load.truck.length, 1); assert.equal(o.load.seal, '0451123'); assert.ok(o.pallets.every((p) => p.loaded));
+  assert.ok(db.tables.notifications.some((n) => /shipped/.test(n.title) && /Routing plan: 50 ctns · 3 plt · 900 lb ✓/.test(n.body)));
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Shipped ·/); assert.match(pg, /data-cap-mid="GKP 001"/);
+  // photos only for this order
+  const ph = o.pallets[0].photo.path; assert.equal((await fetch(`${base}/admin/whs/photo/${id}?path=${encodeURIComponent(ph)}`, { headers: { cookie: jess } })).status, 200);
+  assert.equal((await fetch(`${base}/admin/whs/photo/${id}?path=${encodeURIComponent('receiving/x/y.jpg')}`, { headers: { cookie: jess } })).status, 404);
+  // Spanish for the warehouse
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: `${jess}; wh_lang=es` })).text; assert.match(pg, /Envíos/);
+  // routing differences are flagged
+  const o2 = { ...o, pallets: [...o.pallets, { n: 4, items: [{ line, ctns: 1 }], ctns: 1, lb: 10 }] }; assert.deepEqual(OB.summary(o2).diffs, ['51 cartons, routed 50', '4 pallets, routed 3']);
+  // office: admin can undo shipped, then delete
+  assert.equal((await req(base, 'POST', `/admin/outbound/${id}/reopen`, { cookie: owner })).status, 303); assert.equal(db.tables.outbound_orders[0].status, 'loading');
+  assert.equal((await req(base, 'POST', `/admin/outbound/${id}/delete`, { cookie: jess })).status, 403);
+  await req(base, 'POST', `/admin/outbound/${id}/delete`, { cookie: owner }); assert.equal(db.tables.outbound_orders.length, 0);
+});
+
+test('outbound: pasted rows from the order system → AI reads them → orders (same SO again updates, no duplicate)', async (t) => {
+  const db = seedDb(); const realFetch = global.fetch; process.env.ANTHROPIC_API_KEY = 'k';
+  const ai = { orders: [{ customer: 'Burlington', so_no: 'S-ORD134310', po_no: '385509302', pickup_date: '2026-12-07', routing: 'RTS ID: 42640977', load_no: 'CS0001158524', notes: '50b, 3p, 900lbs', lines: [{ sku: 'GKP 001', name: 'Grooming kit 14 piece set - pink', qty: 3000 }] }] };
+  global.fetch = async (url, o) => (String(url).startsWith('https://api.anthropic.com') ? new Response(JSON.stringify({ model: 'm', content: [{ type: 'tool_use', name: 'record_orders', input: ai }] }), { status: 200 }) : realFetch(url, o));
+  const { server, base } = await startServer(db); t.after(() => { server.close(); global.fetch = realFetch; delete process.env.ANTHROPIC_API_KEY; });
+  const owner = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  const fd = new FormData(); fd.set('text', 'S-ORD134310 385509302 Burlington …');
+  let r = await fetch(`${base}/admin/outbound/import`, { method: 'POST', body: fd, redirect: 'manual', headers: { cookie: owner } });
+  assert.equal(r.status, 303); assert.equal(db.tables.outbound_orders.length, 1); const o = db.tables.outbound_orders[0];
+  assert.equal(r.headers.get('location'), `/admin/outbound/${o.id}`); assert.equal(o.plan_plt, 3); assert.equal(o.lines[0].qty, 3000);
+  ai.orders[0].pickup_date = '2026-12-08';
+  r = await fetch(`${base}/admin/outbound/import`, { method: 'POST', body: fd, redirect: 'manual', headers: { cookie: owner } });
+  assert.equal(db.tables.outbound_orders.length, 1); assert.equal(db.tables.outbound_orders[0].pickup_date, '2026-12-08');
+});
+
 test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping orders, POs, invoices, pay with proof)', async (t) => {
   const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
   const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');

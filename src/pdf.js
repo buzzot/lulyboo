@@ -27,24 +27,25 @@ function fit(s, max, size = 10, bold = false) {
   return t + '...';
 }
 
-function doc() {
+function doc({ w = W, h = H } = {}) { // US Letter unless a size is given (e.g. a 4×6 label: { w: 288, h: 432 })
+  const PW = w, PH = h;
   const pages = []; let cur = null;
   const page = () => { cur = []; pages.push(cur); return api; };
   const api = {
-    W, H, width, fit,
+    W: PW, H: PH, width, fit,
     page,
     text(x, y, s, { size = 10, bold = false, color = '#222222', align = 'left', width: w = 0 } = {}) {
       let tx = x; const tw = width(s, size, bold);
       if (align === 'right') tx = x + w - tw; else if (align === 'center') tx = x + (w - tw) / 2;
-      cur.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${rgb(color)} rg ${tx.toFixed(2)} ${(H - y - size).toFixed(2)} Td (${esc(s)}) Tj ET`);
+      cur.push(`BT /${bold ? 'F2' : 'F1'} ${size} Tf ${rgb(color)} rg ${tx.toFixed(2)} ${(PH - y - size).toFixed(2)} Td (${esc(s)}) Tj ET`);
       return api;
     },
     rect(x, y, w, h, { fill = '#eeeeee', stroke = null } = {}) {
-      cur.push(`${rgb(fill)} rg ${stroke ? `${rgb(stroke)} RG ` : ''}${x.toFixed(2)} ${(H - y - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re ${stroke ? 'B' : 'f'}`);
+      cur.push(`${rgb(fill)} rg ${stroke ? `${rgb(stroke)} RG ` : ''}${x.toFixed(2)} ${(PH - y - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re ${stroke ? 'B' : 'f'}`);
       return api;
     },
     line(x1, y1, x2, y2, { color = '#dddddd', width: lw = 0.6 } = {}) {
-      cur.push(`${rgb(color)} RG ${lw} w ${x1.toFixed(2)} ${(H - y1).toFixed(2)} m ${x2.toFixed(2)} ${(H - y2).toFixed(2)} l S`);
+      cur.push(`${rgb(color)} RG ${lw} w ${x1.toFixed(2)} ${(PH - y1).toFixed(2)} m ${x2.toFixed(2)} ${(PH - y2).toFixed(2)} l S`);
       return api;
     },
     end() {
@@ -57,7 +58,7 @@ function doc() {
       for (const p of pages) {
         const stream = Buffer.from(p.join('\n'), 'latin1');
         const c = add(`<< /Length ${stream.length} >>\nstream\n${stream.toString('latin1')}\nendstream`);
-        kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${c} 0 R >>`));
+        kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${c} 0 R >>`));
       }
       objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
       objs[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;

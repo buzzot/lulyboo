@@ -61,6 +61,27 @@ const ES = {
   'This receiving is closed': 'Esta recepción está cerrada', 'No photo received': 'No se recibió ninguna foto', 'Item not found': 'Artículo no encontrado',
   'This receiving is already submitted': 'Esta recepción ya fue enviada', 'Enter the cartons': 'Escriba las cajas', 'Already submitted': 'Ya fue enviado',
   'Already marked delivered — this count is final': 'Ya está marcado como entregado — este conteo es final',
+  // shipping (outbound)
+  'Shipping': 'Envíos', 'No date': 'Sin fecha', 'Pallet labels (4×6) to print': 'Etiquetas de tarima (4×6) para imprimir', 'Labels': 'Etiquetas', 'Order': 'Pedido',
+  'pick-up': 'recogida', 'Load': 'Carga', 'Routing plan vs built': 'Plan de ruta vs armado', 'of {n} pallets': 'de {n} tarimas', 'of {n} lb': 'de {n} lb',
+  'Different from the routing — tell the office before the truck leaves:': 'Diferente al plan de ruta — avise a la oficina antes de que salga el camión:',
+  'Pallets: {n} built · {got} of {need} cartons': 'Tarimas: {n} armadas · {got} de {need} cajas', 'Truck loading · {a} of {b} pallets on': 'Cargando camión · {a} de {b} tarimas arriba',
+  'Shipped': 'Enviado', 'plt': 'tar', 'Start': 'Empezar', 'Loading now': 'Cargando ahora', 'Pick up today': 'Recogida hoy', 'Pick-ups': 'Recogidas', 'No pick-ups planned.': 'No hay recogidas programadas.',
+  'pcs': 'pzs', 'pcs/ctn': 'pzs/caja', 'on pallets': 'en tarimas', 'Remove pallet {n} ({c} ctns)?': '¿Quitar la tarima {n} ({c} cajas)?',
+  'No pallets yet. Tap + Pallet when the first pallet is wrapped and has its sticker.': 'Todavía no hay tarimas. Toque + Tarima cuando la primera tarima esté emplayada y con su etiqueta.',
+  'Load truck': 'Cargar camión', 'Build pallets': 'Armar tarimas', 'of {n}': 'de {n}', 'Cartons of {s}': 'Cajas de {s}', 'Cartons of each item on this pallet': 'Cajas de cada artículo en esta tarima', '{n} left': 'faltan {n}',
+  'Weight': 'Peso', 'lb · optional': 'lb · opcional', 'Height': 'Altura', 'in · optional': 'pulg · opcional', 'Save pallet': 'Guardar tarima', 'Pallet {n} saved — {c} cartons': 'Tarima {n} guardada — {c} cajas',
+  'Photo of the wrapped pallet': 'Foto de la tarima emplayada', 'the wrapped pallet': 'la tarima emplayada', 'The sticker must be readable in the photo': 'La etiqueta debe leerse en la foto',
+  'Build the pallets first': 'Primero arme las tarimas', 'Before the driver leaves': 'Antes de que se vaya el chofer', 'Trailer number is': 'El número de caja/tráiler es',
+  'All {n} pallets are on the truck — tick each one': 'Las {n} tarimas están en el camión — marque cada una', 'The driver signed the BOL: {p} pallets, {c} cartons': 'El chofer firmó el BOL: {p} tarimas, {c} cajas',
+  'Tick every pallet on the truck': 'Marque cada tarima en el camión', 'Tick each pallet as it goes on': 'Marque cada tarima al subirla', 'Already saved': 'Ya guardadas',
+  'Truck': 'Camión', 'Trailer number, then the pallets inside. At least 1.': 'Número del tráiler, luego las tarimas adentro. Mínimo 1.', 'Signed BOL — every page. At least 1.': 'BOL firmado — todas las páginas. Mínimo 1.',
+  'Trailer #': 'Tráiler #', 'Seal #': 'Sello #', 'Anything the office should know': 'Algo que la oficina deba saber', 'Truck left — shipped': 'El camión salió — enviado',
+  'Shipped — the office has been told': 'Enviado — se avisó a la oficina', 'trailer': 'tráiler', 'Different from the routing': 'Diferente al plan de ruta',
+  'Loading time': 'Tiempo de carga', 'First pallet → truck left': 'Primera tarima → salida del camión', 'Routing plan': 'Plan de ruta', 'Shipped by': 'Enviado por', 'Truck and BOL': 'Camión y BOL',
+  'Order details and history →': 'Detalles e historial del pedido →', 'Back to Shipping': 'Volver a Envíos',
+  'Take a photo of the wrapped pallet': 'Tome una foto de la tarima emplayada', 'Take a photo of the truck (trailer number)': 'Tome una foto del camión (número del tráiler)',
+  "Take a photo of the driver's papers (signed BOL)": 'Tome una foto de los papeles del chofer (BOL firmado)', 'Already shipped': 'Ya fue enviado', 'Pallet not found': 'Tarima no encontrada',
 };
 // plurals: [one, many]
 const PLURAL = {
@@ -89,6 +110,7 @@ function tr(lang) {
   T.err = (msg) => { const m = String(msg || ''); if (!es) return m; if (ES[m]) return ES[m];
     const k = m.match(/^Keep at least one (.+) photo$/); if (k) return `Deje al menos una foto (${k[1] === 'container' ? 'contenedor' : 'papeles del chofer'})`;
     const n = m.match(/^Add a note for (.+) — counted (\d+), packing list (\d+)$/); if (n) return `Agregue una nota para ${n[1]} — contadas ${n[2]}, lista de empaque ${n[3]}`;
+    const tk = m.match(/^Tick pallet (.+) — is it on the truck\?$/); if (tk) return `Marque la tarima ${tk[1]} — ¿está en el camión?`;
     return m; };
   // dates: weekday + short date in the language
   T.wk = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00Z`).toLocaleDateString(es ? 'es-MX' : 'en-US', { weekday: 'short', timeZone: 'UTC' }).replace('.', '') : '');
