@@ -6949,6 +6949,13 @@ test('photo uploads: receiving forms are marked for shrinking; an upload sent by
   const js = require('fs').readFileSync(require('path').join(__dirname, '..', 'public/app.js'), 'utf8'); assert.match(js, /shrink\(it\.file, 2016,/);
 });
 
+test('pallet photo captions carry the SKU, pallet number and cartons (phone item screen too)', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src/routes/receiving.js'), 'utf8');
+  assert.match(src, /const palCap = \(p, T = EN, l = null\) => raw\(` data-cap="\$\{html`\$\{l \? `\$\{l\.sku \|\| l\.name\} · ` : ''\}/);
+  assert.match(src, /photo\(rc\.id, p\.photo, 'sm', 'rc', palCap\(p, T, l\)\)/);
+  assert.doesNotMatch(src, /palCap\(p\)|palCap\(x\.p\)|palCap\(p, T\)/);
+});
+
 test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping orders, POs, invoices, pay with proof)', async (t) => {
   const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
   const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
