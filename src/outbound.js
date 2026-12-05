@@ -53,6 +53,35 @@ function packFor(ctx, sku, pickedId = null) {
     l: pick(p?.carton_l_cm, po?.carton_l_cm), w: pick(p?.carton_w_cm, po?.carton_w_cm), h: pick(p?.carton_h_cm, po?.carton_h_cm), kg: pick(p?.carton_gw_kg, po?.carton_gw_kg),
     from: p ? (pickedId || (pid && p.id === pid) ? 'link' : 'catalog') : 'po' };
 }
+// ── suggestions for a SKU that matched nothing: SKUs that look alike, names that match the description ──
+const lev = (a, b) => { const m = a.length, n = b.length; if (!m || !n) return Math.max(m, n); let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return prev[n]; };
+const COLORS = new Set(['pink', 'blue', 'green', 'clay', 'grey', 'gray', 'white', 'black', 'red', 'yellow', 'purple', 'beige', 'sage', 'mint', 'navy', 'orange', 'brown', 'cream', 'blush', 'lavender', 'teal', 'coral']);
+const STOP = new Set(['the', 'and', 'for', 'with', 'set', 'baby', 'kids', 'pack', 'pk', 'of', 'a', 'in', 'lulyboo']);
+const words = (v) => new Set(String(v || '').toLowerCase().replace(/(\d+)\s*-?\s*(?:pc|pcs|pieces?|pk|pack|ct)\b/g, '$1').replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w.length > 1 && !STOP.has(w)));
+/** Up to n catalog products that may be this line: [{ product, score, why }] — best first. */
+function suggest(products, line, n = 3) {
+  const k = nsku(line.sku); const lw = words(line.name); const lp = k.replace(/\d+/g, ''); const ln = (k.match(/\d+/g) || []).join('');
+  const out = [];
+  for (const p of products || []) {
+    if (!p.product_name) continue;
+    const ps = nsku(p.supplier_sku); let sk = 0; const why = [];
+    if (k && ps) {
+      sk = 1 - lev(k, ps) / Math.max(k.length, ps.length);
+      const pp = ps.replace(/\d+/g, ''); const pn = (ps.match(/\d+/g) || []).join('');
+      if (lp && pp && (pp.startsWith(lp) || lp.startsWith(pp)) && ln === pn) sk = Math.max(sk, 0.8);
+      if (sk >= 0.75) why.push('SKU looks alike'); else sk = Math.min(sk, 0.4);
+    }
+    const pw = words(`${p.product_name} ${p.supplier_sku || ''}`); let nm = 0;
+    if (lw.size && pw.size) { const hit = [...lw].filter((w) => pw.has(w)).length; nm = hit / Math.min(lw.size, pw.size); if (hit >= 2 && nm >= 0.5) why.push('name matches'); }
+    let score = Math.max(sk, nm) * 0.75 + Math.min(sk, nm) * 0.25;
+    // another colour than the description says (pink vs blue): much less likely
+    const lc = [...lw].filter((w) => COLORS.has(w)); const pc = [...pw].filter((w) => COLORS.has(w));
+    if (lc.length && pc.length && !lc.some((c) => pc.includes(c))) score *= 0.6;
+    if (score >= 0.45 && why.length) out.push({ product: p, score, why: why.join(' · ') });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, n);
+}
 async function packOf(db, sku) { return packFor(await packCtx(db), sku); }
 
 const PALLET = { l: 121.9, w: 101.6, h: 167, lb: 45, fill: 0.8 }; // 48×40 in, cartons up to ~72 in high incl. the pallet, ~45 lb per pallet; ~80% of that space is usable
@@ -283,4 +312,4 @@ async function extract({ text = '', file = null }) {
   return result.orders || [];
 }
 
-module.exports = { STATUS, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };
+module.exports = { STATUS, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };

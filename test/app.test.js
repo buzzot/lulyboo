@@ -7061,6 +7061,26 @@ test('outbound: SKUs match catalog products (or a product picked once) → carto
   assert.equal(db.tables.outbound_orders.find((x) => x.id === b.id).lines[0].pack_from, 'link');
 });
 
+test('outbound: a SKU with no catalog match gets suggested products (SKU alike / name, right colour) — one click links it', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const owner = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((c) => c.split(';')[0]).join('; ');
+  const OB = require('../src/outbound'); const s = await db.insert('suppliers', { name: 'N' });
+  const pink = await db.insert('products', { supplier_id: s.id, product_name: 'Baby Health & Grooming Kit 14pc — pink', supplier_sku: 'GK-14P', units_per_carton: 60, carton_l_cm: 52, carton_w_cm: 38, carton_h_cm: 36, carton_gw_kg: 7.4 });
+  const blue = await db.insert('products', { supplier_id: s.id, product_name: 'Grooming kit 14 piece - blue', supplier_sku: 'GKB 001' });
+  await db.insert('products', { supplier_id: s.id, product_name: '3 Stage infant Self-Feeder', supplier_sku: 'STSF 001' });
+  const sg = OB.suggest(db.tables.products, { sku: 'GKP 001', name: 'Grooming kit 14 piece set - pink' });
+  assert.equal(sg[0].product.id, pink.id, 'pink first'); assert.ok(!sg[1] || sg[1].product.id === blue.id);
+  assert.deepEqual(OB.suggest(db.tables.products, { sku: 'NAKB 001', name: 'Nasal Aspirator B' }), [], 'nothing alike — no guess');
+  const o = (await OB.create(db, { customer: 'Burlington', so_no: 'S1', po_no: 'P1' }, [{ sku: 'GKP 001', name: 'Grooming kit 14 piece set - pink', qty: 3000 }])).order;
+  assert.equal(o.lines[0].product_id, null, 'not linked without a yes');
+  const pg = (await req(base, 'GET', `/admin/outbound/${o.id}`, { cookie: owner })).text;
+  assert.match(pg, /Is this the product for <b>GKP 001<\/b>\?/); assert.match(pg, new RegExp(`name="confirm_link" value="${o.lines[0].id}:${pink.id}">Yes, link it`)); assert.match(pg, /★ GK-14P · Baby Health/);
+  const r = await req(base, 'POST', `/admin/outbound/${o.id}`, { cookie: owner, form: { customer: 'Burlington', so_no: 'S1', po_no: 'P1', l_id: o.lines[0].id, l_sku: 'GKP 001', l_name: 'Grooming kit 14 piece set - pink', l_qty: '3000', l_upc: '', l_pid: '', confirm_link: `${o.lines[0].id}:${pink.id}` } });
+  assert.equal(r.status, 303); const l = db.tables.outbound_orders[0].lines[0];
+  assert.equal(l.product_id, pink.id); assert.equal(l.pack_from, 'link'); assert.equal(l.upc, 60); assert.equal(l.kg, 7.4);
+  assert.equal((await OB.create(db, { customer: 'Burlington', so_no: 'S2', po_no: 'P2' }, [{ sku: 'GKP 001', qty: 600 }])).order.lines[0].product_id, pink.id, 'remembered');
+});
+
 test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping orders, POs, invoices, pay with proof)', async (t) => {
   const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
   const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');

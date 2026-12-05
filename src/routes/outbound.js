@@ -283,9 +283,13 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const o = await load(req.params.id); const s = OB.summary(o); const ld = o.load || {}; const shipped = o.status === 'shipped';
     const inp = (n, l, v, extra = '') => html`<label>${l}<input name="${n}" value="${v ?? ''}" ${raw(extra)}></label>`;
     const lines = [...(o.lines || []), {}, ...(o.lines || []).length ? [] : [{}]];
-    const prods = (await db.list('products', { select: 'id,product_name,supplier_sku', order: 'product_name.asc' }).catch(() => [])).filter((p) => p.product_name);
-    const pOpts = (l) => [['', l.pack_from === 'po' ? 'Packing from our PO — link a product' : '⚠ Link product…'], ...prods.map((p) => [p.id, `${p.supplier_sku ? `${p.supplier_sku} · ` : ''}${p.product_name}`])];
-    const th = await thumbs(db, (o.lines || []).map((l) => l.product_id));
+    const prods = (await db.list('products', { select: 'id,product_name,supplier_sku,units_per_carton', order: 'product_name.asc' }).catch(() => [])).filter((p) => p.product_name);
+    // a SKU with no product: the likely ones first (SKU looks alike / name matches the description) — the office confirms with one click
+    const sug = Object.fromEntries((o.lines || []).filter((l) => !l.product_id).map((l) => [l.id, OB.suggest(prods, l)]));
+    const pLabel = (p) => `${p.supplier_sku ? `${p.supplier_sku} · ` : ''}${p.product_name}`;
+    const pOpts = (l) => { const top = (sug[l.id] || []).map((x) => x.product.id);
+      return [['', l.pack_from === 'po' ? 'Packing from our PO — link a product' : '⚠ Link product…'], ...(sug[l.id] || []).map((x) => [x.product.id, `★ ${pLabel(x.product)}`]), ...prods.filter((p) => !top.includes(p.id)).map((p) => [p.id, pLabel(p)])]; };
+    const th = await thumbs(db, [...(o.lines || []).map((l) => l.product_id), ...Object.values(sug).flat().map((x) => x.product.id)]);
     const pname = Object.fromEntries(prods.map((p) => [p.id, p.product_name]));
     opage(req, res, { title: `${o.customer || 'Order'} ${o.po_no || ''}`, body: html`
       <div class="page-heading"><div><a class="small" href="${O}">← Outbound shipments</a><h1>${o.customer || 'New order'} ${o.po_no ? `· PO ${o.po_no}` : ''}</h1><p class="sub">${[o.so_no, OB.STATUS[o.status], o.pickup_date ? `pick-up ${PL.short(o.pickup_date)}${o.pickup_time ? ` ${o.pickup_time}` : ''}` : ''].filter(Boolean).join(' · ')}</p></div>
@@ -302,8 +306,13 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <h2 class="sec-h">Items</h2>
         <table class="ob-lines"><thead><tr><th></th><th>SKU</th><th>Description</th><th>Qty (pcs)</th><th>Pcs / carton</th><th>Cartons</th></tr></thead><tbody>
           ${lines.map((l) => { const c = l.id ? OB.calc({ lines: [l] }) : null; const dis = shipped ? raw('disabled') : '';
-            return html`<tr class="ob-lr"><td rowspan="2" class="ob-pic">${l.product_id && th[l.product_id] ? html`<img src="${th[l.product_id]}" alt="">` : html`<span class="ob-nopic" aria-hidden="true">${l.id ? (l.product_id ? '□' : '?') : ''}</span>`}</td>
+            const hasSug = !shipped && l.id && !l.product_id && (sug[l.id] || []).length;
+            return html`<tr class="ob-lr"><td rowspan="${hasSug ? 3 : 2}" class="ob-pic">${l.product_id && th[l.product_id] ? html`<img src="${th[l.product_id]}" alt="">` : html`<span class="ob-nopic" aria-hidden="true">${l.id ? (l.product_id ? '□' : '?') : ''}</span>`}</td>
               <td><input type="hidden" name="l_id" value="${l.id || ''}"><input name="l_sku" value="${l.sku || ''}" ${dis}></td><td><input name="l_name" value="${l.name || ''}" ${dis}></td><td><input name="l_qty" type="number" min="0" value="${l.qty || ''}" ${dis}></td><td><input name="l_upc" type="number" min="0" value="${l.upc || ''}" placeholder="from catalog" ${dis}></td><td class="ob-ct">${l.id ? fmtN(OB.ctnsOf(l)) || '—' : ''}</td></tr>
+            ${hasSug ? html`<tr class="ob-sugr"><td colspan="5"><div class="ob-sug" role="group" aria-label="${`Suggested product for ${l.sku || l.name}`}"><span class="ob-sugq">Is this the product for <b>${l.sku || l.name}</b>?</span>
+              ${sug[l.id].map((x, k) => html`<div class="ob-sugi ${k ? 'alt' : ''}">${th[x.product.id] ? html`<img src="${th[x.product.id]}" alt="">` : html`<span class="ob-nopic sm" aria-hidden="true">□</span>`}<span class="ob-sugt"><b>${pLabel(x.product)}</b><span class="sub">${x.why}${x.product.units_per_carton ? ` · ${x.product.units_per_carton}/ctn` : ''}</span></span>
+                <a class="small" href="${`/admin/products/${x.product.id}`}" target="_blank" rel="noopener">View ↗</a><button class="${`btn small ${k ? 'ghost' : ''}`}" name="confirm_link" value="${`${l.id}:${x.product.id}`}">${k ? 'This one' : 'Yes, link it'}</button></div>`)}
+              <span class="sub">Not it? Pick another product below — the link is remembered for the next orders with this SKU.</span></div></td></tr>` : ''}
             <tr class="ob-lp"><td colspan="5"><div class="ob-prodrow">${ddSel('l_pid', l.product_id || '', pOpts(l), { cls: `ob-dd ${l.id && !l.product_id ? 'need' : ''}` })}
               ${l.product_id ? html`<a class="small" href="${`/admin/products/${l.product_id}`}" target="_blank" rel="noopener">Open product ↗</a>` : ''}
               ${l.id && (l.upc || l.kg || l.l) ? html`<span class="sub">${packTxt(l)}${l.pack_from ? ` · from ${FROM[l.pack_from]}` : ''}${c?.cbm ? ` → ${c.cbm} m³` : ''}${c?.kg ? ` · ${fmtN(Math.round(c.kg * 2.20462))} lb` : ''}</span>` : ''}</div></td></tr>`; })}
@@ -327,9 +336,11 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const arr = (k) => [].concat(f[k] ?? []);
     const ids = arr('l_id'); const pids = arr('l_pid'); const old = Object.fromEntries((o.lines || []).map((l) => [l.id, l]));
     // pieces per carton: blank = from the product; a product picked by hand counts as a link (remembered for next orders)
-    const lines = arr('l_sku').map((sku, i) => { const pid = pids[i] || ''; const was = old[ids[i]] || {}; const changed = pid !== (was.product_id || '');
+    // "Yes, link it" on a suggestion: that line gets that product
+    const [cl, cp] = String(f.confirm_link || '').split(':');
+    const lines = arr('l_sku').map((sku, i) => { const pid = (cl && ids[i] === cl && cp) || pids[i] || ''; const was = old[ids[i]] || {}; const changed = pid !== (was.product_id || '');
       return { id: ids[i] || '', sku, name: arr('l_name')[i], qty: arr('l_qty')[i], upc: changed && String(arr('l_upc')[i]) === String(was.upc || '') ? '' : arr('l_upc')[i], product_id: changed ? pid || null : was.pack_from === 'link' ? was.product_id : null }; });
-    try { await OB.save(db, o, f, lines, by(req)); flash(res, 'ok', 'Saved'); } catch (e) { flash(res, 'warn', e.message); }
+    try { await OB.save(db, o, f, lines, by(req)); flash(res, 'ok', cl && cp ? 'Linked — packing, volume and weight are filled in' : 'Saved'); } catch (e) { flash(res, 'warn', e.message); }
     res.redirect(`${O}/${o.id}`);
   }));
   router.post(`${O}/:id/reopen`, G(async (req, res) => {
