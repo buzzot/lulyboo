@@ -4365,6 +4365,9 @@ td.r>.sub{display:block;font-size:11.5px;margin-top:3px}
 .lb-mark{position:absolute;left:12px;bottom:12px;display:grid;gap:2px;line-height:1.2;padding:7px 11px;border-radius:8px;background:rgba(0,0,0,.6);color:#fff;pointer-events:none;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .lb-mark b{font-size:16px;font-weight:700;letter-spacing:.01em}
 .lb-mark small{font-size:11.5px;opacity:.85;font-variant-numeric:tabular-nums}
+/* three lines: SKU (a little bigger) / pallet · cartons / date · time (same size) */
+.lb-mark.three strong{font-size:17px;font-weight:700;letter-spacing:.01em}
+.lb-mark.three b,.lb-mark.three small{font-size:13px;font-weight:500;color:#fff;opacity:.92;letter-spacing:0}
 /* shipment documents: split POs (check the CI / PL is this part's) and one file for several POs */
 .dx-spl{display:inline-block;margin-left:6px;font-size:10.5px;font-weight:600;color:#8a5a00;background:#fdf1dc;border-radius:99px;padding:0 6px;vertical-align:1px;cursor:help}
 .dx-chip.chk{background:#fff6e5;color:#8a5a00;border:1px solid #f1d49a;font-weight:600}
