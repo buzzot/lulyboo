@@ -3588,15 +3588,14 @@
   });
 })();
 
-// Photo uploads (warehouse): photos are made smaller on the phone before they go up (2016 px on the long side; documents a little less compressed),
-// then sent with a progress bar; a dropped connection keeps the photos and offers "Try again".
+// Photo uploads (warehouse): photos are made smaller on the phone before they go up (2016 px on the long side; documents a little less compressed).
+// While saving, only the button spins ("Saving…"), same as a form without photos. If the connection drops, a panel offers
+// "Try again" (the photos are kept, nothing to retake).
 (function () {
   var es = (document.documentElement.lang || '').slice(0, 2) === 'es';
   var L = es
-    ? { prep: 'Preparando fotos… {i} de {n}', up: 'Subiendo {a} de {b} MB', save: 'Guardando…', fail: 'No se pudo subir — revise la conexión', retry: 'Reintentar', cancel: 'Cancelar', was: 'fotos {a} → {b} MB' }
-    : { prep: 'Preparing photos… {i} of {n}', up: 'Uploading {a} of {b} MB', save: 'Saving…', fail: "Couldn't upload — check the connection", retry: 'Try again', cancel: 'Cancel', was: 'photos {a} → {b} MB' };
-  var fill = function (s, v) { return s.replace(/\{(\w+)\}/g, function (m, k) { return v[k] != null ? v[k] : m; }); };
-  var mb = function (b) { return (b / 1048576).toFixed(b < 10485760 ? 1 : 0); };
+    ? { save: 'Guardando…', fail: 'No se pudo subir — revise la conexión', retry: 'Reintentar', cancel: 'Cancelar' }
+    : { save: 'Saving…', fail: "Couldn't upload — check the connection", retry: 'Try again', cancel: 'Cancel' };
   var IMG = /^image\/(jpeg|png|webp|heic|heif)$/i;
 
   /** One photo → a JPEG no longer than `max` px on its long side. Keeps the original when it is already small, or when the phone can't read it. */
@@ -3618,39 +3617,35 @@
       img.src = url;
     });
   }
-  // [{ name, file, doc }] → same list with smaller files, one at a time (phones run out of memory on many at once)
-  function shrinkAll(items, tick) {
+  // one at a time (phones run out of memory on many at once)
+  function shrinkAll(items) {
     var out = [], i = 0;
     function next() {
       if (i >= items.length) return Promise.resolve(out);
-      var it = items[i]; tick(i + 1, items.length);
-      return shrink(it.file, 2016, it.doc ? 0.85 : 0.8).then(function (f) { out.push({ name: it.name, file: f, before: it.file.size }); i++; return next(); });
+      var it = items[i];
+      return shrink(it.file, 2016, it.doc ? 0.85 : 0.8).then(function (f) { out.push({ name: it.name, file: f }); i++; return next(); });
     }
     return next();
   }
 
-  // the sheet at the bottom of the screen
+  // the panel that only appears when an upload fails
   var sheet;
-  function ui() {
-    if (sheet) return sheet;
-    sheet = document.createElement('div'); sheet.className = 'up-sheet'; sheet.setAttribute('role', 'status'); sheet.setAttribute('aria-live', 'polite');
-    sheet.innerHTML = '<div class="up-t"><b data-up-msg></b><span class="sub" data-up-sub></span></div><div class="ups-bar"><i data-up-bar></i></div><div class="up-acts" hidden><button type="button" class="btn ghost" data-up-cancel></button><button type="button" class="btn" data-up-retry></button></div>';
-    document.body.appendChild(sheet); return sheet;
+  function failSheet(msg, retry, cancel) {
+    if (!sheet) {
+      sheet = document.createElement('div'); sheet.className = 'up-sheet bad'; sheet.setAttribute('role', 'alert');
+      sheet.innerHTML = '<b data-up-msg></b><div class="up-acts"><button type="button" class="btn ghost" data-up-cancel></button><button type="button" class="btn" data-up-retry></button></div>';
+      document.body.appendChild(sheet);
+    }
+    sheet.hidden = false; sheet.querySelector('[data-up-msg]').textContent = msg;
+    var r = sheet.querySelector('[data-up-retry]'), c = sheet.querySelector('[data-up-cancel]');
+    r.textContent = L.retry; c.textContent = L.cancel;
+    r.onclick = function () { sheet.hidden = true; retry(); }; c.onclick = function () { sheet.hidden = true; cancel(); };
   }
-  function show(msg, sub, pct, state) {
-    var s = ui(); s.hidden = false; s.className = 'up-sheet' + (state ? ' ' + state : '');
-    s.querySelector('[data-up-msg]').textContent = msg; s.querySelector('[data-up-sub]').textContent = sub || '';
-    s.querySelector('[data-up-bar]').style.width = (pct == null ? 0 : Math.max(2, Math.min(100, pct))) + '%';
-    s.querySelector('.up-acts').hidden = state !== 'bad';
-  }
-  function hide() { if (sheet) sheet.hidden = true; }
 
-  /** Send a FormData with progress; resolves with where to go next. */
-  function send(url, fd, saved) {
+  /** Send a FormData; resolves with where to go next. */
+  function send(url, fd) {
     return new Promise(function (ok, no) {
       var x = new XMLHttpRequest(); x.open('POST', url); x.setRequestHeader('X-Upload', '1'); x.setRequestHeader('Accept', 'application/json');
-      x.upload.onprogress = function (e) { if (!e.lengthComputable) return; var p = e.loaded / e.total * 100;
-        show(p >= 99.5 ? L.save : fill(L.up, { a: mb(e.loaded), b: mb(e.total) }), saved, p >= 99.5 ? 100 : p, p >= 99.5 ? 'saving' : ''); };
       x.onload = function () {
         if (x.status >= 200 && x.status < 400) { var j = null; try { j = JSON.parse(x.responseText); } catch (err) { /* page */ } return ok((j && j.redirect) || x.responseURL || location.href); }
         var m = ''; try { m = JSON.parse(x.responseText).error || ''; } catch (err) { m = (x.responseText.match(/<p[^>]*class="[^"]*err[^"]*"[^>]*>([^<]+)/) || [])[1] || ''; }
@@ -3661,25 +3656,13 @@
     });
   }
 
-  /**
-   * The whole flow: shrink → upload with progress → go to the next page. On failure the sheet offers Try again (photos already prepared).
-   * build(items) returns the FormData to send; items are { name, file, doc }.
-   */
+  /** shrink → upload → next page. opts.fail() runs before the Try again panel shows; opts.retry() on Try again; opts.cancel() if they give up. */
   function run(url, items, build, opts) {
     opts = opts || {};
-    show(fill(L.prep, { i: 1, n: items.length }), '', 0);
-    return shrinkAll(items, function (i, n) { show(fill(L.prep, { i: i, n: n }), '', (i - 1) / n * 100); }).then(function (small) {
-      var a = small.reduce(function (s, x) { return s + x.before; }, 0), b = small.reduce(function (s, x) { return s + x.file.size; }, 0);
-      var saved = a - b > 512 * 1024 ? fill(L.was, { a: mb(a), b: mb(b) }) : '';
+    return shrinkAll(items).then(function (small) {
       var go = function () {
-        show(fill(L.up, { a: '0.0', b: mb(b) }), saved, 1);
-        return send(url, build(small), saved).then(function (next) { show(L.save, saved, 100, 'saving'); if (opts.reload) location.reload(); else location.href = next; })
-          .catch(function (e) {
-            show(e.message, saved, 100, 'bad');
-            var s = ui(), r = s.querySelector('[data-up-retry]'), c = s.querySelector('[data-up-cancel]');
-            r.textContent = L.retry; c.textContent = L.cancel;
-            r.onclick = function () { go(); }; c.onclick = function () { hide(); if (opts.cancel) opts.cancel(); };
-          });
+        return send(url, build(small)).then(function (next) { if (opts.reload) location.reload(); else location.href = next; })
+          .catch(function (e) { if (opts.fail) opts.fail(); failSheet(e.message, function () { if (opts.retry) opts.retry(); go(); }, function () { if (opts.cancel) opts.cancel(); }); });
       };
       return go();
     });
@@ -3696,16 +3679,32 @@
     });
     if (!items.length || !window.XMLHttpRequest || !window.FormData) return; // no photos: the normal submit
     e.preventDefault();
-    var sb = e.submitter, btns = form.querySelectorAll('button, input[type=submit]');
-    btns.forEach(function (b) { b.disabled = true; });
-    var dlg = form.closest('dialog'); if (dlg && dlg.open) dlg.close();
+    var sb = e.submitter || form.querySelector('button:not([type=button]), input[type=submit]');
+    var btns = form.querySelectorAll('button, input[type=submit]');
+    var busy = function () {
+      btns.forEach(function (b) { b.disabled = true; });
+      if (sb && sb.classList.contains('btn')) { if (sb.dataset.was == null) sb.dataset.was = sb.innerHTML; sb.classList.add('is-busy'); sb.textContent = L.save; }
+    };
+    var idle = function () {
+      btns.forEach(function (b) { b.disabled = false; });
+      if (sb && sb.dataset.was != null) { sb.classList.remove('is-busy'); sb.innerHTML = sb.dataset.was; }
+      document.body.classList.remove('busy');
+    };
+    if (navigator.vibrate) { try { navigator.vibrate(10); } catch (err) { /* not allowed */ } }
+    busy();
+    var dlg = form.closest('dialog');
     run(form.action, items, function (small) {
       var fd = new FormData(form);
       form.querySelectorAll('input[type=file]').forEach(function (inp) { fd.delete(inp.name); });
       if (sb && sb.name) fd.append(sb.name, sb.value);
       small.forEach(function (x, i) { fd.append(x.name, x.file, x.file.name || ('photo-' + (i + 1) + '.jpg')); });
       return fd;
-    }, { cancel: function () { btns.forEach(function (b) { b.disabled = false; if (b.dataset.label) b.textContent = b.dataset.label; }); document.body.classList.remove('busy'); } });
+    }, {
+      // the Try again panel sits under an open popup, so the popup steps aside while it shows
+      fail: function () { if (dlg && dlg.open) dlg.close(); },
+      retry: function () { if (dlg && !dlg.open && dlg.showModal) dlg.showModal(); busy(); },
+      cancel: function () { idle(); if (dlg && !dlg.open && dlg.showModal) dlg.showModal(); }
+    });
   }, true);
 })();
 
