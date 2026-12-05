@@ -6991,7 +6991,16 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   await post(`/admin/whs/${id}/pallet`, { [`c_${line}`]: '17', lb: '305' }, { photo: 'p1.jpg' });
   await post(`/admin/whs/${id}/pallet`, { [`c_${line}`]: '17', lb: '300' }, { photo: 'p2.jpg' });
   await post(`/admin/whs/${id}/pallet`, { [`c_${line}`]: '16', lb: '300' }, { photo: 'p3.jpg' });
-  o = db.tables.outbound_orders[0]; assert.equal(o.status, 'building'); assert.equal(o.pallets.length, 3); assert.equal(OB.summary(o).got, 50); assert.deepEqual(OB.summary(o).diffs, []);
+  // ready + spot (chips learn from use); a new pallet after ready → building again
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Mark ready/); assert.match(pg, /Labels not printed yet/); assert.match(pg, /Pallet label on \(2 sides\)/);
+  let rr = await req(base, 'POST', `/admin/whs/${id}/ready`, { cookie: jess, form: { spot_new: 'Dock 2' } });
+  assert.equal(db.tables.outbound_orders[0].status, 'ready'); assert.equal(db.tables.outbound_orders[0].spot, 'Dock 2'); assert.ok(db.tables.notifications.some((n) => /ready at Dock 2/.test(n.title)));
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /Ready for the driver/); assert.match(pg, /✓ Ready · Dock 2/);
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /name="spot" value="Dock 2" checked/);
+  pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text; assert.match(pg, /Ready · Dock 2/);
+  await req(base, 'POST', `/admin/outbound/${id}/labels`, { cookie: owner, form: { on: '1' } }); assert.ok(db.tables.outbound_orders[0].labels_at);
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.doesNotMatch(pg, /Labels not printed yet/); assert.match(pg, /✓ Labels/);
+  o = db.tables.outbound_orders[0]; assert.equal(o.status, 'ready'); assert.equal(o.pallets.length, 3); assert.equal(OB.summary(o).got, 50); assert.deepEqual(OB.summary(o).diffs, []);
   assert.ok(db.tables.notifications.some((n) => /building pallets/.test(n.title)));
   // labels PDF: 3 pages
   const lab = await fetch(`${base}/admin/whs/${id}/labels.pdf`, { headers: { cookie: jess } }); const pdf = Buffer.from(await lab.arrayBuffer()).toString('latin1');

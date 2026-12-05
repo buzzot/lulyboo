@@ -11,7 +11,7 @@ const n0 = (v) => Math.max(0, Math.round(Number(String(v ?? '').replace(/[, ]/g,
 const T_ = 'outbound_orders';
 const isMissing = (e) => /outbound_orders|does not exist|relation|schema cache/i.test(e?.message || '');
 const safe = (s) => String(s || 'photo').replace(/[^\w.\-]+/g, '_').slice(-80);
-const STATUS = { planned: 'Planned', building: 'Building pallets', loading: 'Loading', shipped: 'Shipped' };
+const STATUS = { planned: 'Planned', building: 'Building pallets', ready: 'Ready', loading: 'Loading', shipped: 'Shipped' };
 
 async function all(db) { try { return await db.list(T_, { order: 'pickup_date.asc' }); } catch (e) { if (isMissing(e)) return []; throw e; } }
 async function get(db, id) { const o = await db.get(T_, id).catch(() => null); if (!o) { const e = new Error('Order not found'); e.status = 404; throw e; } return o; }
@@ -169,8 +169,8 @@ async function create(db, f, lines, by = '') {
   if (!c.customer && !c.po_no && !c.so_no) throw new Error('Add at least the customer and the PO');
   // the same SO + PO again: update it instead of a duplicate
   const have = (await all(db)).find((o) => (c.so_no && o.so_no === c.so_no) || (!c.so_no && c.po_no && o.po_no === c.po_no && o.customer === c.customer));
-  if (have) { if (have.status !== 'planned') return { order: have, dup: true }; await db.update(T_, { id: have.id }, { ...c, log: log(have, by, 'Updated from the order system'), updated_at: now() }); return { order: { ...have, ...c }, updated: true }; }
-  const o = await db.insert(T_, { ...c, status: 'planned', pallets: [], load: {}, log: [{ at: now(), by, text: 'Added' }], created_by: by, created_at: now(), updated_at: now() });
+  if (have) { if (have.status !== 'planned') return { order: have, dup: true }; await db.update(T_, { id: have.id }, { ...c, ...(f.labels_made && !have.labels_at ? { labels_at: now(), labels_by: 'order system' } : {}), log: log(have, by, 'Updated from the order system'), updated_at: now() }); return { order: { ...have, ...c }, updated: true }; }
+  const o = await db.insert(T_, { ...c, ...(f.labels_made ? { labels_at: now(), labels_by: 'order system' } : {}), status: 'planned', pallets: [], load: {}, log: [{ at: now(), by, text: 'Added' }], created_by: by, created_at: now(), updated_at: now() });
   return { order: o };
 }
 async function save(db, o, f, lines, by = '') {
@@ -189,7 +189,8 @@ async function addPallet(db, o, { items = {}, lb, h, photo = [], by = '', config
   const ph = await store(db, o.id, photo, 'pallet'); if (!ph.length) throw new Error('Take a photo of the wrapped pallet');
   const pallets = [...(o.pallets || []), { n: (o.pallets || []).length + 1, items: list, ctns: list.reduce((a, x) => a + x.ctns, 0), lb: n0(lb) || null, h: n0(h) || null, photo: ph[0], at: now(), by, loaded: false }];
   const first = o.status === 'planned';
-  const patch = { pallets, status: first ? 'building' : o.status, ...(first ? { started_at: now(), started_by: by } : {}), updated_at: now() };
+  // a pallet added after "Ready" → building again until marked ready once more
+  const patch = { pallets, status: first || o.status === 'ready' ? 'building' : o.status, ...(first ? { started_at: now(), started_by: by } : {}), updated_at: now() };
   await db.update(T_, { id: o.id }, patch);
   const next = { ...o, ...patch };
   if (first) await announce(db, config, next, 'start').catch((e) => console.error('Outbound start notice failed:', e.message));
@@ -199,7 +200,7 @@ async function removePallet(db, o, n, by = '') {
   if (o.status === 'shipped') throw new Error('Already shipped');
   const p0 = (o.pallets || []).find((p) => p.n === Number(n)); if (!p0) throw new Error('Pallet not found');
   const pallets = (o.pallets || []).filter((p) => p !== p0).map((p, i) => ({ ...p, n: i + 1 }));
-  await db.update(T_, { id: o.id }, { pallets, log: log(o, by, `Removed pallet ${p0.n} (${p0.ctns} ctns)`), updated_at: now() });
+  await db.update(T_, { id: o.id }, { pallets, ...(o.status === 'ready' ? { status: 'building' } : {}), log: log(o, by, `Removed pallet ${p0.n} (${p0.ctns} ctns)`), updated_at: now() });
   await Promise.resolve(db.docs.remove([p0.photo?.path].filter(Boolean))).catch(() => null);
 }
 /** Tick / untick a pallet as it goes on the truck. The first tick → status "loading". */
@@ -232,6 +233,31 @@ async function ship(db, o, { truck = [], papers = [], trailer = '', seal = '', n
   await announce(db, config, done, 'shipped').catch((e) => console.error('Outbound shipped notice failed:', e.message));
   return done;
 }
+/** All pallets wrapped and labelled, standing at a spot in the warehouse (optional) — ready for the driver. Also used to change the spot. */
+async function markReady(db, o, { spot = '', by = '', config = null }) {
+  if (o.status === 'shipped' || o.status === 'loading') throw new Error(o.status === 'shipped' ? 'Already shipped' : 'Already loading');
+  const sm = summary(o); if (!sm.pallets) throw new Error('Build the pallets first');
+  if (sm.left > 0) throw new Error(`${sm.left} cartons are not on a pallet yet`);
+  const sp = String(spot || '').trim().replace(/\s+/g, ' ').slice(0, 40) || null;
+  const again = o.status === 'ready';
+  const patch = { status: 'ready', spot: sp, ...(again ? {} : { ready_at: now(), ready_by: by }), log: log(o, by, again ? `Moved to ${sp || 'no spot'}` : `Ready — ${sm.pallets} pallets${sp ? ` at ${sp}` : ''}`), updated_at: now() };
+  await db.update(T_, { id: o.id }, patch);
+  const next = { ...o, ...patch };
+  if (!again) await announce(db, config, next, 'ready').catch((e) => console.error('Outbound ready notice failed:', e.message));
+  return next;
+}
+/** Spots used before (most recent first) — the chips on the phone. */
+async function spots(db, n = 8) {
+  const list = (await all(db).catch(() => [])).filter((o) => o.spot).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  return [...new Set(list.map((o) => o.spot))].slice(0, n);
+}
+/** Office: labels printed (or not). */
+async function setLabels(db, o, on, by = '') {
+  await db.update(T_, { id: o.id }, { labels_at: on ? now() : null, labels_by: on ? by : null, log: log(o, by, on ? 'Labels printed' : 'Labels not printed'), updated_at: now() });
+}
+/** Picked up today (or overdue) and not ready yet. */
+const late = (o, today) => !!o.pickup_date && o.pickup_date <= today && ['planned', 'building'].includes(o.status);
+
 /** Admin: undo "shipped" (a mistake) — back to loading. */
 async function reopen(db, o, by = '') {
   if (o.status !== 'shipped') return;
@@ -244,6 +270,11 @@ const nameOf = (o) => [o.customer, o.po_no ? `PO ${o.po_no}` : '', o.so_no].filt
 /** Pallets started (bell + Telegram) / truck left (bell + Telegram + email to the owners and Jess). */
 async function announce(db, config, o, phase) {
   const P = require('./placement'); const link = `/admin/outbound/${o.id}`; const s = summary(o);
+  if (phase === 'ready') {
+    await P.notify(db, { kind: 'outbound', ref: o.id, link, action: false, icon: '✅', title: `${nameOf(o)} — ready${o.spot ? ` at ${o.spot}` : ''}`,
+      body: `${s.pallets} pallet${s.pallets === 1 ? '' : 's'} · ${s.got} cartons${o.ready_by ? ` · ${o.ready_by}` : ''}${o.pickup_date ? ` · pick-up ${o.pickup_date}${o.pickup_time ? ` ${o.pickup_time}` : ''}` : ''}${s.diffs.length ? `\n⚠ ${s.diffs.join('; ')}` : ''}` });
+    return;
+  }
   if (phase === 'start') {
     await P.notify(db, { kind: 'outbound', ref: o.id, link, action: false, icon: '📦', title: `${nameOf(o)} — building pallets`,
       body: `${tm(o.started_at)}${o.started_by ? ` by ${o.started_by}` : ''} · ${s.need} cartons to ship${o.pickup_date ? ` · pick-up ${o.pickup_date}${o.pickup_time ? ` ${o.pickup_time}` : ''}` : ''}` });
@@ -303,6 +334,7 @@ async function extract({ text = '', file = null }) {
       notes: { type: 'string', description: 'The notes exactly as written (e.g. "50b, 3p, 900lbs DFSU7357159")' },
       plan_ctns: { type: 'integer', description: 'Cartons/boxes in the routing (e.g. 50 from "50b")' }, plan_plt: { type: 'integer', description: 'Pallets (e.g. 3 from "3p")' }, plan_lb: { type: 'integer', description: 'Weight in lb' },
       trailer: { type: 'string', description: 'Trailer / container no. if written (4 letters + 6-7 digits)' },
+      labels_made: { type: 'boolean', description: 'true when the order shows its labels are done (e.g. "Pallet Labels Made" / "Box Labels Made")' },
       lines: { type: 'array', items: { type: 'object', properties: { sku: str, name: { type: 'string', description: 'Item description' }, qty: { type: 'integer', description: 'Quantity in pieces' } }, required: ['qty'] } },
     }, required: ['lines'] } } }, required: ['orders'] } };
   const content = [];
@@ -312,4 +344,4 @@ async function extract({ text = '', file = null }) {
   return result.orders || [];
 }
 
-module.exports = { STATUS, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };
+module.exports = { STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };

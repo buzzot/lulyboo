@@ -62,6 +62,13 @@ const ES = {
   'This receiving is already submitted': 'Esta recepción ya fue enviada', 'Enter the cartons': 'Escriba las cajas', 'Already submitted': 'Ya fue enviado',
   'Already marked delivered — this count is final': 'Ya está marcado como entregado — este conteo es final',
   // shipping (outbound)
+  'Ready': 'Listo', 'Ready for the driver': 'Listo para el chofer', 'Mark ready': 'Marcar listo', 'Where are the pallets?': '¿Dónde están las tarimas?',
+  '{n} pallets, wrapped and labelled. Pick the spot so anyone can find them when the driver comes.': '{n} tarimas, emplayadas y etiquetadas. Elija el lugar para que cualquiera las encuentre cuando llegue el chofer.',
+  'Spot': 'Lugar', 'Or another spot': 'U otro lugar', 'Skip': 'Omitir', 'Moved?': '¿Se movieron?', 'Add the spot': 'Agregar el lugar', 'Pallets are at': 'Las tarimas están en',
+  'Ready — pallets at {s}': 'Listo — tarimas en {s}', 'Pick-up today — not ready yet': 'Recogida hoy — todavía no está listo',
+  'Labels not printed yet': 'Etiquetas aún no impresas', 'Labels printed': 'Etiquetas impresas', 'Labels not printed yet — our 4×6 labels as a backup': 'Etiquetas aún no impresas — nuestras etiquetas 4×6 de respaldo',
+  'Labels not printed yet — ask the office before you start': 'Etiquetas aún no impresas — pregunte a la oficina antes de empezar',
+  'Carton labels on': 'Etiquetas en las cajas', 'Pallet label on (2 sides)': 'Etiqueta de tarima puesta (2 lados)', 'Already loading': 'Ya se está cargando',
   'Shipping': 'Envíos', 'No date': 'Sin fecha', 'Pallet labels (4×6) to print': 'Etiquetas de tarima (4×6) para imprimir', 'Labels': 'Etiquetas', 'Order': 'Pedido',
   'pick-up': 'recogida', 'Load': 'Carga', 'Routing plan vs built': 'Plan de ruta vs armado', 'of {n} pallets': 'de {n} tarimas', 'of {n} lb': 'de {n} lb',
   'Different from the routing — tell the office before the truck leaves:': 'Diferente al plan de ruta — avise a la oficina antes de que salga el camión:',
@@ -110,6 +117,7 @@ function tr(lang) {
   T.err = (msg) => { const m = String(msg || ''); if (!es) return m; if (ES[m]) return ES[m];
     const k = m.match(/^Keep at least one (.+) photo$/); if (k) return `Deje al menos una foto (${k[1] === 'container' ? 'contenedor' : 'papeles del chofer'})`;
     const n = m.match(/^Add a note for (.+) — counted (\d+), packing list (\d+)$/); if (n) return `Agregue una nota para ${n[1]} — contadas ${n[2]}, lista de empaque ${n[3]}`;
+    const nl = m.match(/^(\d+) cartons are not on a pallet yet$/); if (nl) return `${nl[1]} cajas todavía no están en una tarima`;
     const tk = m.match(/^Tick pallet (.+) — is it on the truck\?$/); if (tk) return `Marque la tarima ${tk[1]} — ¿está en el camión?`;
     return m; };
   // dates: weekday + short date in the language
