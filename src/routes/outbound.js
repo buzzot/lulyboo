@@ -317,6 +317,27 @@ module.exports = function outboundRoutes(router, { db, config }) {
       return [['', l.pack_from === 'po' ? 'Packing from our PO — link a product' : '⚠ Link product…'], ...(sug[l.id] || []).map((x) => [x.product.id, `★ ${pLabel(x.product)}`]), ...prods.filter((p) => !top.includes(p.id)).map((p) => [p.id, pLabel(p)])]; };
     const th = await thumbs(db, [...(o.lines || []).map((l) => l.product_id), ...Object.values(sug).flat().map((x) => x.product.id)]);
     const pname = Object.fromEntries(prods.map((p) => [p.id, p.product_name]));
+    // items: a clean read-only table once the lines are set; "Edit items" unlocks the inputs (numbers rarely change by hand)
+    const editing = !shipped && (req.query.edit === 'items' || !(o.lines || []).length);
+    const same = (a2, b2) => String(a2 || '').toLowerCase().replace(/[^a-z0-9]+/g, '') === String(b2 || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const itemsView = () => { const rows = o.lines || []; const tot = OB.calc(o);
+      const cell = (l) => { const c = OB.calc({ lines: [l] }); return { c, kg: c.kg ? Math.round(c.kg * 2.20462) : null }; };
+      return html`<div class="ob-ih" id="items"><h2 class="sec-h">Items</h2>${shipped ? '' : html`<a class="btn ghost small" href="${`${O}/${o.id}?edit=items#items`}">✎ Edit items</a>`}</div>
+        <table class="ob-view"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Pcs / ctn</th><th class="n">Cartons</th><th>Carton</th><th class="n">m³</th><th class="n">lb</th></tr></thead><tbody>
+        ${rows.map((l) => { const { c, kg } = cell(l); const p = l.product_id ? prods.find((x) => x.id === l.product_id) : null; const hasSug = !l.product_id && (sug[l.id] || []).length;
+          return html`<tr class="${l.product_id ? '' : 'ob-unl'}"><td><div class="ob-itm">${l.product_id && th[l.product_id] ? html`<img src="${th[l.product_id]}" alt="">` : html`<span class="ob-nopic sm" aria-hidden="true">${l.product_id ? '□' : '?'}</span>`}
+              <div><b>${l.sku || '—'}</b> <span>${l.name || ''}</span>
+                ${p ? html`<div class="sub">${same(p.product_name, l.name) && same(p.supplier_sku, l.sku) ? '' : same(p.product_name, l.name) ? html`Catalog SKU ${p.supplier_sku || '—'} · ` : html`Catalog: ${pLabel(p)} · `}<a href="${`/admin/products/${p.id}`}" target="_blank" rel="noopener">Open product ↗</a></div>`
+                  : html`<div class="sub ob-diff">${l.pack_from === 'po' ? 'Packing from our PO — not linked to a product' : '⚠ Not linked to a product'}</div>`}</div></div>
+              <input type="hidden" name="l_id" value="${l.id}"><input type="hidden" name="l_sku" value="${l.sku || ''}"><input type="hidden" name="l_name" value="${l.name || ''}"><input type="hidden" name="l_qty" value="${l.qty || ''}"><input type="hidden" name="l_upc" value="${l.upc || ''}">${l.product_id ? html`<input type="hidden" name="l_pid" value="${l.product_id}">` : ''}</td>
+            <td class="n">${fmtN(l.qty)}</td><td class="n">${l.upc || '—'}</td><td class="n"><b>${fmtN(OB.ctnsOf(l)) || '—'}</b></td>
+            <td class="sub">${l.l && l.w && l.h ? `${cm(l.l)}×${cm(l.w)}×${cm(l.h)} cm` : '—'}${l.kg ? html`<br>${l.kg} kg` : ''}</td><td class="n">${c.cbm ?? '—'}</td><td class="n">${kg ? fmtN(kg) : '—'}</td></tr>
+          ${!l.product_id ? html`<tr class="ob-unlr"><td colspan="7">${hasSug ? html`<div class="ob-sug" role="group" aria-label="${`Suggested product for ${l.sku || l.name}`}"><span class="ob-sugq">Is this the product for <b>${l.sku || l.name}</b>?</span>
+              ${sug[l.id].map((x, k) => html`<div class="ob-sugi ${k ? 'alt' : ''}">${th[x.product.id] ? html`<img src="${th[x.product.id]}" alt="">` : html`<span class="ob-nopic sm" aria-hidden="true">□</span>`}<span class="ob-sugt"><b>${pLabel(x.product)}</b><span class="sub">${x.why}${x.product.units_per_carton ? ` · ${x.product.units_per_carton}/ctn` : ''}</span></span>
+                <a class="small" href="${`/admin/products/${x.product.id}`}" target="_blank" rel="noopener">View ↗</a><button class="${`btn small ${k ? 'ghost' : ''}`}" name="confirm_link" value="${`${l.id}:${x.product.id}`}">${k ? 'This one' : 'Yes, link it'}</button></div>`)}</div>` : ''}
+              <div class="ob-prodrow">${ddSel('l_pid', '', pOpts(l), { cls: 'ob-dd need' })}<span class="sub">Pick the product and Save — the next orders with this SKU link by themselves.</span></div></td></tr>` : ''}`; })}
+        </tbody><tfoot><tr><td>Total</td><td class="n">${fmtN(rows.reduce((a2, l) => a2 + (Number(l.qty) || 0), 0))}</td><td></td><td class="n"><b>${fmtN(tot.ctns)}</b></td><td></td><td class="n">${tot.cbm ?? '—'}</td><td class="n">${tot.kg ? fmtN(Math.round(tot.kg * 2.20462)) : '—'}</td></tr></tfoot></table>
+        <p class="sub">Weights are cartons only (gross); the Calculated line above adds ~45 lb per pallet.</p>`; };
     opage(req, res, { title: `${o.customer || 'Order'} ${o.po_no || ''}`, body: html`
       <div class="page-heading"><div><a class="small" href="${O}">← Outbound shipments</a><h1>${o.customer || 'New order'} ${o.po_no ? `· PO ${o.po_no}` : ''}</h1><p class="sub">${[o.so_no, OB.STATUS[o.status], o.pickup_date ? `pick-up ${PL.short(o.pickup_date)}${o.pickup_time ? ` ${o.pickup_time}` : ''}` : ''].filter(Boolean).join(' · ')}</p></div>
         <div class="ob-acts"><a class="btn ghost" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener">Pallet labels (4×6)</a><a class="btn ghost" href="${`${B}/${o.id}`}">Warehouse view</a></div></div>
@@ -329,7 +350,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <div class="ob-f4">${inp('plan_ctns', 'Cartons', o.plan_ctns, 'type="number" min="0"')}${inp('plan_plt', 'Pallets', o.plan_plt, 'type="number" min="0"')}${inp('plan_lb', 'Weight (lb)', o.plan_lb, 'type="number" min="0"')}${inp('trailer', 'Trailer #', o.trailer)}</div>
         <label>Notes <textarea name="notes" rows="2" placeholder="e.g. 50b, 3p, 900lbs DFSU7357159">${o.notes || ''}</textarea></label>
         ${calcBox(o)}
-        <h2 class="sec-h">Items</h2>
+        ${editing ? html`<div class="ob-ih" id="items"><h2 class="sec-h">Items <span class="sub">editing</span></h2><a class="btn ghost small" href="${`${O}/${o.id}#items`}">Cancel</a></div>
         <table class="ob-lines"><thead><tr><th></th><th>SKU</th><th>Description</th><th>Qty (pcs)</th><th>Pcs / carton</th><th>Cartons</th></tr></thead><tbody>
           ${lines.map((l) => { const c = l.id ? OB.calc({ lines: [l] }) : null; const dis = shipped ? raw('disabled') : '';
             const hasSug = !shipped && l.id && !l.product_id && (sug[l.id] || []).length;
@@ -343,7 +364,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
               ${l.product_id ? html`<a class="small" href="${`/admin/products/${l.product_id}`}" target="_blank" rel="noopener">Open product ↗</a>` : ''}
               ${l.id && (l.upc || l.kg || l.l) ? html`<span class="sub">${packTxt(l)}${l.pack_from ? ` · from ${FROM[l.pack_from]}` : ''}${c?.cbm ? ` → ${c.cbm} m³` : ''}${c?.kg ? ` · ${fmtN(Math.round(c.kg * 2.20462))} lb` : ''}</span>` : ''}</div></td></tr>`; })}
         </tbody></table>
-        <p class="sub">Each SKU is matched to the catalog product with the same SKU; packing comes from it (or from our latest PO). Pick a product to link a SKU — the next orders with that SKU link by themselves. Leave a row empty to remove it.</p>
+        <p class="sub">Each SKU is matched to the catalog product with the same SKU; packing comes from it (or from our latest PO). Pick a product to link a SKU — the next orders with that SKU link by themselves. Leave a row empty to remove it.</p>` : itemsView()}
         <div class="ob-save"><button class="btn">Save</button></div></form>
       <aside class="ob-side">
         <div class="card ob-labs ${o.labels_at ? 'ok' : ''}"><div><b>${o.labels_at ? '✓ Labels printed' : 'Labels not printed yet'}</b><span class="sub">${o.labels_at ? `${o.labels_by || ''} · ${stamp(o.labels_at)}` : 'The warehouse sees this before they start building pallets.'}</span></div>

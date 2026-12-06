@@ -7072,6 +7072,10 @@ test('outbound: SKUs match catalog products (or a product picked once) → carto
   assert.equal(c3.lines[0].product_id, n.id); assert.equal(c3.lines[0].upc, 60);
   await req(base, 'POST', `/admin/outbound/${b.id}`, { cookie: owner, form: { customer: 'Burlington', so_no: 'S2', po_no: 'P2', l_id: b.lines[0].id, l_sku: 'NAKB 001', l_name: '', l_qty: '2280', l_upc: '60', l_pid: n.id } });
   assert.equal(db.tables.outbound_orders.find((x) => x.id === b.id).lines[0].pack_from, 'link');
+  // items: locked table; "Edit items" unlocks the inputs; saving the order from the locked view keeps the lines
+  pg = (await req(base, 'GET', `/admin/outbound/${b.id}`, { cookie: owner })).text;
+  assert.match(pg, /✎ Edit items/); assert.match(pg, /class="ob-view"/); assert.doesNotMatch(pg, /<input name="l_sku"/); assert.match(pg, /type="hidden" name="l_sku" value="NAKB 001"/);
+  pg = (await req(base, 'GET', `/admin/outbound/${b.id}?edit=items`, { cookie: owner })).text; assert.match(pg, /<input name="l_sku" value="NAKB 001"/); assert.match(pg, />Cancel</);
 });
 
 test('outbound: a SKU with no catalog match gets suggested products (SKU alike / name, right colour) — one click links it', async (t) => {
