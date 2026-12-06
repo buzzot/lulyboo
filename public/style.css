@@ -4600,3 +4600,4 @@ html{-webkit-tap-highlight-color:transparent}
 .ob-itm{display:flex;gap:10px;align-items:flex-start}.ob-itm img{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--line);flex:none}
 .ob-itm b{font-size:14px}.ob-itm .sub{font-size:12px;margin-top:2px}.ob-itm .sub a{color:inherit}
 .ob-view tr.ob-unl td{border-bottom:0}.ob-view tr.ob-unlr td{padding-top:0}.ob-unlr .ob-sug{margin-bottom:8px}
+@media (max-width:760px){.wr-k.sh-k-tmr{display:none}} /* phone: 4 tiles (no Tomorrow) */
