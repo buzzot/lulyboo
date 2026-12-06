@@ -6995,6 +6995,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Mark ready/); assert.match(pg, /Labels not printed yet/);
   let rr = await req(base, 'POST', `/admin/whs/${id}/ready`, { cookie: jess, form: { spot_new: 'Dock 2' } });
   assert.equal(db.tables.outbound_orders[0].status, 'ready'); assert.equal(db.tables.outbound_orders[0].spot, 'Dock 2'); assert.ok(db.tables.notifications.some((n) => /ready at Dock 2/.test(n.title)));
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /<h1>S-ORD134310<\/h1><div class="sub">PO 385509302 · pick-up [^<]*<\/div><div class="sub">Load CS0001158524<\/div>/);
   pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /Ready for the driver/); assert.match(pg, /✓ Ready · Dock 2/);
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /name="spot" value="Dock 2" checked/);
   assert.doesNotMatch(pg, /name="skip"/);
