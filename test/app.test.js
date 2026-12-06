@@ -7097,6 +7097,11 @@ test('outbound: a SKU with no catalog match gets suggested products (SKU alike /
   assert.equal(r.status, 303); const l = db.tables.outbound_orders[0].lines[0];
   assert.equal(l.product_id, pink.id); assert.equal(l.pack_from, 'link'); assert.equal(l.upc, 60); assert.equal(l.kg, 7.4);
   assert.equal((await OB.create(db, { customer: 'Burlington', so_no: 'S2', po_no: 'P2' }, [{ sku: 'GKP 001', qty: 600 }])).order.lines[0].product_id, pink.id, 'remembered');
+  // several items: tap an item → its pallet; other items only via "+ Add another item" (rows hidden + disabled until added)
+  const m = (await OB.create(db, { customer: 'Ross', so_no: 'S9', po_no: 'P9' }, [{ sku: 'GKP 001', qty: 600, upc: 60 }, { sku: 'CUP', qty: 72, upc: 36 }])).order;
+  const wp = (await req(base, 'GET', `/admin/whs/${m.id}`, { cookie: owner })).text;
+  assert.match(wp, new RegExp(`data-open-dialog="sh-pal" data-sh-line="${m.lines[0].id}"`)); assert.match(wp, /Tap an item to build its pallet/);
+  assert.match(wp, new RegExp(`data-sh-row="${m.lines[1].id}" hidden>.*name="c_${m.lines[1].id}"[^>]*required disabled`)); assert.match(wp, /\+ Add another item \(mixed pallet\)/);
 });
 
 test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping orders, POs, invoices, pay with proof)', async (t) => {

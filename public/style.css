@@ -4601,3 +4601,13 @@ html{-webkit-tap-highlight-color:transparent}
 .ob-itm b{font-size:14px}.ob-itm .sub{font-size:12px;margin-top:2px}.ob-itm .sub a{color:inherit}
 .ob-view tr.ob-unl td{border-bottom:0}.ob-view tr.ob-unlr td{padding-top:0}.ob-unlr .ob-sug{margin-bottom:8px}
 @media (max-width:760px){.wr-k.sh-k-tmr{display:none}} /* phone: 4 tiles (no Tomorrow) */
+/* shipping: one item per pallet, add another only for a mixed pallet */
+.sh-hint{margin:0 0 8px;font-size:13px;color:var(--muted,#8a8680)}
+button.wr-it.sh-tap{width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;background:#fff}
+button.wr-it.sh-tap::after{content:"›";grid-area:c;align-self:center;justify-self:end;font-size:22px;color:#b6aea4}
+.sh-mix .sh-mixr{grid-template-columns:1fr 120px 36px}.sh-mix.one .sh-mixr{grid-template-columns:1fr 150px 36px}
+.sh-mix.one .sh-mixr input{font-size:30px}
+.sh-mixr[hidden]{display:none}.sh-rm{width:36px;height:36px}
+.sh-addbtn{border:1.5px dashed #d8d2ca;background:#fff;border-radius:12px;min-height:44px;width:100%;font:inherit;font-weight:600;color:#6b6762;cursor:pointer}
+.sh-addbtn[hidden],.sh-addl[hidden],.sh-addl .wr-chip[hidden]{display:none}
+.sh-addl{display:flex;flex-direction:column;gap:6px;margin-top:8px}.sh-addl .sub{font-size:12.5px}

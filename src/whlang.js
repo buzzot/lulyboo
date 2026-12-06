@@ -71,6 +71,8 @@ const ES = {
   'Carton labels on': 'Etiquetas en las cajas', 'Pallet label on (2 sides)': 'Etiqueta de tarima puesta (2 lados)', 'Already loading': 'Ya se está cargando',
   '{n} pallets, wrapped and labelled.': '{n} tarimas, emplayadas y etiquetadas.', 'Where are the pallets? (optional)': '¿Dónde están las tarimas? (opcional)',
   'Photo of the pallets': 'Foto de las tarimas', 'optional — all pallets together': 'opcional — todas las tarimas juntas',
+  'Tap an item to build its pallet': 'Toque un artículo para armar su tarima', 'Cartons on this pallet': 'Cajas en esta tarima',
+  '+ Add another item (mixed pallet)': '+ Agregar otro artículo (tarima mixta)', 'Best: one item per pallet — mix only a few leftover cartons.': 'Mejor: un artículo por tarima — mezcle solo pocas cajas sobrantes.',
   'Shipping': 'Envíos', 'No date': 'Sin fecha', 'Pallet labels (4×6) to print': 'Etiquetas de tarima (4×6) para imprimir', 'Labels': 'Etiquetas', 'Order': 'Pedido',
   'pick-up': 'recogida', 'Load': 'Carga', 'Routing plan vs built': 'Plan de ruta vs armado', 'of {n} pallets': 'de {n} tarimas', 'of {n} lb': 'de {n} lb',
   'Different from the routing — tell the office before the truck leaves:': 'Diferente al plan de ruta — avise a la oficina antes de que salga el camión:',

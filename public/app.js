@@ -3750,3 +3750,30 @@
     open[0].closest('.sh-pal').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, true);
 })();
+
+// Shipping → pallet popup (order with several items): one item, picked by tapping it (or the first with cartons left);
+// "+ Add another item" adds a row only for a mixed pallet. Hidden rows are disabled, so they don't send or need a number.
+(function () {
+  var mix = document.querySelector('[data-sh-mix]'); if (!mix) return;
+  var rows = mix.querySelectorAll('[data-sh-row]'), addl = mix.querySelector('[data-sh-addl]'), addBtn = mix.querySelector('[data-sh-add]');
+  function shown() { return Array.prototype.filter.call(rows, function (r) { return !r.hidden; }); }
+  function sync() {
+    var on = shown().map(function (r) { return r.getAttribute('data-sh-row'); });
+    mix.querySelectorAll('[data-sh-addline]').forEach(function (b) { b.hidden = on.indexOf(b.getAttribute('data-sh-addline')) >= 0 || b.hasAttribute('data-sh-done'); });
+    var left = Array.prototype.some.call(mix.querySelectorAll('[data-sh-addline]'), function (b) { return !b.hidden; });
+    addBtn.hidden = !on.length || !left; if (!on.length) addl.hidden = false;
+    mix.classList.toggle('one', on.length === 1);
+  }
+  function setRow(r, on) { r.hidden = !on; var i = r.querySelector('input'); i.disabled = !on; if (!on) i.value = ''; }
+  function only(id) { rows.forEach(function (r) { setRow(r, r.getAttribute('data-sh-row') === id); }); addl.hidden = true; sync(); }
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('[data-sh-line]');
+    if (t) { only(t.getAttribute('data-sh-line')); setTimeout(function () { var i = shown()[0]; if (i) i.querySelector('input').focus(); }, 60); return; }
+    if (!mix.contains(e.target)) return;
+    if (e.target.closest('[data-sh-add]')) { addl.hidden = !addl.hidden; return; }
+    var a = e.target.closest('[data-sh-addline]');
+    if (a) { var r = mix.querySelector('[data-sh-row="' + a.getAttribute('data-sh-addline') + '"]'); setRow(r, true); addl.hidden = true; sync(); r.querySelector('input').focus(); return; }
+    var x = e.target.closest('[data-sh-rm]');
+    if (x) { setRow(x.closest('[data-sh-row]'), false); sync(); }
+  });
+})();
