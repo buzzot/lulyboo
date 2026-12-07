@@ -4742,7 +4742,7 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 @media (max-width:760px){.bol-ddrop{display:none}}
 
 /* BOL check: hover (or tap) a PO → its items and quantities */
-.bol-pop{position:relative;display:inline-block;cursor:help;border-bottom:1px dashed var(--muted);outline:none}
+.bol-pop{position:relative;display:inline-block;align-self:flex-start;cursor:help;outline:none}.bol-pop>b{text-decoration:underline dashed var(--muted);text-decoration-thickness:1px;text-underline-offset:4px}
 .bol-tip{display:none;position:absolute;left:0;top:calc(100% + 8px);z-index:30;min-width:320px;max-width:440px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.16);padding:10px 12px;font-size:13px;font-weight:400;cursor:default}
 .bol-tip::before{content:'';position:absolute;left:18px;top:-6px;width:10px;height:10px;background:#fff;border-left:1px solid var(--line);border-top:1px solid var(--line);transform:rotate(45deg)}
 .bol-pop:hover .bol-tip,.bol-pop:focus .bol-tip,.bol-pop:focus-within .bol-tip{display:block}
