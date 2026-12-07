@@ -8,6 +8,7 @@
 //   GET  /admin/whs/:id/load             2. Load truck: tick pallets, truck photo, signed BOL, trailer / seal
 //   POST /admin/whs/:id/pallet/:n/tick   tick / untick (from the phone, no reload)
 //   POST /admin/whs/:id/ship             3. truck left → shipped (notice to the office)
+//   GET  /admin/whs/bol                  scan a BOL (warehouse manager, admin) → check → its POs on one truck
 //   GET  /admin/whs/truck/:load          one truck (POs with the same carrier load #): tick every pallet, one truck photo + signed BOL
 //   POST /admin/whs/truck/:load/ship     truck left — ships all its POs
 //   GET  /admin/whs/:id/labels.pdf       4×6 pallet labels (?n=2 one pallet · ?c_<line>=17 the pallet being built, from the popup)
@@ -135,6 +136,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
     wpage(req, res, { title: 'Shipping', wide: true, body: html`
       <div class="wr-head"><h1>${T('Shipping')}</h1><span class="sub">${T.wk(t)} ${T.day(t)}</span></div>
       ${searchBox(T)}
+      ${canBol(req) ? html`<a class="sh-scan" href="${`${B}/bol`}" data-sh-hide><span aria-hidden="true">📷</span><span><b>${T('Scan a BOL')}</b><small>${T('Photo of the BOL from the office → the POs on it go on one truck')}</small></span><span aria-hidden="true">›</span></a>` : ''}
       <div class="wr-kpis" data-sh-hide>${kpi(open0.filter((o) => ['building', 'loading'].includes(o.status)).length, T('Loading now'), '', open0.some((o) => ['building', 'loading'].includes(o.status)) ? 'amb' : '')}${kpi(open0.filter((o) => o.status === 'ready').length, T('Ready'), [...new Set(open0.filter((o) => o.status === 'ready').map((o) => o.spot).filter(Boolean))].join(' · '), open0.some((o) => o.status === 'ready') ? 'ok' : '')}${kpi(tdy.length, T('Pick up today'), tdy.map((o) => o.pickup_time).filter(Boolean).join(' · '), tdy.length ? 'red' : '')}${kpi(tmr.length, T('Tomorrow'), tmr.map((o) => o.pickup_time).filter(Boolean).join(' · '), 'sh-k-tmr')}${kpi(wk.length, T('Next 7 days'), T('{n} cartons', { n: fmtN(wk.reduce((a, o) => a + (OB.summary(o).plan.ctns || 0), 0)) }))}</div>
       ${trk.length ? html`<section data-sh-grp><h2 class="wr-sec">${T('Trucks')}</h2><div class="wr-cards">${trk.map(truckCard)}</div></section>` : ''}
       ${busy.length ? html`<section data-sh-grp><h2 class="wr-sec">${T('Loading now')}</h2><div class="wr-cards">${busy.map(card)}</div></section>` : ''}
@@ -143,6 +145,88 @@ module.exports = function outboundRoutes(router, { db, config }) {
       ${sched.length ? html`<div class="wr-cards">${sched.map(card)}</div>` : html`<p class="wr-empty" data-sh-hide>${T('No pick-ups planned.')}</p>`}</section>
       ${shipped.length ? html`<section data-sh-grp><h2 class="wr-sec">${T('Shipped')}</h2><div class="wr-cards">${shipped.map(card)}</div></section>` : ''}
       ${older.length ? html`<section data-sh-grp data-sh-old hidden><h2 class="wr-sec">${T('Older shipped')}</h2><div class="wr-cards">${older.map(card)}</div></section>` : ''}` });
+  }));
+
+  // ── scan a BOL (warehouse manager + admin): read it, check it, put its POs on one truck ──
+  const roleOf = (req) => req.staff?.role || ST.current()?.role;
+  const canBol = (req) => ST.can(roleOf(req), 'delete') || roleOf(req) === 'whmanager';
+  const needBol = (req) => { if (!canBol(req)) throw new HttpError(403, 'Only a Warehouse manager or an Admin can scan a BOL'); };
+  const scanPath = (sid) => `outbound/scan-${sid}/scan.json`;
+  const loadScan = async (sid) => { if (!/^[a-z0-9]{6,24}$/.test(String(sid))) throw new HttpError(404, 'Scan not found'); const b = await db.docs.download(scanPath(sid)).catch(() => null); if (!b) throw new HttpError(404, 'Scan not found — scan the BOL again'); return JSON.parse(Buffer.from(b).toString('utf8')); };
+  router.get(`${B}/bol`, G(async (req, res) => {
+    needBol(req); const T = Tq(req);
+    wpage(req, res, { title: 'Scan a BOL', back: B, body: html`<div class="wr-head"><h1>📷 ${T('Scan a BOL')}</h1></div>
+      <p class="sub">${T('Photo of the BOL from the office (every page) or its PDF. The portal reads the POs, the load # and the handwritten changes — you check them, then they go on one truck.')}</p>
+      <form method="post" action="${`${B}/bol`}" enctype="multipart/form-data" class="wr-form" data-busy>
+        <label class="wr-snap sh-req bol-up" data-snap data-snap-req><input type="file" name="bol" accept="image/*,application/pdf" required><span class="wr-cam" aria-hidden="true">📄</span><b data-l="BOL">${T('BOL')}</b><span class="sub">${T('Take a photo or choose the PDF')}</span><span class="wr-thumbs" data-snap-thumbs></span></label>
+        <p class="wr-need" data-snap-need role="status"></p>
+        <button class="btn wr-big" data-snap-go>${T('Read the BOL')}</button></form>` });
+  }));
+  router.post(`${B}/bol`, G(async (req, res) => {
+    needBol(req); const T = Tq(req);
+    const { files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 }); const file = flat(files?.bol)[0];
+    if (!file) { flash(res, 'warn', T('Take a photo of the BOL first')); return res.redirect(`${B}/bol`); }
+    const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    let scan; try { scan = await OB.readBol(file); } catch (e) { flash(res, 'warn', `${T("Couldn't read the BOL")}: ${e.message}`); return res.redirect(`${B}/bol`); }
+    if (!scan.lines.length) { flash(res, 'warn', T('No PO numbers found on that — try a sharper photo of the whole page')); return res.redirect(`${B}/bol`); }
+    const path = `outbound/scan-${sid}/${Date.now().toString(36)}-bol-${String(file.name || 'bol.jpg').replace(/[^\w.\-]+/g, '_').slice(-60)}`;
+    await db.docs.upload(path, file.buffer, file.type || 'image/jpeg');
+    const ref = { name: String(file.name || 'BOL').slice(0, 160), path, type: file.type || 'image/jpeg', at: new Date().toISOString() };
+    await db.docs.upload(scanPath(sid), Buffer.from(JSON.stringify({ scan, file: ref, by: by(req), at: ref.at })), 'application/json');
+    res.redirect(`${B}/bol/${sid}`);
+  }));
+  router.get(`${B}/bol/:sid/file`, G(async (req, res) => {
+    needBol(req); const sc = await loadScan(req.params.sid); const buf = await db.docs.download(sc.file.path); if (!buf) throw new HttpError(404, 'File not found');
+    res.writeHead(200, { 'content-type': sc.file.type || 'image/jpeg', 'cache-control': 'private, max-age=3600', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'" }); res.end(buf);
+  }));
+  router.get(`${B}/bol/:sid`, G(async (req, res) => {
+    needBol(req); const T = Tq(req); const sc = await loadScan(req.params.sid); const b = sc.scan; const list = await OB.all(db);
+    const rows = OB.matchBol(list, b); const key = OB.truckKey({ load_no: b.load_no });
+    const others = key ? list.filter((o) => OB.truckKey(o) === key && o.status !== 'shipped' && !rows.some((r) => r.order?.id === o.id)) : [];
+    const cust = OB.custFromBol(b) || rows.map((r) => r.order?.customer).find(Boolean) || '';
+    const tot = rows.reduce((a, r) => ({ c: a.c + (r.ctns || 0), p: a.p + (r.plt || 0), lb: a.lb + (r.lb || 0) }), { c: 0, p: 0, lb: 0 });
+    const missing = rows.filter((r) => !r.order).length; const fileUrl = `${B}/bol/${req.params.sid}/file`; const pdf = /pdf/i.test(sc.file.type || '');
+    const day = b.date || rows.map((r) => r.order?.pickup_date).find(Boolean) || '';
+    const time = rows.map((r) => r.order?.pickup_time).find(Boolean) || '';
+    const stOf = (o) => (o.status === 'shipped' ? html`<span class="chip c-gr">${T('Shipped')}</span>` : o.status === 'ready' ? html`<span class="chip c-ok">✓ ${T('Ready')}${o.spot ? ` · ${o.spot}` : ''}</span>` : o.status === 'loading' ? html`<span class="chip c-ok">${T('Loading')}</span>` : o.status === 'building' ? html`<span class="chip c-amb">${T('Building')} ${(o.pallets || []).length}/${o.plan_plt || '?'}</span>` : html`<span class="chip c-gr">${T('Planned')}</span>`);
+    const diff = (r) => { if (!r.order) return '—'; const o = r.order; const d = [[o.plan_ctns, r.ctns, 'ctns'], [o.plan_plt, r.plt, r.plt === 1 ? 'pallet' : 'pallets'], [o.plan_lb, r.lb, 'lb']].filter(([a, c]) => c != null && a != null && Number(a) !== Number(c)).map(([a, c, u]) => `${a} → ${c} ${u}`);
+      return d.length ? html`<span class="bol-dif">${d.join(' · ')}</span>` : html`<span class="bol-same">✓ ${T('same')}</span>`; };
+    const what = (r) => (!r.order ? T('New order · items later') : r.order.status === 'shipped' ? T('Already shipped — skipped') : OB.truckKey(r.order) && OB.truckKey(r.order) !== key ? T('Moves from load {l}', { l: r.order.load_no }) : T('On the truck'));
+    wpage(req, res, { title: 'Check the BOL', wide: true, back: `${B}/bol`, body: html`<form method="post" action="${`${B}/bol/${req.params.sid}`}" class="bol-rv" data-busy>
+      <div class="bol-hd"><div><span class="sh-cust">${T('BOL read ✓ · check and confirm')}</span><h1>BOL ${b.bol_no || '—'}</h1><div class="sub">${[sc.by, stamp(sc.at), sc.file.name].filter(Boolean).join(' · ')}</div></div>
+        <div class="bol-hda"><a class="btn ghost" href="${`${B}/bol`}">${T('Scan again')}</a><a class="btn ghost" href="${B}">${T('Cancel')}</a></div></div>
+      <div class="bol-grid"><div class="bol-img">${pdf ? html`<iframe src="${fileUrl}" title="BOL"></iframe>` : html`<a href="${fileUrl}" data-preview="${fileUrl}" data-type="image" data-cap="${`BOL ${b.bol_no || ''}`}"><img src="${fileUrl}" alt="The BOL"></a>`}<a class="sub" href="${fileUrl}" target="_blank" rel="noopener">${T('Open full size')}</a></div>
+      <div class="bol-main">
+        <div class="bol-kv"><label><span>${T('Carrier load #')}</span><input name="load_no" value="${b.load_no || ''}" required maxlength="40" autocomplete="off"><small>${b.load_no ? T('from the BOL') : T('not on the BOL — type it')}</small></label>
+          <label><span>BOL #</span><input name="bol_no" value="${b.bol_no || ''}" maxlength="40" autocomplete="off"></label>
+          <label><span>${T('Pick-up')}</span><input type="date" name="pickup_date" value="${day}"><input name="pickup_time" value="${time}" maxlength="20" placeholder="${T('time')}"></label>
+          <label><span>${T('Carrier')}</span><input name="carrier" value="${b.carrier || ''}" maxlength="80"><small>${[b.freight_terms, b.ship_to, b.ship_to_city].filter(Boolean).join(' · ')}</small></label></div>
+        <div class="bol-tbl"><div class="bol-th"><span>PO</span><span class="n">${T('Cartons')}</span><span class="n">${T('Pallets')}</span><span class="n">lb</span><span>${T('In the portal')}</span><span>${T('Routing plan → BOL')}</span><span>${T('What happens')}</span></div>
+          ${rows.map((r) => html`<div class="${`bol-ln ${!r.order ? 'new' : ''} ${r.unsure ? 'chk' : ''}`}"><input type="hidden" name="ln_po" value="${r.po}">
+            <span class="bol-po"><b>${r.po}</b>${r.unsure ? html`<small class="bol-q">? ${r.note ? `“${r.note}” — ` : ''}${T('check')}</small>` : r.note ? html`<small class="sub">“${r.note}”</small>` : ''}</span>
+            <label class="n"><small>${T('Cartons')}</small><input name="ln_ctns" type="number" min="0" inputmode="numeric" value="${r.ctns ?? ''}" class="${r.unsure ? 'on' : ''}"></label>
+            <label class="n"><small>${T('Pallets')}</small><span class="bol-in">${r.by_hand && r.plt0 != null && r.plt0 !== r.plt ? html`<s class="sub">${r.plt0}</s>` : ''}<input name="ln_plt" type="number" min="0" inputmode="numeric" value="${r.plt ?? ''}" class="${r.unsure ? 'on' : ''}">${r.by_hand ? html`<span class="bol-hand" title="${T('changed by hand')}">✎</span>` : ''}</span></label>
+            <label class="n"><small>lb</small><input name="ln_lb" type="number" min="0" inputmode="numeric" value="${r.lb ?? ''}" class="${r.unsure ? 'on' : ''}"></label>
+            <span>${r.order ? html`${r.order.so_no || ''} ${stOf(r.order)}` : html`<span class="chip c-amb">+ ${T('Not in the portal')}</span>`}</span>
+            <span class="${r.order ? '' : 'bol-nod'}">${r.order ? diff(r) : '—'}</span><span class="sub">${what(r)}</span></div>`)}
+          <div class="bol-ln tot"><span><b>${T('Total')}</b></span><span class="n"><b>${fmtN(tot.c)}</b><small class="bol-m"> ctns</small></span><span class="n"><b>${tot.p}</b><small class="bol-m"> plt</small></span><span class="n"><b>${fmtN(tot.lb)}</b><small class="bol-m"> lb</small></span>
+            <span class="sub" style="grid-column:span 3">${b.total_ctns != null || b.total_lb != null ? html`${T('BOL grand total')} ${b.total_ctns ?? '—'} · ${b.total_lb != null ? fmtN(b.total_lb) : '—'} ${(b.total_ctns == null || b.total_ctns === tot.c) && (b.total_lb == null || b.total_lb === tot.lb) ? '✓' : html`<b class="bol-q">≠ ${T('check the lines')}</b>`}` : ''}</span></div></div>
+        <div class="bol-opts"><label class="bol-opt"><input type="checkbox" name="use_plan" value="1" checked><span><b>${T('Use the BOL as the routing plan')}</b><small>${T('Cartons, pallets and lb per PO — with the handwritten changes')}</small></span></label>
+          ${missing ? html`<label class="bol-opt"><input type="checkbox" name="add_new" value="1" checked><span><b>${T('Add the {n} POs not in the portal', { n: missing })}</b><small>${T('Customer')} <input name="customer" value="${cust}" maxlength="80" class="bol-cust" placeholder="${T('Customer')}">${/[A-Z]{2,4}$/.test(String(b.bol_no || '').toUpperCase()) && OB.custFromBol(b) ? html` (${T('BOL suffix')} “${String(b.bol_no).toUpperCase().match(/[A-Z]{2,4}$/)[0]}”)` : ''}</small></span></label>` : ''}</div>
+        ${others.length ? html`<div class="bol-oth">${others.map((o) => html`<label><input type="checkbox" name="off" value="${o.id}" checked> ${T('PO {p} is on load {l} too but not on this BOL — take it off the truck', { p: o.po_no || o.so_no, l: o.load_no })}</label>`)}</div>` : ''}
+        <div class="bol-go"><button class="btn wr-big">🚚 ${T('Put all {n} POs on one truck', { n: rows.filter((r) => r.order?.status !== 'shipped').length })}</button><span class="sub">${T('The BOL is saved with the truck')}</span></div>
+      </div></div></form>` });
+  }));
+  router.post(`${B}/bol/:sid`, G(async (req, res) => {
+    needBol(req); const T = Tq(req); const sc = await loadScan(req.params.sid); const { fields: f } = await parseForm(req);
+    const arr = (v) => [].concat(v ?? []); const po = arr(f.ln_po); const c = arr(f.ln_ctns); const pl = arr(f.ln_plt); const lb = arr(f.ln_lb);
+    const num = (v) => (String(v ?? '').trim() === '' ? null : Math.max(0, Math.round(Number(v) || 0)));
+    const lines = po.map((p, i) => ({ po: p, ctns: num(c[i]), plt: num(pl[i]), lb: num(lb[i]) }));
+    try {
+      const r = await OB.applyBol(db, { lines, load_no: f.load_no, bol_no: f.bol_no, pickup_date: f.pickup_date, pickup_time: f.pickup_time, carrier: f.carrier, customer: f.customer, usePlan: !!f.use_plan, addNew: !!f.add_new, file: sc.file, off: arr(f.off), by: by(req) });
+      flash(res, 'ok', `${T('On one truck: {n} POs — load {l}', { n: r.orders.length, l: String(f.load_no || '').trim() })}${r.made.length ? ` · ${T('added {n}', { n: r.made.length })}` : ''}${r.skipped.length ? ` · ${T('skipped')}: ${r.skipped.join(', ')}` : ''}`);
+      return res.redirect(ST.can(roleOf(req), 'delete') ? `${O}/truck/${encodeURIComponent(r.key)}` : B);
+    } catch (e) { flash(res, 'warn', /bol_no|bol_file|column/i.test(e.message) ? 'Run supabase/outbound-truck.sql in Supabase first' : T.err(e.message)); return res.redirect(`${B}/bol/${req.params.sid}`); }
   }));
 
   // ── one truck, several POs: load them all, one truck photo, one signed BOL ──
@@ -371,12 +455,12 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const admin = ST.can(req.staff?.role || ST.current()?.role, 'delete');
     // open orders: POs on one truck (same carrier load #) together under a truck row
     const rowsOpen = () => OB.trucks(open).map((g) => { if (g.orders.length < 2) return row(g.orders[0]); const ts = OB.truckSum(g.orders); const o0 = g.orders.find((o) => o.pickup_date) || g.orders[0]; const bno = g.orders.map((o) => o.bol_no).find(Boolean);
-      return html`<tr class="ob-trh"><td colspan="10"><div class="ob-trh-in"><span>🚚 <b>Truck · Load ${g.orders[0].load_no}</b> · ${[...new Set(g.orders.map((o) => o.customer).filter(Boolean))].join(', ')} · ${o0.pickup_date ? (o0.pickup_date === t ? 'Today' : PL.short(o0.pickup_date)) : 'No date'}${o0.pickup_time ? ` ${o0.pickup_time}` : ''} — ${g.orders.length} POs · ${fmtN(ts.ctns)} ctns · ${ts.plt} plt${ts.lb ? ` · ~${fmtN(ts.lb)} lb` : ''}${bno ? html` <span class="sub">· BOL ${bno}</span>` : ''}</span>
+      return html`<tr class="ob-trh"><td colspan="10"><div class="ob-trh-in"><span>🚚 <a href="${`${O}/truck/${encodeURIComponent(g.key)}`}"><b>Truck · Load ${g.orders[0].load_no}</b></a> · ${[...new Set(g.orders.map((o) => o.customer).filter(Boolean))].join(', ')} · ${o0.pickup_date ? (o0.pickup_date === t ? 'Today' : PL.short(o0.pickup_date)) : 'No date'}${o0.pickup_time ? ` ${o0.pickup_time}` : ''} — ${g.orders.length} POs · ${fmtN(ts.ctns)} ctns · ${ts.plt} plt${ts.lb ? ` · ~${fmtN(ts.lb)} lb` : ''}${bno ? html` <span class="sub">· BOL ${bno}</span>` : ''}</span>
         ${admin && g.orders.some((o) => o.status !== 'planned') ? html`<form method="post" action="${`${O}/truck/reset`}" data-confirm="${`Reset this truck? Everything the warehouse did on its ${g.orders.length} POs is cleared (pallets, photos, ticks, truck photo and BOL). The orders stay on the truck. This cannot be undone.`}"><input type="hidden" name="key" value="${g.key}"><button class="btn ghost small">↺ Reset truck</button></form>` : ''}</div></td></tr>${g.orders.map(row)}`; });
     const tbl = (rows) => html`<table class="ob-tbl"><thead><tr><th class="ob-cbc"></th><th>Pick-up</th><th>Customer</th><th>SO / PO</th><th>Items</th><th>Routing plan</th><th>Built / shipped</th><th>Carrier</th><th>Documents</th><th>Status</th></tr></thead><tbody>${rows === 'open' ? rowsOpen() : rows.map(row)}</tbody></table>`;
     opage(req, res, { title: 'Outbound shipments', body: html`
       <div class="page-heading"><div><h1>Outbound shipments</h1><p class="sub">Retail orders picked up from our warehouse. The warehouse builds the pallets, loads the truck and photographs the signed BOL under <a href="${B}">Shipping</a>.</p></div>
-        <form method="post" action="${`${O}/new`}"><button class="btn ghost">+ Type an order</button></form></div>
+        <div class="ob-acts"><a class="btn ghost" href="${`${B}/bol`}">📷 Scan a BOL</a><form method="post" action="${`${O}/new`}"><button class="btn ghost">+ Type an order</button></form></div></div>
       ${missing ? html`<div class="flash warn">Run <code>supabase/outbound.sql</code> in Supabase first.</div>` : ''}
       <div class="ob-add">${dropBox()}<div class="ob-box"><h3>Next 7 days</h3>${wk.length} pick-up${wk.length === 1 ? '' : 's'} · ${fmtN(sm.reduce((a, s) => a + (s.plan.ctns || 0), 0))} cartons · ${sm.reduce((a, s) => a + (s.plan.plt || 0), 0)} pallets<br><span class="sub">${open.filter((o) => o.status !== 'planned').length} in progress · ${open.filter((o) => !o.load_no).length} without a load #</span></div></div>
       ${list.length ? searchBox((x) => x) : ''}
@@ -423,17 +507,78 @@ module.exports = function outboundRoutes(router, { db, config }) {
     catch (e) { flash(res, 'warn', /bol_no|bol_file|column/i.test(e.message) ? 'Run supabase/outbound-truck.sql in Supabase first' : e.message); }
     res.redirect(O);
   }));
+  // the truck page (office): its POs, the BOL, edit, add / take off a PO
+  router.get(`${O}/truck/:key`, G(async (req, res) => {
+    const k = String(req.params.key || '').toUpperCase().replace(/\s+/g, ''); const list = await OB.all(db); const os = list.filter((o) => k && OB.truckKey(o) === k).sort((a, b) => String(a.po_no || '').localeCompare(String(b.po_no || '')));
+    if (!os.length) throw new HttpError(404, 'Truck not found — no order has this carrier load # any more');
+    const t = la(); const o0 = os.find((o) => o.pickup_date) || os[0]; const ss = os.map(OB.summary); const bol = os.find((o) => o.bol_file); const bno = os.map((o) => o.bol_no).find(Boolean); const car = os.map((o) => o.carrier).find(Boolean) || '';
+    const plan = { c: ss.reduce((a, s) => a + (s.plan.ctns || s.need), 0), p: ss.reduce((a, s) => a + (s.plan.plt || 0), 0) }; const got = ss.reduce((a, s) => a + s.got, 0); const built = ss.reduce((a, s) => a + s.pallets, 0);
+    const rdy = os.filter((o) => ['ready', 'loading', 'shipped'].includes(o.status)).length; const admin = ST.can(req.staff?.role || ST.current()?.role, 'delete');
+    const free = list.filter((o) => o.status !== 'shipped' && OB.truckKey(o) !== k);
+    const hist = os.flatMap((o) => (o.log || []).filter((x) => /truck|BOL/i.test(x.text)).map((x) => ({ ...x, po: o.po_no }))).sort((a, b) => String(b.at).localeCompare(String(a.at))).filter((x, i, a) => a.findIndex((y) => y.text.replace(/PO \S+/g, '') === x.text.replace(/PO \S+/g, '') && String(y.at).slice(0, 16) === String(x.at).slice(0, 16)) === i).slice(0, 10);
+    const bUrl = bol ? purl(bol, bol.bol_file) : ''; const bPdf = bol && /pdf/i.test(bol.bol_file.type || bol.bol_file.path);
+    const st = (o, s) => (o.status === 'shipped' ? html`<span class="chip c-ok">Shipped</span>` : o.status === 'ready' ? html`<span class="chip c-ok">Ready${o.spot ? ` · ${o.spot}` : ''}</span>` : o.status === 'loading' ? html`<span class="chip c-ok">Loading · ${s.loaded}/${s.pallets}</span>` : o.status === 'building' ? html`<span class="chip c-amb">Building</span>` : html`<span class="chip c-gr">Planned</span>`);
+    opage(req, res, { title: `Truck ${os[0].load_no}`, body: html`
+      <div class="page-heading"><div><a class="small" href="${O}">← Outbound shipments</a><div class="ob-trk-k">🚚 Truck · ${[...new Set(os.map((o) => o.customer).filter(Boolean))].join(', ')}</div><h1>Load ${os[0].load_no}</h1>
+        <p class="sub">${[bno ? `BOL ${bno}` : '', car, o0.pickup_date ? `pick-up ${o0.pickup_date === t ? 'Today' : PL.short(o0.pickup_date)}${o0.pickup_time ? ` ${o0.pickup_time}` : ''}` : ''].filter(Boolean).join(' · ')}</p></div>
+        <div class="ob-acts"><a class="btn ghost" href="${`${B}/truck/${encodeURIComponent(k)}`}">Warehouse view</a><a class="btn ghost" href="${`${B}/bol`}">📷 Scan a BOL</a></div></div>
+      <div class="ob-tk"><div><span>POs</span><b>${os.length}</b></div><div><span>Cartons</span><b>${fmtN(got)}</b> <em>of ${fmtN(plan.c)} on pallets</em></div><div><span>Pallets</span><b>${built}</b> <em>of ${plan.p || '—'} built</em></div><div><span>Ready</span><b>${rdy} of ${os.length}</b></div></div>
+      <div class="ob-tgrid"><div>
+        <table class="ob-tbl"><thead><tr><th>PO</th><th>SO</th><th>Items</th><th class="n">BOL plan</th><th>Built</th><th>Status</th><th></th></tr></thead><tbody>
+        ${os.map((o, i) => { const s = ss[i]; const noItems = !(o.lines || []).some((l) => l.sku || l.product_id); return html`<tr><td><a href="${`${O}/${o.id}`}"><b>${o.po_no || '—'}</b></a></td><td>${o.so_no || html`<span class="sub">—</span>`}</td>
+          <td>${noItems ? html`<a class="chip c-amb" href="${`${O}/${o.id}?edit=items#items`}">⚠ Add items</a>` : (o.lines || []).length === 1 ? o.lines[0].sku || o.lines[0].name : `${o.lines[0].sku || o.lines[0].name} +${o.lines.length - 1}`}</td>
+          <td class="n">${fmtN(s.plan.ctns || s.need)} ctns · ${s.plan.plt || '—'} plt</td>
+          <td><span class="ob-bar"><span style="${`width:${s.plan.plt ? Math.min(100, Math.round((s.pallets / s.plan.plt) * 100)) : s.pallets ? 100 : 0}%`}"></span></span>${s.pallets}/${s.plan.plt || '—'}</td><td>${st(o, s)}</td>
+          <td>${o.status === 'shipped' ? '' : html`<form method="post" action="${`${O}/${o.id}/offtruck`}" data-confirm="${`Take PO ${o.po_no || o.so_no} off this truck? It will ship on its own.`}"><input type="hidden" name="back" value="truck"><button class="linkbtn">Take off</button></form>`}</td></tr>`; })}
+        </tbody></table>
+        ${os.some((o) => !(o.lines || []).some((l) => l.sku || l.product_id)) ? html`<p class="sub">Orders added from the BOL have no items yet — the warehouse counts cartons only. Add the items (paste the order screenshot under Outbound shipments) to get the volume check.</p>` : ''}
+        ${free.length ? html`<form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/add`}" class="ob-tadd">${ddSel('id', '', [['', '+ Add a PO to this truck…'], ...free.map((o) => [o.id, `PO ${o.po_no || '—'} · ${o.customer || ''} · ${o.so_no || ''}${o.load_no ? ` · load ${o.load_no}` : ''}`])], { cls: 'ob-dd' })}<button class="btn ghost">Add</button></form>` : ''}
+      </div><aside class="ob-side">
+        <div class="card"><b>📄 BOL</b>${bol ? html`${bPdf ? html`<a class="ob-tbolp" href="${bUrl}" data-preview="${bUrl}" data-type="pdf" target="_blank" rel="noopener">📄 ${bol.bol_file.name || 'BOL.pdf'}</a>` : html`<a href="${bUrl}" data-preview="${bUrl}" data-type="image" data-cap="${`BOL ${bno || ''}`}"><img class="ob-tbolimg" src="${bUrl}" alt="The BOL"></a>`}` : html`<p class="sub">No BOL yet.</p>`}
+          <div class="ob-trc-a"><a class="btn ghost small" href="${`${B}/bol`}">Scan again</a></div>
+          <form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/bol`}" enctype="multipart/form-data" class="ob-trepl" data-busy><label class="sub">${bol ? 'Replace' : 'Add'} the BOL file <input type="file" name="bol" accept="application/pdf,image/*" required></label><button class="btn ghost small">Save</button></form></div>
+        <div class="card"><b>Truck</b><form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/edit`}" class="ob-tedit">
+          <label>Carrier load #<input name="load_no" value="${os[0].load_no}" required maxlength="40"></label><label>BOL #<input name="bol_no" value="${bno || ''}" maxlength="40"></label>
+          <label>Carrier<input name="carrier" value="${car}" maxlength="80"></label><div class="ob-g2"><label>Pick-up date<input type="date" name="pickup_date" value="${o0.pickup_date || ''}"></label><label>Time<input name="pickup_time" value="${o0.pickup_time || ''}" maxlength="20"></label></div>
+          <button class="btn ghost small">Save for all ${os.length} POs</button></form></div>
+        ${hist.length ? html`<div class="card"><b>History</b><ul class="ob-thist">${hist.map((x) => html`<li><span class="sub">${stamp(x.at)} · ${x.by || ''}</span> ${x.text}</li>`)}</ul></div>` : ''}
+        ${admin && os.some((o) => o.status !== 'planned') ? html`<form method="post" action="${`${O}/truck/reset`}" data-confirm="${`Reset this truck? Everything the warehouse did on its ${os.length} POs is cleared (pallets, photos, ticks, truck photo and BOL photo). The orders stay on the truck. This cannot be undone.`}" style="text-align:right"><input type="hidden" name="key" value="${k}"><input type="hidden" name="back" value="truck"><button class="btn ghost">↺ Reset truck</button></form>` : ''}
+      </aside></div>` });
+  }));
+  router.post(`${O}/truck/:key/edit`, G(async (req, res) => {
+    const k = String(req.params.key || ''); const { fields: f } = await parseForm(req); const os = (await OB.all(db)).filter((o) => OB.truckKey(o) === k && o.status !== 'shipped');
+    if (!os.length) throw new HttpError(404, 'Truck not found');
+    try { const done = await OB.putOnTruck(db, os, { load_no: f.load_no, bol_no: f.bol_no, pickup_date: f.pickup_date, pickup_time: f.pickup_time, by: by(req) });
+      if (String(f.carrier || '').trim()) for (const o of done) await db.update(OB.T_, { id: o.id }, { carrier: String(f.carrier).trim().slice(0, 80) });
+      flash(res, 'ok', 'Saved for every PO on the truck'); return res.redirect(`${O}/truck/${encodeURIComponent(OB.truckKey(done[0]))}`); }
+    catch (e) { flash(res, 'warn', e.message); return res.redirect(`${O}/truck/${encodeURIComponent(k)}`); }
+  }));
+  router.post(`${O}/truck/:key/add`, G(async (req, res) => {
+    const k = String(req.params.key || ''); const { fields: f } = await parseForm(req); const list = await OB.all(db); const os = list.filter((o) => OB.truckKey(o) === k);
+    const o = list.find((x) => x.id === f.id); if (!os.length || !o) { flash(res, 'warn', 'Pick a PO to add'); return res.redirect(`${O}/truck/${encodeURIComponent(k)}`); }
+    const ref = os.find((x) => x.bol_file) || os[0];
+    try { await OB.putOnTruck(db, [o], { load_no: os[0].load_no, bol_no: ref.bol_no, pickup_date: ref.pickup_date, pickup_time: ref.pickup_time, bolRef: ref.bol_file || null, by: by(req) }); flash(res, 'ok', `PO ${o.po_no || o.so_no} is on the truck`); } catch (e) { flash(res, 'warn', e.message); }
+    res.redirect(`${O}/truck/${encodeURIComponent(k)}`);
+  }));
+  router.post(`${O}/truck/:key/bol`, G(async (req, res) => {
+    const k = String(req.params.key || ''); const { files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 }); const os = (await OB.all(db)).filter((o) => OB.truckKey(o) === k);
+    const file = flat(files?.bol)[0]; if (!os.length || !file) { flash(res, 'warn', 'Choose the BOL file'); return res.redirect(`${O}/truck/${encodeURIComponent(k)}`); }
+    try { await OB.putOnTruck(db, os.filter((o) => o.status !== 'shipped'), { load_no: os[0].load_no, bol_no: os.map((o) => o.bol_no).find(Boolean) || '', bol: [file], by: by(req) }); flash(res, 'ok', 'BOL saved for every PO on the truck'); }
+    catch (e) { flash(res, 'warn', /bol_no|bol_file|column/i.test(e.message) ? 'Run supabase/outbound-truck.sql in Supabase first' : e.message); }
+    res.redirect(`${O}/truck/${encodeURIComponent(k)}`);
+  }));
   router.post(`${O}/truck/reset`, G(async (req, res) => {
     if (!ST.can(req.staff?.role || ST.current()?.role, 'delete')) throw new HttpError(403, 'Only an Admin can reset a truck');
     const { fields: f } = await parseForm(req); const k = String(f.key || ''); const os = k ? (await OB.all(db)).filter((o) => OB.truckKey(o) === k) : [];
     if (!os.length) throw new HttpError(404, 'Truck not found');
     for (const o of os) await OB.resetShipment(db, await OB.get(db, o.id), by(req));
-    flash(res, 'ok', `Truck reset — ${os.length} POs back to Planned`); res.redirect(O);
+    flash(res, 'ok', `Truck reset — ${os.length} POs back to Planned`); res.redirect(f.back === 'truck' ? `${O}/truck/${encodeURIComponent(k)}` : O);
   }));
   router.post(`${O}/:id/offtruck`, G(async (req, res) => {
-    const o = await load(req.params.id);
-    try { await OB.offTruck(db, o, by(req)); flash(res, 'ok', 'Taken off the truck — it ships on its own now'); } catch (e) { flash(res, 'warn', e.message); }
-    res.redirect(`${O}/${o.id}`);
+    const o = await load(req.params.id); const { fields: f } = await parseForm(req); const k = OB.truckKey(o);
+    try { await OB.offTruck(db, o, by(req)); flash(res, 'ok', `PO ${o.po_no || o.so_no || ''} taken off the truck — it ships on its own now`); } catch (e) { flash(res, 'warn', e.message); }
+    const left = k ? (await OB.all(db)).filter((x) => OB.truckKey(x) === k).length : 0;
+    res.redirect(f.back === 'truck' && left ? `${O}/truck/${encodeURIComponent(k)}` : `${O}/${o.id}`);
   }));
   router.post(`${O}/new`, G(async (req, res) => {
     try { const o = await db.insert(OB.T_, { customer: null, status: 'planned', lines: [], pallets: [], load: {}, log: [{ at: new Date().toISOString(), by: by(req), text: 'Added' }], created_by: by(req), created_at: new Date().toISOString(), updated_at: new Date().toISOString() }); res.redirect(`${O}/${o.id}`); }
@@ -502,7 +647,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <p class="sub">Each SKU is matched to the catalog product with the same SKU; packing comes from it (or from our latest PO). Pick a product to link a SKU — the next orders with that SKU link by themselves. × deletes a line.</p>` : itemsView()}
         <div class="ob-save"><button class="btn">Save</button></div></form>
       <aside class="ob-side">
-        ${o.load_no && (mates.length > 1 || o.bol_no || o.bol_file) ? html`<div class="card ob-trc"><b>🚚 ${mates.length > 1 ? `One truck · ${mates.length} POs` : 'Truck'} · Load ${o.load_no}</b>
+        ${o.load_no && (mates.length > 1 || o.bol_no || o.bol_file) ? html`<div class="card ob-trc"><a href="${`${O}/truck/${encodeURIComponent(OB.truckKey(o))}`}"><b>🚚 ${mates.length > 1 ? `One truck · ${mates.length} POs` : 'Truck'} · Load ${o.load_no}</b></a>
           ${mates.length > 1 ? html`<ul>${mates.map((x) => html`<li>${x.id === o.id ? html`<b>PO ${x.po_no || x.so_no}</b> <span class="sub">this order</span>` : html`<a href="${`${O}/${x.id}`}">PO ${x.po_no || x.so_no}</a>`} <span class="sub">· ${OB.STATUS[x.status] || x.status}</span></li>`)}</ul>` : ''}
           <div class="sub">${[o.bol_no ? `BOL ${o.bol_no}` : '', o.pickup_date ? `pick-up ${PL.short(o.pickup_date)}${o.pickup_time ? ` ${o.pickup_time}` : ''}` : ''].filter(Boolean).join(' · ')}</div>
           <div class="ob-trc-a">${o.bol_file ? html`<a class="btn ghost small" href="${purl(o, o.bol_file)}" data-preview="${purl(o, o.bol_file)}" data-type="${/pdf/i.test(o.bol_file.type || o.bol_file.path) ? 'pdf' : 'image'}" target="_blank" rel="noopener">📄 Office BOL</a>` : ''}${mates.length > 1 && o.status !== 'shipped' ? html`<form method="post" action="${`${O}/${o.id}/offtruck`}" data-confirm="Take this PO off the truck? It will ship on its own; its carrier load # is cleared."><button class="btn ghost small">Take off this truck</button></form>` : ''}</div></div>` : ''}

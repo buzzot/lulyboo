@@ -282,11 +282,11 @@ function truckSum(orders) {
   const ss = orders.map(summary); return { ctns: ss.reduce((a, s) => a + (s.plan.ctns || s.need), 0), plt: ss.reduce((a, s) => a + Math.max(s.plan.plt || 0, s.pallets), 0), lb: ss.reduce((a, s) => a + (s.lb || s.plan.lb || 0), 0), built: ss.reduce((a, s) => a + s.pallets, 0), got: ss.reduce((a, s) => a + s.got, 0) };
 }
 /** Office: these orders leave on one truck — same carrier load #, BOL #, pick-up; the office BOL (optional) goes with each. */
-async function putOnTruck(db, orders, { load_no = '', bol_no = '', pickup_date = '', pickup_time = '', bol = [], by = '' }) {
+async function putOnTruck(db, orders, { load_no = '', bol_no = '', pickup_date = '', pickup_time = '', bol = [], bolRef = null, by = '' }) {
   const ln = String(load_no || '').trim().slice(0, 40); if (!ln) throw new Error('Type the carrier load # of the truck');
   if (!orders.length) throw new Error('Tick the orders that go on the truck');
   const shipped = orders.filter((o) => o.status === 'shipped'); if (shipped.length) throw new Error(`Already shipped: ${shipped.map((o) => `PO ${o.po_no || o.so_no}`).join(', ')}`);
-  const bf = (await store(db, orders[0].id, bol, 'office-bol'))[0] || null; const at = now();
+  const bf = bolRef || (await store(db, orders[0].id, bol, 'office-bol'))[0] || null; const at = now();
   const pos = orders.map((o) => o.po_no || o.so_no).filter(Boolean).join(', ');
   const out = [];
   for (const o of orders) {
@@ -498,4 +498,71 @@ async function extract({ text = '', file = null }) {
   return result.orders || [];
 }
 
-module.exports = { truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+/** AI: read a bill of lading (photo or PDF) — its number, carrier, the carrier load # and every customer order line,
+ *  with the handwritten corrections the warehouse made on it. */
+async function readBol(file) {
+  const AI = require('./ai'); const str = { type: 'string' }; const int = { type: 'integer' };
+  const tool = { name: 'record_bol', description: 'Record what the bill of lading says.',
+    input_schema: { type: 'object', properties: {
+      bol_no: { type: 'string', description: 'Bill of Lading Number exactly as printed, e.g. 385509301BUR' },
+      date: { type: 'string', description: 'BOL date YYYY-MM-DD' }, carrier: { type: 'string', description: 'Carrier name' }, freight_terms: { type: 'string', description: 'Prepaid / Collect / 3rd Party (the one marked)' },
+      load_no: { type: 'string', description: 'Carrier load no. — often only in SPECIAL INSTRUCTIONS, e.g. CS0001158524' },
+      ship_to: { type: 'string', description: 'Ship-to name, e.g. 512_CA' }, ship_to_city: { type: 'string', description: 'Ship-to city, state' },
+      customer: { type: 'string', description: 'The retail customer if the BOL shows it (name, or a suffix of the BOL no. like BUR = Burlington, ROS = Ross, TJX = TJ Maxx)' },
+      lines: { type: 'array', description: 'Every row of CUSTOMER ORDER INFORMATION, in order', items: { type: 'object', properties: {
+        po: { type: 'string', description: 'Customer order number (PO), digits exactly' },
+        pkgs: { type: 'integer', description: '# PKGS (cartons) — the handwritten number if the printed one is corrected by hand' }, weight_lb: int,
+        pallets: { type: 'integer', description: 'Pallets for this order AFTER handwritten corrections (e.g. "2 PALLETS" crossed out and "1 PALLETS" written → 1)' },
+        pallets_printed: { type: 'integer', description: 'The printed pallet count before any correction' },
+        by_hand: { type: 'boolean', description: 'true when a number on this row was corrected by hand' },
+        unsure: { type: 'boolean', description: 'true when the handwriting on this row is unclear and a person should check it' },
+        note: { type: 'string', description: 'Any other handwriting on the row, exactly (e.g. "75 units")' } }, required: ['po'] } },
+      total_pkgs: int, total_weight_lb: int,
+    }, required: ['lines'] } };
+  const data = file.buffer.toString('base64');
+  const content = [file.type === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } } : { type: 'image', source: { type: 'base64', media_type: /png/i.test(file.type || '') ? 'image/png' : 'image/jpeg', data } },
+    { type: 'text', text: 'Read this bill of lading for a shipment leaving our warehouse. Copy numbers exactly. Read the handwriting: crossed-out numbers are replaced by the handwritten ones next to them.' }];
+  const { result } = await AI.callTool({ tool, content, maxTokens: 4000, system: 'You read bills of lading (straight BOLs for US retail shipments). Copy IDs and numbers exactly; never invent a value — leave it out when you cannot read it, and mark the row unsure.' });
+  const n = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.round(Number(v)) : null);
+  return { bol_no: String(result.bol_no || '').trim(), date: /^\d{4}-\d{2}-\d{2}$/.test(result.date || '') ? result.date : '', carrier: String(result.carrier || '').trim(), freight_terms: String(result.freight_terms || '').trim(),
+    load_no: String(result.load_no || '').trim(), ship_to: String(result.ship_to || '').trim(), ship_to_city: String(result.ship_to_city || '').trim(), customer: String(result.customer || '').trim(),
+    lines: (result.lines || []).filter((l) => String(l.po || '').trim()).map((l) => ({ po: String(l.po).replace(/\s+/g, ''), ctns: n(l.pkgs), plt: n(l.pallets), plt0: n(l.pallets_printed), lb: n(l.weight_lb), by_hand: !!l.by_hand, unsure: !!l.unsure, note: String(l.note || '').trim() })),
+    total_ctns: n(result.total_pkgs), total_lb: n(result.total_weight_lb) };
+}
+/** BOL suffix → customer (385509301BUR → Burlington). */
+const BOL_CUST = { BUR: 'Burlington', ROS: 'Ross', TJX: 'TJ Maxx', TJM: 'TJ Maxx', MAR: 'Marshalls', HG: 'HomeGoods', HOM: 'HomeGoods', TAR: 'Target', WAL: 'Walmart' };
+const custFromBol = (b) => { const m = String(b?.bol_no || '').toUpperCase().match(/[A-Z]{2,4}$/); return (m && BOL_CUST[m[0]]) || b?.customer || ''; };
+const npo = (v) => String(v || '').replace(/\D+/g, '');
+/** Each BOL line next to its order in the portal (by PO). */
+function matchBol(list, scan) {
+  return (scan.lines || []).map((l) => { const o = list.filter((x) => npo(x.po_no) && npo(x.po_no) === npo(l.po)).sort((a, b) => (a.status === 'shipped') - (b.status === 'shipped'))[0] || null; return { ...l, order: o }; });
+}
+/** Confirm a scanned BOL: the routing plan from the BOL (optional), new orders for the POs not in the portal (optional),
+ *  everything on one truck (load #, BOL #, pick-up, carrier, the BOL file). off: ids to take off that truck. */
+async function applyBol(db, { lines = [], load_no = '', bol_no = '', pickup_date = '', pickup_time = '', carrier = '', customer = '', usePlan = true, addNew = true, file = null, off = [], by = '' }) {
+  const ln = String(load_no || '').trim(); if (!ln) throw new Error('Type the carrier load # of the truck');
+  const list = await all(db); const on = []; const made = []; const skipped = [];
+  for (const l of lines) {
+    const o = list.find((x) => npo(x.po_no) && npo(x.po_no) === npo(l.po) && x.status !== 'shipped');
+    if (!o) {
+      if (list.some((x) => npo(x.po_no) === npo(l.po) && x.status === 'shipped')) { skipped.push(`PO ${l.po} (already shipped)`); continue; }
+      if (!addNew) { skipped.push(`PO ${l.po} (not in the portal)`); continue; }
+      const r = await create(db, { customer: customer || null, po_no: l.po, pickup_date, pickup_time, carrier, load_no: ln, plan_ctns: l.ctns, plan_plt: l.plt, plan_lb: l.lb },
+        [{ sku: '', name: 'Items to add (from the BOL)', qty: 0, ctns: l.ctns || 0 }], by);
+      made.push(r.order); on.push(r.order); continue;
+    }
+    if (usePlan) {
+      const patch = {}; if (l.ctns != null) patch.plan_ctns = l.ctns; if (l.plt != null) patch.plan_plt = l.plt; if (l.lb != null) patch.plan_lb = l.lb;
+      const ch = [['plan_ctns', 'ctns'], ['plan_plt', 'plt'], ['plan_lb', 'lb']].filter(([k]) => k in patch && n0(o[k]) !== patch[k]).map(([k, u]) => `${o[k] ?? '—'} → ${patch[k]} ${u}`);
+      if (ch.length) { patch.log = log(o, by, `Routing plan from the BOL ${bol_no || ''}: ${ch.join(', ')}`.replace('  ', ' ')); await db.update(T_, { id: o.id }, { ...patch, updated_at: now() }); Object.assign(o, patch); }
+    }
+    if (carrier && !o.carrier) { await db.update(T_, { id: o.id }, { carrier }); o.carrier = carrier; }
+    on.push(o);
+  }
+  if (!on.length) throw new Error('None of the POs on this BOL can go on the truck');
+  const done = await putOnTruck(db, on, { load_no: ln, bol_no, pickup_date, pickup_time, bolRef: file, by });
+  for (const id of [].concat(off).filter(Boolean)) { const o = list.find((x) => x.id === id); if (o && o.status !== 'shipped' && !on.some((x) => x.id === id)) await offTruck(db, (await get(db, id)), by); }
+  return { orders: done, made, skipped, key: truckKey({ load_no: ln }) };
+}
+
+module.exports = { readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };

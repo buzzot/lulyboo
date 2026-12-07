@@ -7272,7 +7272,7 @@ test('shipping: several POs on one truck (same carrier load #) — office groups
   let r = await send('/admin/outbound/truck', { ids: [A, Bq], load_no: ' CS9 ', bol_no: 'B77', pickup_time: '10:00am' }, { bol: 'office-bol.pdf' });
   assert.match(flashOf(r), /On one truck: PO 111, 222 — Load CS9/);
   assert.equal(get(A).load_no, 'CS9'); assert.equal(get(Bq).load_no, 'CS9'); assert.equal(get(A).bol_no, 'B77'); assert.equal(get(A).bol_file.path, get(Bq).bol_file.path); assert.equal(get(Bq).pickup_time, '10:00am'); assert.equal(get(C).load_no || '', '');
-  pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text; assert.match(pg, /class="ob-trh"[\s\S]*?Truck · Load CS9<\/b> · Ross[\s\S]*?2 POs · 15 ctns/);
+  pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text; assert.match(pg, /class="ob-trh"[\s\S]*?Truck · Load CS9<\/b><\/a> · Ross[\s\S]*?2 POs · 15 ctns/);
   pg = (await req(base, 'GET', `/admin/outbound/${A}`, { cookie: owner })).text; assert.match(pg, /One truck · 2 POs · Load CS9/); assert.match(pg, /Take off this truck/); assert.match(pg, /📄 Office BOL/);
   // warehouse
   await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jess Ruiz', username: 'jess', email: 'jess@lulyboo.com', role: 'warehouse', password: 'temp-pass-1234' } });
@@ -7305,4 +7305,60 @@ test('shipping: several POs on one truck (same carrier load #) — office groups
   // take one off
   r = await send(`/admin/outbound/${Bq}/offtruck`, {}); assert.equal(get(Bq).load_no, null); assert.equal(get(Bq).bol_file, null);
   pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.doesNotMatch(pg, /class="sh-truck/);
+});
+
+test('shipping: scan a BOL — AI reads POs + handwritten pallets, check screen, then routing plan from the BOL, new POs added, all on one truck', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((c) => c.split(';')[0]).join('; ');
+  const flashOf = (r) => { const c = (r.cookies || []).find((x) => x.startsWith('lb_flash=')); return c ? decodeURIComponent(c.split(';')[0].slice(9)) : ''; };
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const mk = async (po, sku, qty, upc, extra = {}) => { const nw = await req(base, 'POST', '/admin/outbound/new', { cookie: owner }); const id = nw.location.split('/').pop();
+    await req(base, 'POST', `/admin/outbound/${id}`, { cookie: owner, form: { customer: 'Burlington', so_no: `S-${po}`, po_no: po, l_id: '', l_sku: sku, l_name: sku, l_qty: String(qty), l_upc: String(upc), ...extra } }); return id; };
+  const A = await mk('385509302', 'GKP 001', 3000, 60, { notes: '50b, 3p, 900lbs' }); const Bq = await mk('385509304', 'STSF', 3040, 80, { notes: '38b, 2p, 760lbs' });
+  const X = await mk('385509377', 'NAKB', 600, 60, { load_no: 'CS0001158524' }); // on the load but not on the BOL
+  const get = (id) => db.tables.outbound_orders.find((o) => o.id === id);
+  for (const [u, role] of [['whmgr', 'whmanager'], ['jessw', 'warehouse']]) await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: u, username: u, email: `${u}@lulyboo.com`, role, password: 'temp-pass-1234' } });
+  const login = async (u) => { const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: u, password: 'temp-pass-1234' } })); return ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'new-pass-5678', confirm: 'new-pass-5678' } })); };
+  const wm = await login('whmgr'); const jess = await login('jessw');
+  assert.equal((await req(base, 'GET', '/admin/whs/bol', { cookie: jess })).status, 403, 'warehouse workers can’t scan a BOL');
+  assert.doesNotMatch((await req(base, 'GET', '/admin/whs', { cookie: jess })).text, /Scan a BOL/);
+  assert.match((await req(base, 'GET', '/admin/whs', { cookie: wm })).text, /class="sh-scan" href="\/admin\/whs\/bol"/);
+  assert.match((await req(base, 'GET', '/admin/outbound', { cookie: owner })).text, /href="\/admin\/whs\/bol">📷 Scan a BOL/);
+  const AI = require('../src/ai'); const old = AI.callTool; let sent; t.after(() => { AI.callTool = old; });
+  AI.callTool = async (o) => { sent = o; return { result: { bol_no: '385509301BUR', date: '2026-12-07', carrier: 'JB Hunt Dedicated', freight_terms: 'Collect', load_no: 'CS0001158524', ship_to: '512_CA', ship_to_city: 'San Bernardino, CA',
+    lines: [{ po: '385509302', pkgs: 50, weight_lb: 900, pallets: 3 }, { po: '385509304', pkgs: 38, weight_lb: 760, pallets: 1, pallets_printed: 2, by_hand: true }, { po: '385588302', pkgs: 3, weight_lb: 60, pallets: 1, unsure: true, note: '75 units' }],
+    total_pkgs: 91, total_weight_lb: 1720 } }; };
+  const send = async (p, fields, files = {}, cookie = wm) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) [].concat(v).forEach((x) => fd.append(k, x)); for (const [k, n] of Object.entries(files)) fd.append(k, new Blob([Buffer.from('jpgdata')], { type: 'image/jpeg' }), n);
+    const r = await fetch(base + p, { method: 'POST', body: fd, redirect: 'manual', headers: { cookie } }); return { status: r.status, location: r.headers.get('location'), cookies: r.headers.getSetCookie() }; };
+  let r = await send('/admin/whs/bol', {}, { bol: 'IMG_1990.jpg' });
+  assert.equal(sent.tool.name, 'record_bol'); const sid = r.location.split('/').pop(); assert.match(r.location, /^\/admin\/whs\/bol\/[a-z0-9]+$/);
+  let pg = (await req(base, 'GET', r.location, { cookie: wm })).text;
+  assert.match(pg, /BOL 385509301BUR/); assert.match(pg, /name="load_no" value="CS0001158524"/); assert.match(pg, /name="carrier" value="JB Hunt Dedicated"/);
+  assert.match(pg, /2 → 1 pallet/, 'handwritten pallet change against the routing plan'); assert.match(pg, /<s class="sub">2<\/s>/); assert.match(pg, /“75 units” — check/);
+  assert.match(pg, /Add the 1 POs not in the portal/); assert.match(pg, /name="customer" value="Burlington"/, 'BUR → Burlington');
+  assert.match(pg, /BOL grand total 91 · 1,720 ✓/); assert.match(pg, new RegExp(`name="off" value="${X}" checked> PO 385509377 is on load CS0001158524 too but not on this BOL`));
+  assert.equal((await fetch(`${base}/admin/whs/bol/${sid}/file`, { headers: { cookie: wm } })).status, 200);
+  // confirm (the unsure line fixed by hand: 3 cartons)
+  r = await send(`/admin/whs/bol/${sid}`, { load_no: 'CS0001158524', bol_no: '385509301BUR', pickup_date: '2026-12-07', pickup_time: '2:00pm', carrier: 'JB Hunt Dedicated', customer: 'Burlington', use_plan: '1', add_new: '1', off: X,
+    ln_po: ['385509302', '385509304', '385588302'], ln_ctns: ['50', '38', '3'], ln_plt: ['3', '1', '1'], ln_lb: ['900', '760', '60'] });
+  assert.match(flashOf(r), /On one truck: 3 POs — load CS0001158524 · added 1/); assert.equal(r.location, '/admin/whs', 'the warehouse manager goes back to Shipping');
+  assert.equal(get(Bq).plan_plt, 1); assert.match(get(Bq).log.map((x) => x.text).join('|'), /Routing plan from the BOL 385509301BUR: 2 → 1 plt/);
+  const N = db.tables.outbound_orders.find((o) => o.po_no === '385588302'); assert.ok(N); assert.equal(N.customer, 'Burlington'); assert.equal(N.plan_ctns, 3); assert.equal(N.lines[0].ctns, 3); assert.equal(N.carrier, 'JB Hunt Dedicated');
+  for (const o of [get(A), get(Bq), N]) { assert.equal(o.load_no, 'CS0001158524'); assert.equal(o.bol_no, '385509301BUR'); assert.match(o.bol_file.path, /^outbound\/scan-/); }
+  assert.equal(get(X).load_no, null, 'taken off: not on the BOL');
+  // the BOL can be opened from any of its orders
+  assert.equal((await fetch(`${base}/admin/whs/photo/${N.id}?path=${encodeURIComponent(N.bol_file.path)}`, { headers: { cookie: jess } })).status, 200);
+  // the warehouse builds a BOL-only order by cartons
+  pg = (await req(base, 'GET', `/admin/whs/${N.id}`, { cookie: jess })).text; assert.match(pg, /of 3 cartons/);
+  // office truck page
+  pg = (await req(base, 'GET', '/admin/outbound/truck/CS0001158524', { cookie: owner })).text;
+  assert.match(pg, /<h1>Load CS0001158524<\/h1>/); assert.match(pg, /BOL 385509301BUR · JB Hunt Dedicated/); assert.match(pg, /⚠ Add items/); assert.match(pg, /Save for all 3 POs/); assert.match(pg, /\+ Add a PO to this truck/);
+  r = await send('/admin/outbound/truck/CS0001158524/add', { id: X }, {}, owner); assert.equal(get(X).load_no, 'CS0001158524'); assert.equal(get(X).bol_file.path, N.bol_file.path);
+  r = await send('/admin/outbound/truck/CS0001158524/edit', { load_no: 'CS0001158999', bol_no: '385509301BUR', carrier: 'JB Hunt', pickup_date: '2026-12-08', pickup_time: '9:00am' }, {}, owner);
+  assert.equal(r.location, '/admin/outbound/truck/CS0001158999'); assert.equal(get(A).load_no, 'CS0001158999'); assert.equal(get(X).pickup_date, '2026-12-08'); assert.equal(get(A).carrier, 'JB Hunt');
+  r = await send(`/admin/outbound/${X}/offtruck`, { back: 'truck' }, {}, owner); assert.equal(r.location, '/admin/outbound/truck/CS0001158999');
+  // an admin who confirms lands on the truck page
+  AI.callTool = async () => ({ result: { bol_no: 'B2', load_no: 'L2', lines: [{ po: '385509377', pkgs: 10, pallets: 1 }] } });
+  r = await send('/admin/whs/bol', {}, { bol: 'b.jpg' }, owner); const sid2 = r.location.split('/').pop();
+  r = await send(`/admin/whs/bol/${sid2}`, { load_no: 'L2', ln_po: '385509377', ln_ctns: '10', ln_plt: '1', ln_lb: '' }, {}, owner); assert.equal(r.location, '/admin/outbound/truck/L2'); assert.equal(get(X).load_no, 'L2'); assert.equal(get(X).plan_plt ?? null, null, 'BOL as routing plan unticked → the plan is kept');
 });
