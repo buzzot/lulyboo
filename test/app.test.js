@@ -7029,6 +7029,11 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   pg = (await req(base, 'GET', '/admin/whs', { cookie: `${jess}; wh_lang=es` })).text; assert.match(pg, /Envíos/);
   // routing differences are flagged
   const o2 = { ...o, pallets: [...o.pallets, { n: 4, items: [{ line, ctns: 1 }], ctns: 1, lb: 10 }] }; assert.deepEqual(OB.summary(o2).diffs, ['51 cartons, routed 50', '4 pallets, routed 3']);
+  // shipment report: button on both screens, PDF with the photos in it
+  assert.match((await req(base, 'GET', `/admin/outbound/${id}`, { cookie: owner })).text, /data-preview="[^"]*\/report\.pdf" data-type="pdf"[^>]*>Review shipment/);
+  assert.match((await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text, /class="sh-rep"[^>]*report\.pdf/);
+  const rp = await fetch(`${base}/admin/whs/${id}/report.pdf`, { headers: { cookie: jess } }); assert.equal(rp.status, 200); assert.equal(rp.headers.get('content-type'), 'application/pdf');
+  const rpt = Buffer.from(await rp.arrayBuffer()).toString('latin1'); assert.match(rpt, /^%PDF/); assert.match(rpt, /SHIPMENT REPORT/); assert.match(rpt, /S-ORD134310/); assert.match(rpt, /PALLET PHOTOS/);
   // office: admin can undo shipped, then delete
   assert.equal((await req(base, 'POST', `/admin/outbound/${id}/reopen`, { cookie: owner })).status, 303); assert.equal(db.tables.outbound_orders[0].status, 'loading');
   // admin can reset the shipment: pallets, photos, BOL and loading gone; lines stay
@@ -7227,4 +7232,12 @@ test('load plan: a line without gross kg gets it from cartons × carton gross we
   const pg = (await req(base, 'GET', '/admin/logistics/planning/load?port=CNNGB', { cookie })).text;
   assert.match(pg, /&quot;po&quot;:&quot;200014&quot;[^}]*&quot;kg&quot;:1543\.0?[,}]|&quot;kg&quot;:1543[,.]/);   // 179 ctns × 8.62
   assert.match(pg, /&quot;kg&quot;:61[,}]/, 'entered weight wins');
+});
+
+test('pdf: a JPEG photo is embedded (size read from the file), anything else is skipped', async () => {
+  const PDF = require('../src/pdf'); const sharp = require('sharp');
+  const jpg = await sharp({ create: { width: 40, height: 20, channels: 3, background: '#c56b3c' } }).jpeg().toBuffer();
+  assert.deepEqual(PDF.jpegInfo(jpg), { w: 40, h: 20, comps: 3 }); assert.equal(PDF.jpegInfo(Buffer.from('x')), null);
+  const d = PDF.doc(); const box = d.image(40, 40, 200, 200, jpg); assert.deepEqual([box.w, box.h], [200, 100]); assert.equal(d.image(0, 0, 10, 10, Buffer.from('png')), null);
+  const out = d.end().toString('latin1'); assert.match(out, /\/Subtype \/Image \/Width 40 \/Height 20 \/ColorSpace \/DeviceRGB/); assert.match(out, /\/XObject << \/Im1 \d+ 0 R >>/);
 });

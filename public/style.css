@@ -4615,3 +4615,8 @@ button.wr-it.sh-tap::after{content:"›";grid-area:c;align-self:center;justify-s
 .sh-card{position:relative}.sh-cl{position:absolute;inset:0;z-index:1;border-radius:inherit}
 .sh-card .wr-docs{position:relative;z-index:2}.sh-card .wr-docs a.wr-doc{cursor:zoom-in}.sh-card .wr-docs a.wr-doc[href$=".pdf"]{cursor:pointer}
 .sh-cl:focus-visible{outline:2px solid #1f5fa8;outline-offset:2px}
+
+/* shipped: review the shipment report (PDF in the popup) */
+.sh-rep{display:flex;flex-direction:column;gap:2px;margin:12px 0;padding:14px 16px;border-radius:12px;background:var(--brand-soft);border:1.5px solid var(--brand-line);color:inherit;text-decoration:none;position:relative;padding-right:44px}
+.sh-rep b{font-size:16px;color:var(--brand-text)}.sh-rep span{font-size:13px;opacity:.7}
+.sh-rep::after{content:'›';position:absolute;right:16px;top:50%;transform:translateY(-50%);font-size:26px;color:var(--brand-text)}

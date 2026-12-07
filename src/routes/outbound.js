@@ -9,6 +9,7 @@
 //   POST /admin/whs/:id/pallet/:n/tick   tick / untick (from the phone, no reload)
 //   POST /admin/whs/:id/ship             3. truck left → shipped (notice to the office)
 //   GET  /admin/whs/:id/labels.pdf       4×6 pallet labels
+//   GET  /admin/whs/:id/report.pdf       shipment report (shipped): routing plan, items, pallets, photos, truck + BOL
 //   GET  /admin/whs/photo/:id?path=      a photo of this order
 // Office:
 //   GET  /admin/outbound                 list + add orders (paste / drop from the order system → AI reads; or type one)
@@ -234,6 +235,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
       <div class="wr-done ${s.diffs.length ? 'diff' : ''}"><b>${T('Shipped')} · ${T.day(laDay(o.shipped_at))} ${tm(o.shipped_at)}</b><span>${T.n(s.pallets, 'pallet')} · ${T.n(s.got, 'carton')}${s.lb ? ` · ${fmtN(s.lb)} lb` : ''}${ld.trailer ? ` · ${T('trailer')} ${ld.trailer}` : ''}</span>${s.diffs.length ? html`<span class="sh-warn">${T('Different from the routing')}: ${s.diffs.join(' · ')}</span>` : ''}</div>
       <div class="sh-sum">${o.started_at ? html`<div><span>${T('Loading time')}</span><b>${took(o.started_at, o.shipped_at)}</b></div><div><span>${T('First pallet → truck left')}</span><b>${tm(o.started_at)} – ${tm(o.shipped_at)}</b></div>` : ''}
         <div><span>${T('Routing plan')}</span><b>${s.plan.ctns || '—'} ${T('ctns')} · ${s.plan.plt || '—'} ${T('plt')}${s.plan.lb ? ` · ${fmtN(s.plan.lb)} lb` : ''} ${s.diffs.length ? '⚠' : '✓'}</b></div>${ld.seal ? html`<div><span>${T('Seal #')}</span><b>${ld.seal}</b></div>` : ''}<div><span>${T('Shipped by')}</span><b>${o.shipped_by || ''}</b></div></div>
+      <a class="sh-rep" href="${`${B}/${o.id}/report.pdf`}" data-preview="${`${B}/${o.id}/report.pdf`}" data-type="pdf" target="_blank" rel="noopener"><b>${T('Review shipment')}</b><span>${T('Report with all pallets, photos and the BOL (PDF)')}</span></a>
       ${ld.note ? html`<div class="sh-note">${ld.note}</div>` : ''}
       <section class="wr-arrd"><h2 class="wr-sec">${T('Pallets')}</h2><div class="sh-thumbs">${(o.pallets || []).map((p) => p.photo ? html`<a class="sh-th" href="${purl(o, p.photo)}" data-preview="${purl(o, p.photo)}" data-type="image" data-gallery="pals"${palCap(o, p, T)}><img src="${purl(o, p.photo)}" alt="" loading="lazy"><span>#${p.n} · ${p.ctns}</span></a>` : '')}</div></section>
       <section class="wr-arrd"><h2 class="wr-sec">${T('Truck and BOL')}</h2><div class="sh-thumbs">${[...(ld.truck || []).map((f) => [f, T('Truck')]), ...(ld.papers || []).map((f) => [f, 'BOL'])].map(([f, k]) => html`<a class="sh-th" href="${purl(o, f)}" data-preview="${purl(o, f)}" data-type="image" data-gallery="load" data-cap="${k}" data-cap-sub="${stamp(f.at)}"><img src="${purl(o, f)}" alt="" loading="lazy"><span>${k}</span></a>`)}</div></section>
@@ -243,6 +245,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
   router.get(`${B}/:id/labels.pdf`, G(async (req, res) => {
     const o = await load(req.params.id); const buf = OB.labelsPdf(o);
     res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="pallet-labels-${String(o.po_no || o.so_no || 'order').replace(/[^\w-]+/g, '_')}.pdf"` }); res.end(buf);
+  }));
+  router.get(`${B}/:id/report.pdf`, G(async (req, res) => {
+    const o = await load(req.params.id); const buf = await OB.reportPdf(db, o);
+    res.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'private, no-store', 'content-disposition': `inline; filename="shipment-report-${String(o.po_no || o.so_no || 'order').replace(/[^\w-]+/g, '_')}.pdf"` }); res.end(buf);
   }));
   router.get(`${B}/photo/:id`, G(async (req, res) => {
     const o = await load(req.params.id); const p = String(req.query.path || '');
@@ -353,7 +359,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <p class="sub">Weights are cartons only (gross); the Calculated line above adds ~45 lb per pallet.</p>`; };
     opage(req, res, { title: `${o.customer || 'Order'} ${o.po_no || ''}`, body: html`
       <div class="page-heading"><div><a class="small" href="${O}">← Outbound shipments</a><h1>${o.customer || 'New order'} ${o.po_no ? `· PO ${o.po_no}` : ''}</h1><p class="sub">${[o.so_no, OB.STATUS[o.status], o.pickup_date ? `pick-up ${PL.short(o.pickup_date)}${o.pickup_time ? ` ${o.pickup_time}` : ''}` : ''].filter(Boolean).join(' · ')}</p></div>
-        <div class="ob-acts"><a class="btn ghost" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener">Pallet labels (4×6)</a><a class="btn ghost" href="${`${B}/${o.id}`}">Warehouse view</a></div></div>
+        <div class="ob-acts">${o.status === 'shipped' ? html`<a class="btn" href="${`${B}/${o.id}/report.pdf`}" data-preview="${`${B}/${o.id}/report.pdf`}" data-type="pdf" target="_blank" rel="noopener">Review shipment</a>` : ''}<a class="btn ghost" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener">Pallet labels (4×6)</a><a class="btn ghost" href="${`${B}/${o.id}`}">Warehouse view</a></div></div>
       <div class="ob-grid"><form method="post" action="${`${O}/${o.id}`}" class="card ob-form">
         <h2 class="sec-h">Order</h2>
         <div class="ob-f3">${inp('customer', 'Customer', o.customer, 'required')}${inp('so_no', 'SO #', o.so_no)}${inp('po_no', 'PO #', o.po_no)}</div>

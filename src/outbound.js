@@ -333,6 +333,88 @@ function labelsPdf(o) {
   return d.end();
 }
 
+/** A photo made small for a PDF page (upright, sRGB JPEG ~1000 px), or null when it can't be read. */
+async function pdfPhoto(db, f, px = 1000) {
+  try { const buf = await db.docs.download(f.path); if (!buf) return null; const sharp = require('sharp');
+    return await sharp(buf).rotate().resize({ width: px, height: px, fit: 'inside', withoutEnlargement: true }).toColourspace('srgb').jpeg({ quality: 72 }).toBuffer(); } catch { return null; }
+}
+/** Shipment report (Letter): what left, against the routing plan, pallet by pallet, with the photos, truck and signed BOL. */
+async function reportPdf(db, o) {
+  const PDF = require('./pdf'); const PL = require('./planning'); const d = PDF.doc(); const s = summary(o); const ld = o.load || {};
+  const day = (v) => (v ? PL.short(new Date(v).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })) : '');
+  const when = (v) => (v ? `${day(v)} ${tm(v)}` : '-');
+  const G = '#777777'; const OKC = '#1d7a46'; const BAD = '#b4561b'; const X0 = 40; const X1 = 572;
+  const lineOf = (id) => (o.lines || []).find((l) => l.id === id) || {};
+  const foot = () => d.text(X0, 760, PDF.fit(`Lulyboo · Shipment report · ${o.customer || ''} PO ${o.po_no || ''} · ${o.so_no || ''} · made ${when(now())}`, 532, 7), { size: 7, color: G });
+  let y = 0; const need = (h) => { if (y + h > 740) { foot(); d.page(); y = 44; return true; } return false; };
+  // head
+  d.text(X0, 40, 'SHIPMENT REPORT', { size: 18, bold: true });
+  d.rect(X1 - 150, 36, 150, 22, { fill: s.diffs.length ? '#fbeee4' : '#e6f3ea' });
+  d.text(X1 - 150, 42, o.status === 'shipped' ? `SHIPPED · ${when(o.shipped_at)}` : (STATUS[o.status] || o.status || '').toUpperCase(), { size: 9, bold: true, color: s.diffs.length ? BAD : OKC, align: 'center', width: 150 });
+  d.text(X0, 68, PDF.fit(`${o.customer || 'Order'}${o.po_no ? `  ·  PO ${o.po_no}` : ''}`, 532, 14, true), { size: 14, bold: true });
+  d.text(X0, 88, PDF.fit([o.so_no && `SO ${o.so_no}`, o.load_no && `Load ${o.load_no}`, o.routing].filter(Boolean).join('   ·   '), 532, 10), { size: 10, color: '#444444' });
+  // against the routing plan
+  y = 112; const bw = (X1 - X0 - 18) / 4;
+  const box = (i, label, val, plan, ok) => { const x = X0 + i * (bw + 6); d.rect(x, y, bw, 52, { fill: '#f6f3f0' });
+    d.text(x + 10, y + 8, label, { size: 8, bold: true, color: G }); d.text(x + 10, y + 20, val, { size: 17, bold: true });
+    if (plan) d.text(x + 10, y + 40, plan, { size: 8, bold: ok === false, color: ok === false ? BAD : ok ? OKC : G }); };
+  const okc = s.plan.ctns ? s.got === s.plan.ctns : null; const okp = s.plan.plt ? s.pallets === s.plan.plt : null; const okw = s.plan.lb && s.lb ? Math.abs(s.lb - s.plan.lb) <= Math.max(25, s.plan.lb * 0.05) : null;
+  box(0, 'CARTONS', String(s.got), s.plan.ctns ? `routed ${s.plan.ctns}  ${okc ? 'OK' : 'DIFFERENT'}` : '', okc);
+  box(1, 'PALLETS', String(s.pallets), s.plan.plt ? `routed ${s.plan.plt}  ${okp ? 'OK' : 'DIFFERENT'}` : '', okp);
+  box(2, 'WEIGHT', s.lb ? `${s.lb.toLocaleString('en-US')} lb` : '-', s.plan.lb ? `routed ${s.plan.lb.toLocaleString('en-US')} lb  ${okw === false ? 'DIFFERENT' : okw ? 'OK' : ''}` : '', okw);
+  box(3, 'LOADING TIME', o.started_at && o.shipped_at ? took(o.started_at, o.shipped_at) : '-', o.started_at ? `${tm(o.started_at)} - ${tm(o.shipped_at)}` : '', null);
+  y += 64;
+  if (s.diffs.length) { d.text(X0, y, PDF.fit(`Different from the routing plan: ${s.diffs.join('; ')}`, 532, 9, true), { size: 9, bold: true, color: BAD }); y += 16; }
+  // details
+  const kv = [['Pick-up', [o.pickup_date && PL.short(o.pickup_date), o.pickup_time].filter(Boolean).join(' ') || '-'], ['Shipped', when(o.shipped_at)], ['Trailer', ld.trailer || '-'], ['Seal', ld.seal || '-'],
+    ['Carrier', o.carrier || '-'], ['Shipped by', o.shipped_by || '-'], ['Pallet labels', o.labels_at ? `printed ${day(o.labels_at)}` : 'not marked printed'], ['Ready', o.ready_at ? `${when(o.ready_at)}${o.spot ? ` · ${o.spot}` : ''}` : '-']];
+  const kvs = kv.filter(([, v]) => v !== '-'); kv.length = 0; kv.push(...kvs);
+  y += 4; kv.forEach(([k, v], i) => { const x = i % 2 ? 310 : X0; const yy = y + Math.floor(i / 2) * 16; d.text(x, yy, k, { size: 9, color: G }); d.text(x + 74, yy, PDF.fit(v, 180, 9, true), { size: 9, bold: true }); });
+  y += Math.ceil(kv.length / 2) * 16 + 14;
+  // items
+  const th = (cols) => { d.rect(X0 - 4, y - 4, X1 - X0 + 8, 17, { fill: '#efe9e4' }); cols.forEach(([t, x]) => d.text(x, y, t, { size: 8, bold: true })); y += 18; };
+  const R = (t, x, yy, o2 = {}) => d.text(x - d.width(String(t), o2.size || 9, o2.bold), yy, String(t), { size: 9, ...o2 });
+  d.text(X0, y, 'ITEMS', { size: 10, bold: true }); y += 16;
+  th([['SKU', X0], ['ITEM', 140]]); R('PCS', 400, y - 18, { size: 8, bold: true }); R('ROUTED', 455, y - 18, { size: 8, bold: true }); R('SHIPPED', 515, y - 18, { size: 8, bold: true }); R('DIFF', X1, y - 18, { size: 8, bold: true });
+  for (const l of s.lines) { need(20);
+    d.text(X0, y, PDF.fit(l.sku || '', 96, 9, true), { size: 9, bold: true }); d.text(140, y, PDF.fit(l.name || '', 210, 9), { size: 9 });
+    R(n0(l.qty).toLocaleString('en-US'), 400, y); R(l.need, 455, y); R(l.got, 515, y, { bold: true }); const df = l.got - l.need; R(df ? `${df > 0 ? '+' : ''}${df}` : 'OK', X1, y, { bold: !!df, color: df ? BAD : OKC });
+    d.line(X0 - 4, y + 14, X1 + 4, y + 14); y += 20; }
+  R(s.need, 455, y, { bold: true }); R(s.got, 515, y, { bold: true }); d.text(X0, y, 'TOTAL', { size: 9, bold: true }); y += 26;
+  // pallets
+  need(60); d.text(X0, y, 'PALLETS', { size: 10, bold: true }); y += 16;
+  th([['#', X0], ['ON THE PALLET', 70]]); R('CTNS', 360, y - 18, { size: 8, bold: true }); R('LB', 400, y - 18, { size: 8, bold: true }); d.text(418, y - 18, 'BUILT', { size: 8, bold: true }); d.text(510, y - 18, 'LOADED', { size: 8, bold: true });
+  for (const p of o.pallets || []) { need(20);
+    d.text(X0, y, `#${p.n}`, { size: 9, bold: true }); d.text(70, y, PDF.fit((p.items || []).map((it) => `${lineOf(it.line).sku || lineOf(it.line).name || ''} × ${it.ctns}`).join(',  '), 270, 9), { size: 9 });
+    R(p.ctns, 360, y, { bold: true }); R(p.lb ? n0(p.lb) : '-', 400, y); d.text(418, y, PDF.fit(`${when(p.at)}${p.by ? ` · ${String(p.by).split(' ')[0]}` : ''}`, 88, 8), { size: 8, color: '#444444' });
+    d.text(510, y, p.loaded ? (p.loaded_at ? tm(p.loaded_at) : 'yes') : 'NO', { size: 8, bold: !p.loaded, color: p.loaded ? OKC : BAD });
+    d.line(X0 - 4, y + 14, X1 + 4, y + 14); y += 20; }
+  if (ld.note) { y += 6; need(30); d.text(X0, y, PDF.fit(`Note from the warehouse: ${ld.note}`, 532, 9), { size: 9, color: '#8a4b14' }); y += 16; }
+  // history
+  const hist = (o.log || []).slice(-12); if (hist.length) { y += 10; need(40); d.text(X0, y, 'HISTORY', { size: 10, bold: true }); y += 16;
+    for (const h of hist) { need(14); d.text(X0, y, when(h.at), { size: 8, color: G }); d.text(130, y, PDF.fit(`${h.text}${h.by ? ` · ${h.by}` : ''}`, 440, 8), { size: 8 }); y += 13; } }
+  foot();
+  // photos: pallets 3 across, then the truck and the signed BOL bigger
+  const pals = (o.pallets || []).filter((p) => p.photo); const docs = [...(ld.truck || []).map((f) => [f, 'Truck']), ...(ld.papers || []).map((f) => [f, 'Signed BOL'])];
+  if (pals.length || docs.length) {
+    d.page(); y = 44; d.text(X0, y, 'PALLET PHOTOS', { size: 12, bold: true }); d.text(X1 - 200, y + 3, `${o.customer || ''} PO ${o.po_no || ''}`, { size: 8, color: G, align: 'right', width: 200 }); y += 24;
+    const cw = (X1 - X0 - 20) / 3; const ch = 150;
+    for (let i = 0; i < pals.length; i++) { const p = pals[i]; const c = i % 3; if (c === 0 && i) y += ch + 36; if (c === 0) need(ch + 36);
+      const x = X0 + c * (cw + 10); d.rect(x, y, cw, ch, { fill: '#f1eeeb' }); const img = await pdfPhoto(db, p.photo, 900);
+      if (!img || !d.image(x, y, cw, ch, img)) d.text(x, y + ch / 2 - 5, 'photo not available', { size: 8, color: G, align: 'center', width: cw });
+      d.text(x, y + ch + 5, `Pallet #${p.n} · ${p.ctns} ctns${p.lb ? ` · ${n0(p.lb)} lb` : ''}`, { size: 9, bold: true });
+      d.text(x, y + ch + 17, PDF.fit(`${(p.items || []).map((it) => lineOf(it.line).sku || '').filter(Boolean).join(', ')}  ·  ${when(p.at)}`, cw, 7.5), { size: 7.5, color: G }); }
+    if (pals.length) y += ch + 40;
+    if (docs.length) { const dw = (X1 - X0 - 12) / 2; const dh = 300; need(dh + 50); d.text(X0, y, 'TRUCK AND SIGNED BOL', { size: 12, bold: true }); y += 22;
+      for (let i = 0; i < docs.length; i++) { const [f, k] = docs[i]; const c = i % 2; if (c === 0 && i) y += dh + 30; if (c === 0) need(dh + 30);
+        const x = X0 + c * (dw + 12); d.rect(x, y, dw, dh, { fill: '#f1eeeb' }); const img = await pdfPhoto(db, f, 1300);
+        if (!img || !d.image(x, y, dw, dh, img)) d.text(x, y + dh / 2 - 5, 'photo not available', { size: 8, color: G, align: 'center', width: dw });
+        d.text(x, y + dh + 5, `${k}${k === 'Truck' && ld.trailer ? ` · trailer ${ld.trailer}` : ''} · ${when(f.at)}`, { size: 9, bold: true }); } }
+    foot();
+  }
+  return d.end();
+}
+
 /** AI: read orders from a screenshot / PDF / pasted text of the order system. */
 async function extract({ text = '', file = null }) {
   const AI = require('./ai'); const str = { type: 'string' }; const int = { type: 'integer' };
@@ -355,4 +437,4 @@ async function extract({ text = '', file = null }) {
   return result.orders || [];
 }
 
-module.exports = { photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };
+module.exports = { photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };

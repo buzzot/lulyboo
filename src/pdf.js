@@ -27,9 +27,22 @@ function fit(s, max, size = 10, bold = false) {
   return t + '...';
 }
 
+/** Width, height and colour channels of a baseline/progressive JPEG (from its SOF marker), or null. */
+function jpegInfo(buf) {
+  if (!buf || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 9 < buf.length) {
+    if (buf[i] !== 0xff) { i++; continue; }
+    const m = buf[i + 1]; const len = buf.readUInt16BE(i + 2);
+    if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7), comps: buf[i + 9] };
+    i += 2 + len;
+  }
+  return null;
+}
+
 function doc({ w = W, h = H } = {}) { // US Letter unless a size is given (e.g. a 4×6 label: { w: 288, h: 432 })
   const PW = w, PH = h;
-  const pages = []; let cur = null;
+  const pages = []; let cur = null; const imgs = [];
   const page = () => { cur = []; pages.push(cur); return api; };
   const api = {
     W: PW, H: PH, width, fit,
@@ -48,17 +61,26 @@ function doc({ w = W, h = H } = {}) { // US Letter unless a size is given (e.g. 
       cur.push(`${rgb(color)} RG ${lw} w ${x1.toFixed(2)} ${(PH - y1).toFixed(2)} m ${x2.toFixed(2)} ${(PH - y2).toFixed(2)} l S`);
       return api;
     },
+    /** A JPEG drawn into the box (x, y, w, h), keeping its shape (centred). Returns the drawn box, or null if it isn't a JPEG. */
+    image(x, y, w, h, buf) {
+      const info = jpegInfo(buf); if (!info) return null;
+      const k = Math.min(w / info.w, h / info.h); const dw = info.w * k; const dh = info.h * k; const dx = x + (w - dw) / 2; const dy = y + (h - dh) / 2;
+      imgs.push({ buf, ...info }); const name = `Im${imgs.length}`;
+      cur.push(`q ${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${dx.toFixed(2)} ${(PH - dy - dh).toFixed(2)} cm /${name} Do Q`);
+      return { x: dx, y: dy, w: dw, h: dh };
+    },
     end() {
       const objs = [];
       const add = (s) => { objs.push(s); return objs.length; };
       const catalog = add(null); const pagesObj = add(null);
       const f1 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
       const f2 = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+      const xo = imgs.map((im, i) => `/Im${i + 1} ${add(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /${im.comps === 1 ? 'DeviceGray' : im.comps === 4 ? 'DeviceCMYK' : 'DeviceRGB'} /BitsPerComponent 8 /Filter /DCTDecode${im.comps === 4 ? ' /Decode [1 0 1 0 1 0 1 0]' : ''} /Length ${im.buf.length} >>\nstream\n${im.buf.toString('latin1')}\nendstream`)} 0 R`).join(' ');
       const kids = [];
       for (const p of pages) {
         const stream = Buffer.from(p.join('\n'), 'latin1');
         const c = add(`<< /Length ${stream.length} >>\nstream\n${stream.toString('latin1')}\nendstream`);
-        kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${c} 0 R >>`));
+        kids.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >>${xo ? ` /XObject << ${xo} >>` : ''} >> /Contents ${c} 0 R >>`));
       }
       objs[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
       objs[pagesObj - 1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
@@ -73,4 +95,4 @@ function doc({ w = W, h = H } = {}) { // US Letter unless a size is given (e.g. 
   return api;
 }
 
-module.exports = { doc, width, fit };
+module.exports = { doc, width, fit, jpegInfo };

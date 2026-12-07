@@ -483,6 +483,8 @@
     document.addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('[data-preview]'); if (!b) return;
       if (!b.getAttribute('data-preview')) return;
+      // a PDF on a phone: open it full screen (a phone shows only page 1 of a PDF inside a popup)
+      if (b.getAttribute('data-type') === 'pdf' && window.matchMedia && window.matchMedia('(max-width: 760px), (pointer: coarse)').matches) return;
       e.preventDefault(); if (!dlg) build();
       var g = b.getAttribute('data-gallery'), seen = {};
       group = g ? Array.prototype.filter.call(document.querySelectorAll('[data-preview][data-gallery="' + g + '"]'), function (x) {
