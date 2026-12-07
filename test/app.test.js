@@ -6973,7 +6973,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   let o = db.tables.outbound_orders[0];
   assert.equal(o.plan_ctns, 50); assert.equal(o.plan_plt, 3); assert.equal(o.plan_lb, 900); assert.equal(o.trailer, 'DFSU7357159'); assert.equal(o.lines[0].upc, 60, 'pcs per carton from our PO');
   let pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text; assert.match(pg, /data-sh-search/);
-  assert.match(pg, /Burlington/); assert.match(pg, /50 ctns · 3 plt · 900 lb/);
+  assert.match(pg, /Burlington/); assert.match(pg, /50 ctns · 3 plt · 900 lb/); assert.match(pg, new RegExp(`class="ob-poc"><a href="/admin/outbound/${id}"><b>PO 385509302</b></a><div class="sub">S-ORD134310</div>`)); assert.match(pg, /<b class="ob-day">Today<\/b>/);
   // warehouse login
   await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jess Ruiz', username: 'jess', email: 'jess@lulyboo.com', role: 'warehouse', password: 'temp-pass-1234' } });
   const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'jess', password: 'temp-pass-1234' } }));

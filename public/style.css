@@ -4729,3 +4729,7 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 .bol-in{display:inline-flex;align-items:center;gap:4px}.bol-m{display:none}
 @media (max-width:1000px){.bol-in{display:flex}.bol-in input{flex:1;min-width:0}.bol-nod{display:none}
   .bol-ln.tot{display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline}.bol-ln.tot>span:first-child{flex-basis:100%}.bol-m{display:inline;color:var(--muted)}.bol-ln.tot>span:last-child{flex-basis:100%}}
+
+/* office list: the PO is the main identifier, the SO under it */
+.ob-poc a{color:var(--brand-text);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1.5px}.ob-poc a b{font-size:15.5px;font-weight:750;letter-spacing:.01em}.ob-poc a:hover{color:var(--brand)}.ob-poc .sub{font-size:12.5px}
+.ob-day{color:var(--ink);font-weight:700}
