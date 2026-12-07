@@ -372,20 +372,20 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <label>Notes <textarea name="notes" rows="2" placeholder="e.g. 50b, 3p, 900lbs DFSU7357159">${o.notes || ''}</textarea></label>
         ${calcBox(o)}
         ${editing ? html`<div class="ob-ih" id="items"><h2 class="sec-h">Items <span class="sub">editing</span></h2><a class="btn ghost small" href="${`${O}/${o.id}#items`}">Cancel</a></div>
-        <table class="ob-lines"><thead><tr><th></th><th>SKU</th><th>Description</th><th>Qty (pcs)</th><th>Pcs / carton</th><th>Cartons</th></tr></thead><tbody>
+        <table class="ob-lines"><thead><tr><th></th><th>SKU</th><th>Description</th><th>Qty (pcs)</th><th>Pcs / carton</th><th>Cartons</th><th></th></tr></thead><tbody>
           ${lines.map((l) => { const c = l.id ? OB.calc({ lines: [l] }) : null; const dis = shipped ? raw('disabled') : '';
             const hasSug = !shipped && l.id && !l.product_id && (sug[l.id] || []).length;
             return html`<tr class="ob-lr"><td rowspan="${hasSug ? 3 : 2}" class="ob-pic">${l.product_id && th[l.product_id] ? html`<img src="${th[l.product_id]}" alt="">` : html`<span class="ob-nopic" aria-hidden="true">${l.id ? (l.product_id ? '□' : '?') : ''}</span>`}</td>
-              <td><input type="hidden" name="l_id" value="${l.id || ''}"><input name="l_sku" value="${l.sku || ''}" ${dis}></td><td><input name="l_name" value="${l.name || ''}" ${dis}></td><td><input name="l_qty" type="number" min="0" value="${l.qty || ''}" ${dis}></td><td><input name="l_upc" type="number" min="0" value="${l.upc || ''}" placeholder="from catalog" ${dis}></td><td class="ob-ct">${l.id ? fmtN(OB.ctnsOf(l)) || '—' : ''}</td></tr>
-            ${hasSug ? html`<tr class="ob-sugr"><td colspan="5"><div class="ob-sug" role="group" aria-label="${`Suggested product for ${l.sku || l.name}`}"><span class="ob-sugq">Is this the product for <b>${l.sku || l.name}</b>?</span>
+              <td><input type="hidden" name="l_id" value="${l.id || ''}"><input name="l_sku" value="${l.sku || ''}" ${dis}></td><td><input name="l_name" value="${l.name || ''}" ${dis}></td><td><input name="l_qty" type="number" min="0" value="${l.qty || ''}" ${dis}></td><td><input name="l_upc" type="number" min="0" value="${l.upc || ''}" placeholder="from catalog" ${dis}></td><td class="ob-ct">${l.id ? fmtN(OB.ctnsOf(l)) || '—' : ''}</td><td class="ob-del">${l.id && !shipped ? html`<button class="ob-x" name="del_line" value="${l.id}" data-confirm="${`Delete the line ${l.sku || l.name || ''}?`}" title="Delete line" aria-label="${`Delete line ${l.sku || l.name || ''}`}">×</button>` : ''}</td></tr>
+            ${hasSug ? html`<tr class="ob-sugr"><td colspan="6"><div class="ob-sug" role="group" aria-label="${`Suggested product for ${l.sku || l.name}`}"><span class="ob-sugq">Is this the product for <b>${l.sku || l.name}</b>?</span>
               ${sug[l.id].map((x, k) => html`<div class="ob-sugi ${k ? 'alt' : ''}">${th[x.product.id] ? html`<img src="${th[x.product.id]}" alt="">` : html`<span class="ob-nopic sm" aria-hidden="true">□</span>`}<span class="ob-sugt"><b>${pLabel(x.product)}</b><span class="sub">${x.why}${x.product.units_per_carton ? ` · ${x.product.units_per_carton}/ctn` : ''}</span></span>
                 <a class="small" href="${`/admin/products/${x.product.id}`}" target="_blank" rel="noopener">View ↗</a><button class="${`btn small ${k ? 'ghost' : ''}`}" name="confirm_link" value="${`${l.id}:${x.product.id}`}">${k ? 'This one' : 'Yes, link it'}</button></div>`)}
               <span class="sub">Not it? Pick another product below — the link is remembered for the next orders with this SKU.</span></div></td></tr>` : ''}
-            <tr class="ob-lp"><td colspan="5"><div class="ob-prodrow">${ddSel('l_pid', l.product_id || '', pOpts(l), { cls: `ob-dd ${l.id && !l.product_id ? 'need' : ''}` })}
+            <tr class="ob-lp"><td colspan="6"><div class="ob-prodrow">${ddSel('l_pid', l.product_id || '', pOpts(l), { cls: `ob-dd ${l.id && !l.product_id ? 'need' : ''}` })}
               ${l.product_id ? html`<a class="small" href="${`/admin/products/${l.product_id}`}" target="_blank" rel="noopener">Open product ↗</a>` : ''}
               ${l.id && (l.upc || l.kg || l.l) ? html`<span class="sub">${packTxt(l)}${l.pack_from ? ` · from ${FROM[l.pack_from]}` : ''}${c?.cbm ? ` → ${c.cbm} m³` : ''}${c?.kg ? ` · ${fmtN(Math.round(c.kg * 2.20462))} lb` : ''}</span>` : ''}</div></td></tr>`; })}
         </tbody></table>
-        <p class="sub">Each SKU is matched to the catalog product with the same SKU; packing comes from it (or from our latest PO). Pick a product to link a SKU — the next orders with that SKU link by themselves. Leave a row empty to remove it.</p>` : itemsView()}
+        <p class="sub">Each SKU is matched to the catalog product with the same SKU; packing comes from it (or from our latest PO). Pick a product to link a SKU — the next orders with that SKU link by themselves. × deletes a line.</p>` : itemsView()}
         <div class="ob-save"><button class="btn">Save</button></div></form>
       <aside class="ob-side">
         <div class="card ob-labs ${o.labels_at ? 'ok' : ''}"><div><b>${o.labels_at ? '✓ Labels printed' : 'Labels not printed yet'}</b><span class="sub">${o.labels_at ? `${o.labels_by || ''} · ${stamp(o.labels_at)}` : 'The warehouse sees this before they start building pallets.'}</span></div>
@@ -412,8 +412,11 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const [cl, cp] = String(f.confirm_link || '').split(':');
     const lines = arr('l_sku').map((sku, i) => { const pid = (cl && ids[i] === cl && cp) || pids[i] || ''; const was = old[ids[i]] || {}; const changed = pid !== (was.product_id || '');
       return { id: ids[i] || '', sku, name: arr('l_name')[i], qty: arr('l_qty')[i], upc: changed && String(arr('l_upc')[i]) === String(was.upc || '') ? '' : arr('l_upc')[i], product_id: changed ? pid || null : was.pack_from === 'link' ? was.product_id : null }; });
-    try { await OB.save(db, o, f, lines, by(req)); flash(res, 'ok', cl && cp ? 'Linked — packing, volume and weight are filled in' : 'Saved'); } catch (e) { flash(res, 'warn', e.message); }
-    res.redirect(`${O}/${o.id}`);
+    // × on a line: drop it (the rest of the form is saved too)
+    const del = String(f.del_line || ''); const keep = del ? lines.filter((l) => l.id !== del) : lines;
+    if (del && o.status === 'shipped') { flash(res, 'warn', 'This order is shipped — Undo shipped first to change its items'); return res.redirect(`${O}/${o.id}`); }
+    try { await OB.save(db, o, f, keep, by(req)); flash(res, 'ok', del ? 'Line deleted' : cl && cp ? 'Linked — packing, volume and weight are filled in' : 'Saved'); } catch (e) { flash(res, 'warn', e.message); }
+    res.redirect(del ? `${O}/${o.id}?edit=items#items` : `${O}/${o.id}`);
   }));
   router.post(`${O}/:id/labels`, G(async (req, res) => {
     const o = await load(req.params.id); const { fields: f } = await parseForm(req);

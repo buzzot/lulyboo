@@ -7092,6 +7092,13 @@ test('outbound: SKUs match catalog products (or a product picked once) → carto
   pg = (await req(base, 'GET', `/admin/outbound/${b.id}`, { cookie: owner })).text;
   assert.match(pg, /✎ Edit items/); assert.match(pg, /class="ob-view"/); assert.doesNotMatch(pg, /<input name="l_sku"/); assert.match(pg, /type="hidden" name="l_sku" value="NAKB 001"/);
   pg = (await req(base, 'GET', `/admin/outbound/${b.id}?edit=items`, { cookie: owner })).text; assert.match(pg, /<input name="l_sku" value="NAKB 001"/); assert.match(pg, />Cancel</);
+  // × deletes one line (the others stay), then back to editing
+  assert.match(pg, new RegExp(`class="ob-x" name="del_line" value="${b.lines[0].id}" data-confirm="Delete the line NAKB 001\\?"`));
+  await req(base, 'POST', `/admin/outbound/${b.id}`, { cookie: owner, form: [['customer', 'Burlington'], ['so_no', 'S2'], ['po_no', 'P2'], ...Object.entries({ l_id: [b.lines[0].id, ''], l_sku: ['NAKB 001', 'X 9'], l_name: ['', 'Extra'], l_qty: ['2280', '10'], l_upc: ['60', ''], l_pid: [n.id, ''] }).flatMap(([k, v]) => v.map((x) => [k, x]))] });
+  const bx = db.tables.outbound_orders.find((x) => x.id === b.id); assert.equal(bx.lines.length, 2); const extra = bx.lines.find((l) => l.sku === 'X 9');
+  const rd = await req(base, 'POST', `/admin/outbound/${b.id}`, { cookie: owner, form: [['customer', 'Burlington'], ['so_no', 'S2'], ['po_no', 'P2'], ['del_line', extra.id], ...Object.entries({ l_id: bx.lines.map((l) => l.id), l_sku: bx.lines.map((l) => l.sku), l_name: bx.lines.map((l) => l.name), l_qty: bx.lines.map((l) => String(l.qty)), l_upc: bx.lines.map((l) => String(l.upc || '')), l_pid: bx.lines.map((l) => l.product_id || '') }).flatMap(([k, v]) => v.map((x) => [k, x]))] });
+  assert.match(rd.location, /\?edit=items#items$/);
+  const by = db.tables.outbound_orders.find((x) => x.id === b.id); assert.deepEqual(by.lines.map((l) => l.sku), ['NAKB 001']); assert.equal(by.lines[0].product_id, n.id);
 });
 
 test('outbound: a SKU with no catalog match gets suggested products (SKU alike / name, right colour) — one click links it', async (t) => {
