@@ -4645,3 +4645,26 @@ button.wr-it.sh-tap::after{content:"›";grid-area:c;align-self:center;justify-s
 /* top menu: the same full width on every page (narrow pages like the warehouse screens kept it at 1100px, so the menu wrapped to two lines) */
 .top-in { max-width: 1440px; }
 @media (min-width: 1200px) { .top-in > nav { flex-wrap: nowrap; white-space: nowrap; } }
+
+/* pallet popup: print the label with the typed cartons; built pallets: reprint */
+.sh-print{width:100%;justify-content:center;gap:8px;margin:10px 0 2px;min-height:48px;font-size:16px}.sh-print .sub{font-weight:400}
+.sh-rel{text-decoration:none;font-size:17px}
+.sh-relall{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fdf4e7;border:1px solid #efd9b8;color:#8a4b14;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
+.sh-pal:not(.load){grid-template-columns:56px 1fr 54px 36px 32px}
+.sh-rel{display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:8px;border:1px solid var(--line);background:#fff}
+
+/* shipping lists: search PO / SO / customer */
+.sh-search{position:relative;display:flex;align-items:center;gap:6px;background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:0 6px 0 14px;margin:6px 0 14px;max-width:640px}
+.sh-search:focus-within{border-color:var(--brand-line);box-shadow:0 0 0 3px var(--brand-soft)}
+.sh-s-ic{font-size:17px;opacity:.6}
+.sh-search input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:18px;padding:13px 4px;box-shadow:none}
+.sh-search input::-webkit-search-cancel-button{display:none}
+.sh-s-abc,.sh-s-x{flex:none;border:1px solid var(--line);background:#f6f3f0;border-radius:9px;height:36px;min-width:44px;font-size:13px;font-weight:600;color:#5b564f;cursor:pointer}
+.sh-s-x{font-size:20px;font-weight:400;min-width:36px}
+.sh-s-res{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-4px 0 12px;font-size:15px;color:#5b564f;max-width:640px}
+.sh-s-res.none{color:#b4561b;font-weight:600}
+.sh-s-open{width:auto;min-height:44px;padding:0 22px}
+[data-sh-q][hidden],[data-sh-grp][hidden]{display:none!important}
+@media (max-width:760px){.sh-search{position:sticky;top:8px;z-index:5;max-width:none}.sh-s-res{max-width:none}}
+[data-sh-hide][hidden],[data-sh-res][hidden],[data-sh-open][hidden],[data-sh-x][hidden]{display:none!important}
+.sh-s-res>span{white-space:nowrap}.sh-s-res .sh-s-open{flex:1;max-width:320px;width:auto}

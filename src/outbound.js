@@ -307,12 +307,17 @@ async function announce(db, config, o, phase) {
 }
 
 /** 4×6 pallet labels: one per pallet (built, or the routed count before they're built). */
-function labelsPdf(o) {
+/** 4×6 pallet labels. Built pallets get their real cartons; not built yet = a draft (cartons written by hand).
+ *  only: just that pallet number · next: the pallet being built now, from the counts typed in the popup ({ lineId: ctns }). */
+function labelsPdf(o, { only = null, next = null } = {}) {
   const PDF = require('./pdf'); const d = PDF.doc({ w: 288, h: 432 }); const s = summary(o);
-  const N = Math.max(s.pallets, n0(o.plan_plt), 1);
-  for (let i = 1; i <= N; i++) {
-    if (i > 1) d.page();
-    const p = (o.pallets || []).find((x) => x.n === i);
+  const nx = (o.pallets || []).length + 1; const items = next ? Object.entries(next).map(([line, c]) => ({ line, ctns: n0(c) })).filter((x) => x.ctns > 0) : null;
+  const pals = [...(o.pallets || []), ...(items?.length ? [{ n: nx, items, ctns: items.reduce((a, x) => a + x.ctns, 0) }] : [])];
+  const N = Math.max(pals.length, n0(o.plan_plt), 1);
+  const nums = only ? [n0(only)].filter((n) => n >= 1 && n <= N) : items?.length ? [nx] : Array.from({ length: N }, (_, k) => k + 1);
+  nums.forEach((i, k) => {
+    if (k) d.page();
+    const p = pals.find((x) => x.n === i);
     d.rect(14, 14, 260, 404, { fill: '#ffffff', stroke: '#000000' });
     d.text(24, 26, 'SHIP TO', { size: 8, color: '#555555' });
     d.text(24, 38, PDF.fit(String(o.customer || '').toUpperCase(), 240, 24, true), { size: 24, bold: true });
@@ -329,7 +334,8 @@ function labelsPdf(o) {
     d.line(14, 368, 274, 368, { color: '#000000', width: 1 });
     d.text(24, 376, PDF.fit(`Load ${o.load_no || '—'}${o.routing ? `   ·   ${o.routing}` : ''}`, 240, 9), { size: 9 });
     d.text(24, 392, PDF.fit(`Pick-up ${o.pickup_date || '—'}${o.carrier ? `   ·   ${o.carrier}` : ''}   ·   From: Lulyboo`, 240, 8), { size: 8, color: '#555555' });
-  }
+    if (!p) d.text(14, 404, 'DRAFT — replace with the final label once the pallet is built', { size: 6.5, color: '#777777', align: 'center', width: 260 });
+  });
   return d.end();
 }
 

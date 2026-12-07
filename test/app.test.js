@@ -6972,7 +6972,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   await req(base, 'POST', `/admin/outbound/${id}`, { cookie: owner, form: { customer: 'Burlington', so_no: 'S-ORD134310', po_no: '385509302', pickup_date: T, pickup_time: '2:00pm', routing: 'RTS ID: 42640977', load_no: 'CS0001158524', notes: '50b, 3p, 900lbs DFSU7357159', l_id: '', l_sku: 'GKP 001', l_name: 'Grooming kit 14 piece set - pink', l_qty: '3000', l_upc: '' } });
   let o = db.tables.outbound_orders[0];
   assert.equal(o.plan_ctns, 50); assert.equal(o.plan_plt, 3); assert.equal(o.plan_lb, 900); assert.equal(o.trailer, 'DFSU7357159'); assert.equal(o.lines[0].upc, 60, 'pcs per carton from our PO');
-  let pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text;
+  let pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text; assert.match(pg, /data-sh-search/);
   assert.match(pg, /Burlington/); assert.match(pg, /50 ctns · 3 plt · 900 lb/);
   // warehouse login
   await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jess Ruiz', username: 'jess', email: 'jess@lulyboo.com', role: 'warehouse', password: 'temp-pass-1234' } });
@@ -7021,7 +7021,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   o = db.tables.outbound_orders[0]; assert.equal(o.status, 'shipped'); assert.equal(o.load.papers.length, 1); assert.equal(o.load.truck.length, 1); assert.equal(o.load.seal, '0451123'); assert.ok(o.pallets.every((p) => p.loaded));
   assert.ok(db.tables.notifications.some((n) => /shipped/.test(n.title) && /Routing plan: 50 ctns · 3 plt · 900 lb ✓/.test(n.body)));
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Shipped ·/); assert.match(pg, /class="sh-pl"[^>]*data-gallery="pals"/); assert.match(pg, /<b>Pallet 1<\/b>/); assert.match(pg, /✓ Loaded /); assert.match(pg, /class="sh-pl-sum"/); assert.match(pg, /<b>Signed BOL<\/b>/); assert.doesNotMatch(pg, /\d lb<\/span><span class="sh-pl-i"/);
-  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /class="sh-cl" href=/); assert.match(pg, /data-gallery="bol-[^"]+"[^>]*data-cap="BOL · S-ORD134310"[^>]*>✓ BOL<\/a>/); assert.match(pg, /data-gallery="pals-[^"]+"[^>]*>✓ Photos<\/a>/); assert.match(pg, /data-cap-mid="GKP 001"/);
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /class="sh-cl" href=/); assert.match(pg, /data-sh-search[^>]*><span[^>]*>🔍<\/span><input type="search" inputmode="numeric"/); assert.match(pg, /data-sh-q="385509302 s-ord134310 134310 burlington/); assert.match(pg, /data-gallery="bol-[^"]+"[^>]*data-cap="BOL · S-ORD134310"[^>]*>✓ BOL<\/a>/); assert.match(pg, /data-gallery="pals-[^"]+"[^>]*>✓ Photos<\/a>/); assert.match(pg, /data-cap-mid="GKP 001"/);
   // photos only for this order
   const ph = o.pallets[0].photo.path; assert.equal((await fetch(`${base}/admin/whs/photo/${id}?path=${encodeURIComponent(ph)}`, { headers: { cookie: jess } })).status, 200);
   assert.equal((await fetch(`${base}/admin/whs/photo/${id}?path=${encodeURIComponent('receiving/x/y.jpg')}`, { headers: { cookie: jess } })).status, 404);
@@ -7029,6 +7029,10 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   pg = (await req(base, 'GET', '/admin/whs', { cookie: `${jess}; wh_lang=es` })).text; assert.match(pg, /Envíos/);
   // routing differences are flagged
   const o2 = { ...o, pallets: [...o.pallets, { n: 4, items: [{ line, ctns: 1 }], ctns: 1, lb: 10 }] }; assert.deepEqual(OB.summary(o2).diffs, ['51 cartons, routed 50', '4 pallets, routed 3']);
+  // pallet labels: one pallet (?n=), or the pallet being built with the typed cartons (?c_<line>=)
+  { const oo = db.tables.outbound_orders[0]; const get = async (q) => Buffer.from(await (await fetch(`${base}/admin/whs/${id}/labels.pdf${q}`, { headers: { cookie: jess } })).arrayBuffer()).toString('latin1');
+    const one = await get('?n=1'); assert.equal((one.match(/\/Type \/Page\b/g) || []).length, 1); assert.match(one, /CARTONS ON THIS PALLET/);
+    const nx = await get(`?c_${oo.lines[0].id}=16`); assert.equal((nx.match(/\/Type \/Page\b/g) || []).length, 1); assert.match(nx, /CARTONS ON THIS PALLET: 16/); assert.match(nx, new RegExp(`${oo.pallets.length + 1} OF`)); }
   // shipment report: button on both screens, PDF with the photos in it
   assert.match((await req(base, 'GET', `/admin/outbound/${id}`, { cookie: owner })).text, /data-preview="[^"]*\/report\.pdf" data-type="pdf"[^>]*>Review shipment/);
   assert.match((await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text, /class="sh-rep"[^>]*report\.pdf/);

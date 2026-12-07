@@ -3779,3 +3779,38 @@
     if (x) { setRow(x.closest('[data-sh-row]'), false); sync(); }
   });
 })();
+
+// Shipping, pallet popup: 🖨 Print label with the cartons typed so far (opens the 4×6 label for this pallet)
+(function () {
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-sh-print]'); if (!b) return;
+    var f = b.closest('form'); var q = [];
+    Array.prototype.forEach.call(f.querySelectorAll('input[name^="c_"]'), function (i) { if (!i.disabled && +i.value > 0) q.push(encodeURIComponent(i.name) + '=' + encodeURIComponent(i.value)); });
+    if (!q.length) { var need = f.querySelector('[data-snap-need]'); if (need) need.textContent = b.getAttribute('data-sh-print-need'); var first = f.querySelector('input[name^="c_"]:not([disabled])'); if (first) first.focus(); return; }
+    window.open(b.getAttribute('data-sh-print') + '?' + q.join('&'), '_blank', 'noopener');
+  });
+})();
+
+// Shipping lists: search by PO / SO / customer / load — filters the cards (or rows) as you type; older shipped orders show only when searching
+(function () {
+  var box = document.querySelector('[data-sh-search]'); if (!box) return;
+  var inp = box.querySelector('input'); var x = box.querySelector('[data-sh-x]'); var abc = box.querySelector('[data-sh-abc]');
+  var res = document.querySelector('[data-sh-res]'); var cnt = res && res.querySelector('[data-sh-cnt]'); var go = res && res.querySelector('[data-sh-open]');
+  var items = Array.prototype.slice.call(document.querySelectorAll('[data-sh-q]'));
+  var grps = Array.prototype.slice.call(document.querySelectorAll('[data-sh-grp]')); var hides = Array.prototype.slice.call(document.querySelectorAll('[data-sh-hide]'));
+  function link(el) { var a = el.querySelector('a.sh-cl, a[href]'); return a ? a.getAttribute('href') : '#'; }
+  function run() {
+    var q = inp.value.trim().toLowerCase(); var on = q.length > 0; var d = q.replace(/[^0-9a-z]+/g, ''); var hit = [];
+    x.hidden = !on; hides.forEach(function (h) { h.hidden = on; });
+    items.forEach(function (el) { var k = el.getAttribute('data-sh-q') || ''; var m = !on || k.indexOf(q) >= 0 || (d && k.replace(/[^0-9a-z ]+/g, '').indexOf(d) >= 0); el.hidden = !m; if (on && m) hit.push(el); });
+    grps.forEach(function (g) { var old = g.hasAttribute('data-sh-old'); var any = g.querySelector('[data-sh-q]:not([hidden])'); g.hidden = on ? !any : old; });
+    if (!res) return; res.hidden = !on; if (!on) return;
+    cnt.textContent = (hit.length === 0 ? cnt.getAttribute('data-none') : hit.length === 1 ? cnt.getAttribute('data-one') : cnt.getAttribute('data-many')).replace('{n}', hit.length).replace('{q}', inp.value.trim());
+    res.classList.toggle('none', !hit.length); go.hidden = hit.length !== 1; if (hit.length === 1) go.setAttribute('href', link(hit[0]));
+  }
+  inp.addEventListener('input', run);
+  inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (go && !go.hidden) location.href = go.getAttribute('href'); else inp.blur(); } if (e.key === 'Escape') { inp.value = ''; run(); } });
+  x.addEventListener('click', function () { inp.value = ''; run(); inp.focus(); });
+  abc.addEventListener('click', function () { var num = inp.getAttribute('inputmode') === 'numeric'; inp.setAttribute('inputmode', num ? 'text' : 'numeric'); abc.textContent = num ? '123' : 'ABC'; inp.blur(); inp.focus(); });
+  run();
+})();
