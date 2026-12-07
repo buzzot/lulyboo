@@ -9,7 +9,7 @@
 //   POST /admin/whs/:id/pallet/:n/tick   tick / untick (from the phone, no reload)
 //   POST /admin/whs/:id/ship             3. truck left → shipped (notice to the office)
 //   GET  /admin/whs/:id/labels.pdf       4×6 pallet labels
-//   GET  /admin/whs/:id/report.pdf       shipment report (shipped): routing plan, items, pallets, photos, truck + BOL
+//   GET  /admin/whs/:id/report.pdf       shipment report (shipped): routing plan, items, pallets, history
 //   GET  /admin/whs/photo/:id?path=      a photo of this order
 // Office:
 //   GET  /admin/outbound                 list + add orders (paste / drop from the order system → AI reads; or type one)
@@ -235,7 +235,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
       <div class="wr-done ${s.diffs.length ? 'diff' : ''}"><b>${T('Shipped')} · ${T.day(laDay(o.shipped_at))} ${tm(o.shipped_at)}</b><span>${T.n(s.pallets, 'pallet')} · ${T.n(s.got, 'carton')}${s.lb ? ` · ${fmtN(s.lb)} lb` : ''}${ld.trailer ? ` · ${T('trailer')} ${ld.trailer}` : ''}</span>${s.diffs.length ? html`<span class="sh-warn">${T('Different from the routing')}: ${s.diffs.join(' · ')}</span>` : ''}</div>
       <div class="sh-sum">${o.started_at ? html`<div><span>${T('Loading time')}</span><b>${took(o.started_at, o.shipped_at)}</b></div><div><span>${T('First pallet → truck left')}</span><b>${tm(o.started_at)} – ${tm(o.shipped_at)}</b></div>` : ''}
         <div><span>${T('Routing plan')}</span><b>${s.plan.ctns || '—'} ${T('ctns')} · ${s.plan.plt || '—'} ${T('plt')}${s.plan.lb ? ` · ${fmtN(s.plan.lb)} lb` : ''} ${s.diffs.length ? '⚠' : '✓'}</b></div>${ld.seal ? html`<div><span>${T('Seal #')}</span><b>${ld.seal}</b></div>` : ''}<div><span>${T('Shipped by')}</span><b>${o.shipped_by || ''}</b></div></div>
-      <a class="sh-rep" href="${`${B}/${o.id}/report.pdf`}" data-preview="${`${B}/${o.id}/report.pdf`}" data-type="pdf" target="_blank" rel="noopener"><b>${T('Review shipment')}</b><span>${T('Report with all pallets, photos and the BOL (PDF)')}</span></a>
+      <a class="sh-rep" href="${`${B}/${o.id}/report.pdf`}" data-preview="${`${B}/${o.id}/report.pdf`}" data-type="pdf" target="_blank" rel="noopener"><b>${T('Review shipment')}</b><span>${T('Report with items and pallets (PDF)')}</span></a>
       ${ld.note ? html`<div class="sh-note">${ld.note}</div>` : ''}
       <section class="wr-arrd"><h2 class="wr-sec">${T('Pallets')}</h2><div class="sh-plist">${(o.pallets || []).map((p) => { const its = (p.items || []).map((x) => [(o.lines || []).find((y) => y.id === x.line) || {}, x.ctns]); const tag = html`<span class="sh-pl-t"><b>${T('Pallet')} ${p.n}</b><span class="sh-pl-c">${T.n(p.ctns, 'carton')}${!L.allowed(req) && p.lb ? ` · ${fmtN(p.lb)} lb` : ''}</span><span class="sh-pl-i">${its.length > 1 ? its.map(([l, c]) => `${l.sku || l.name || ''} × ${c}`).join(' · ') : its.map(([l]) => l.sku || l.name || '').join('')}</span></span>${p.loaded ? html`<span class="sh-pl-ok">✓ ${T('Loaded')} ${tm(p.loaded_at)}</span>` : ''}`;
         return p.photo ? html`<a class="sh-pl" href="${purl(o, p.photo)}" data-preview="${purl(o, p.photo)}" data-type="image" data-gallery="pals"${palCap(o, p, T)}><img src="${purl(o, p.photo)}" alt="" loading="lazy">${tag}</a>` : html`<div class="sh-pl"><span class="sh-pl-no" aria-hidden="true">□</span>${tag}</div>`; })}

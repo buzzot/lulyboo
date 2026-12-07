@@ -333,12 +333,7 @@ function labelsPdf(o) {
   return d.end();
 }
 
-/** A photo made small for a PDF page (upright, sRGB JPEG ~1000 px), or null when it can't be read. */
-async function pdfPhoto(db, f, px = 1000) {
-  try { const buf = await db.docs.download(f.path); if (!buf) return null; const sharp = require('sharp');
-    return await sharp(buf).rotate().resize({ width: px, height: px, fit: 'inside', withoutEnlargement: true }).toColourspace('srgb').jpeg({ quality: 72 }).toBuffer(); } catch { return null; }
-}
-/** Shipment report (Letter): what left, against the routing plan, pallet by pallet, with the photos, truck and signed BOL. */
+/** Shipment report (Letter, one page): what left, against the routing plan, item by item and pallet by pallet. */
 async function reportPdf(db, o) {
   const PDF = require('./pdf'); const PL = require('./planning'); const d = PDF.doc(); const s = summary(o); const ld = o.load || {};
   const day = (v) => (v ? PL.short(new Date(v).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' })) : '');
@@ -394,24 +389,6 @@ async function reportPdf(db, o) {
   const hist = (o.log || []).slice(-12); if (hist.length) { y += 10; need(40); d.text(X0, y, 'HISTORY', { size: 10, bold: true }); y += 16;
     for (const h of hist) { need(14); d.text(X0, y, when(h.at), { size: 8, color: G }); d.text(130, y, PDF.fit(`${h.text}${h.by ? ` · ${h.by}` : ''}`, 440, 8), { size: 8 }); y += 13; } }
   foot();
-  // photos: pallets 3 across, then the truck and the signed BOL bigger
-  const pals = (o.pallets || []).filter((p) => p.photo); const docs = [...(ld.truck || []).map((f) => [f, 'Truck']), ...(ld.papers || []).map((f) => [f, 'Signed BOL'])];
-  if (pals.length || docs.length) {
-    d.page(); y = 44; d.text(X0, y, 'PALLET PHOTOS', { size: 12, bold: true }); d.text(X1 - 200, y + 3, `${o.customer || ''} PO ${o.po_no || ''}`, { size: 8, color: G, align: 'right', width: 200 }); y += 24;
-    const cw = (X1 - X0 - 20) / 3; const ch = 150;
-    for (let i = 0; i < pals.length; i++) { const p = pals[i]; const c = i % 3; if (c === 0 && i) y += ch + 36; if (c === 0) need(ch + 36);
-      const x = X0 + c * (cw + 10); d.rect(x, y, cw, ch, { fill: '#f1eeeb' }); const img = await pdfPhoto(db, p.photo, 900);
-      if (!img || !d.image(x, y, cw, ch, img)) d.text(x, y + ch / 2 - 5, 'photo not available', { size: 8, color: G, align: 'center', width: cw });
-      d.text(x, y + ch + 5, `Pallet #${p.n} · ${p.ctns} ctns${p.lb ? ` · ${n0(p.lb)} lb` : ''}`, { size: 9, bold: true });
-      d.text(x, y + ch + 17, PDF.fit(`${(p.items || []).map((it) => lineOf(it.line).sku || '').filter(Boolean).join(', ')}  ·  ${when(p.at)}`, cw, 7.5), { size: 7.5, color: G }); }
-    if (pals.length) y += ch + 40;
-    if (docs.length) { const dw = (X1 - X0 - 12) / 2; const dh = 300; need(dh + 50); d.text(X0, y, 'TRUCK AND SIGNED BOL', { size: 12, bold: true }); y += 22;
-      for (let i = 0; i < docs.length; i++) { const [f, k] = docs[i]; const c = i % 2; if (c === 0 && i) y += dh + 30; if (c === 0) need(dh + 30);
-        const x = X0 + c * (dw + 12); d.rect(x, y, dw, dh, { fill: '#f1eeeb' }); const img = await pdfPhoto(db, f, 1300);
-        if (!img || !d.image(x, y, dw, dh, img)) d.text(x, y + dh / 2 - 5, 'photo not available', { size: 8, color: G, align: 'center', width: dw });
-        d.text(x, y + dh + 5, `${k}${k === 'Truck' && ld.trailer ? ` · trailer ${ld.trailer}` : ''} · ${when(f.at)}`, { size: 9, bold: true }); } }
-    foot();
-  }
   return d.end();
 }
 
