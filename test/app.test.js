@@ -7032,7 +7032,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   // shipment report: button on both screens, PDF with the photos in it
   assert.match((await req(base, 'GET', `/admin/outbound/${id}`, { cookie: owner })).text, /data-preview="[^"]*\/report\.pdf" data-type="pdf"[^>]*>Review shipment/);
   assert.match((await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text, /class="sh-rep"[^>]*report\.pdf/);
-  const rp = await fetch(`${base}/admin/whs/${id}/report.pdf`, { headers: { cookie: jess } }); assert.equal(rp.status, 200); assert.equal(rp.headers.get('content-type'), 'application/pdf');
+  const rp = await fetch(`${base}/admin/whs/${id}/report.pdf`, { headers: { cookie: jess } }); assert.equal(rp.status, 200); assert.equal(rp.headers.get('content-type'), 'application/pdf'); assert.equal(rp.headers.get('x-frame-options'), 'SAMEORIGIN'); assert.equal(rp.headers.get('content-security-policy'), "frame-ancestors 'self'");
   const rpt = Buffer.from(await rp.arrayBuffer()).toString('latin1'); assert.match(rpt, /^%PDF/); assert.match(rpt, /SHIPMENT REPORT/); assert.match(rpt, /S-ORD134310/); assert.match(rpt, /PALLET PHOTOS/);
   // office: admin can undo shipped, then delete
   assert.equal((await req(base, 'POST', `/admin/outbound/${id}/reopen`, { cookie: owner })).status, 303); assert.equal(db.tables.outbound_orders[0].status, 'loading');

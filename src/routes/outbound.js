@@ -248,7 +248,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
   }));
   router.get(`${B}/:id/report.pdf`, G(async (req, res) => {
     const o = await load(req.params.id); const buf = await OB.reportPdf(db, o);
-    res.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'private, no-store', 'content-disposition': `inline; filename="shipment-report-${String(o.po_no || o.so_no || 'order').replace(/[^\w-]+/g, '_')}.pdf"` }); res.end(buf);
+    res.writeHead(200, { 'content-type': 'application/pdf', 'cache-control': 'private, no-store', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'", 'content-disposition': `inline; filename="shipment-report-${String(o.po_no || o.so_no || 'order').replace(/[^\w-]+/g, '_')}.pdf"` }); res.end(buf);
   }));
   router.get(`${B}/photo/:id`, G(async (req, res) => {
     const o = await load(req.params.id); const p = String(req.query.path || '');
