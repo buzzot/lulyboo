@@ -75,8 +75,8 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const a = ([f, cap], hide) => html`<a class="${hide ? '' : 'wr-doc ok'}" ${raw(hide ? 'hidden data-gal-hidden' : '')} href="${purl(o, f)}" data-preview="${purl(o, f)}" data-type="image" data-gallery="${g}"${cap}>${hide ? '' : on}</a>`;
     return html`${a(list[0], false)}${list.slice(1).map((x) => a(x, true))}`; };
   // warehouse screens: the SO is the big number (what the warehouse works by), the customer's PO smaller under it
-  const big = (o, T) => o.so_no || (o.po_no ? `PO ${o.po_no}` : T('Order'));
-  const small = (o) => (o.so_no && o.po_no ? `PO ${o.po_no}` : '');
+  const big = (o, T) => (o.po_no ? `PO ${o.po_no}` : o.so_no || T('Order'));
+  const small = (o) => (o.so_no && o.po_no ? o.so_no : '');
   const head = (o, T) => html`<div class="wr-chead"><div>${o.customer ? html`<span class="sh-cust">${o.customer}</span>` : ''}<h1>${big(o, T)}</h1><div class="sub">${[small(o), `${T('pick-up')} ${when(o, T)}${o.pickup_time ? ` ${o.pickup_time}` : ''}`].filter(Boolean).join(' · ')}</div>${o.load_no ? html`<div class="sub">${T('Load')} ${o.load_no}</div>` : ''}</div>${docChips(o, T)}</div>`;
   const stagedThumbs = (o, T) => ((o.load?.staged || []).length ? html`<div class="sh-thumbs sh-stg">${o.load.staged.map((f) => html`<a class="sh-th" href="${purl(o, f)}" data-preview="${purl(o, f)}" data-type="image" data-gallery="staged" data-cap="${`${T('Ready')}${o.spot ? ` · ${o.spot}` : ''}`}" data-cap-sub="${stamp(f.at)}"><img src="${purl(o, f)}" alt="" loading="lazy"></a>`)}</div>` : '');
   const steps = (T, at) => html`<ol class="wr-steps">${['Build pallets', 'Load truck', 'Done'].map((s, i) => html`<li class="${i < at ? 'ok' : i === at ? 'on' : ''}">${T(s)}</li>`)}</ol>`;

@@ -6995,7 +6995,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Mark ready/); assert.match(pg, /Labels not printed yet/);
   let rr = await req(base, 'POST', `/admin/whs/${id}/ready`, { cookie: jess, form: { spot_new: 'Dock 2' } });
   assert.equal(db.tables.outbound_orders[0].status, 'ready'); assert.equal(db.tables.outbound_orders[0].spot, 'Dock 2'); assert.ok(db.tables.notifications.some((n) => /ready at Dock 2/.test(n.title)));
-  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /<h1>S-ORD134310<\/h1><div class="sub">PO 385509302 · pick-up [^<]*<\/div><div class="sub">Load CS0001158524<\/div>/);
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /<h1>PO 385509302<\/h1><div class="sub">S-ORD134310 · pick-up [^<]*<\/div><div class="sub">Load CS0001158524<\/div>/);
   pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /Ready for the driver/); assert.match(pg, /✓ Ready · Dock 2/);
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /name="spot" value="Dock 2" checked/);
   assert.doesNotMatch(pg, /name="skip"/);
@@ -7021,7 +7021,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   o = db.tables.outbound_orders[0]; assert.equal(o.status, 'shipped'); assert.equal(o.load.papers.length, 1); assert.equal(o.load.truck.length, 1); assert.equal(o.load.seal, '0451123'); assert.ok(o.pallets.every((p) => p.loaded));
   assert.ok(db.tables.notifications.some((n) => /shipped/.test(n.title) && /Routing plan: 50 ctns · 3 plt · 900 lb ✓/.test(n.body)));
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Shipped ·/); assert.match(pg, /class="sh-pl"[^>]*data-gallery="pals"/); assert.match(pg, /<b>Pallet 1<\/b>/); assert.match(pg, /✓ Loaded /); assert.match(pg, /class="sh-pl-sum"/); assert.match(pg, /<b>Signed BOL<\/b>/); assert.doesNotMatch(pg, /\d lb<\/span><span class="sh-pl-i"/);
-  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /class="sh-cl" href=/); assert.match(pg, /data-sh-search[^>]*><span[^>]*>🔍<\/span><input type="search" inputmode="numeric"/); assert.match(pg, /data-sh-q="385509302 s-ord134310 134310 burlington/); assert.match(pg, /data-gallery="bol-[^"]+"[^>]*data-cap="BOL · S-ORD134310"[^>]*>✓ BOL<\/a>/); assert.match(pg, /data-gallery="pals-[^"]+"[^>]*>✓ Photos<\/a>/); assert.match(pg, /data-cap-mid="GKP 001"/);
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /class="sh-cl" href=/); assert.match(pg, /data-sh-search[^>]*><span[^>]*>🔍<\/span><input type="search" inputmode="numeric"/); assert.match(pg, /data-sh-q="385509302 s-ord134310 134310 burlington/); assert.match(pg, /data-gallery="bol-[^"]+"[^>]*data-cap="BOL · PO 385509302"[^>]*>✓ BOL<\/a>/); assert.match(pg, /data-gallery="pals-[^"]+"[^>]*>✓ Photos<\/a>/); assert.match(pg, /data-cap-mid="GKP 001"/);
   // photos only for this order
   const ph = o.pallets[0].photo.path; assert.equal((await fetch(`${base}/admin/whs/photo/${id}?path=${encodeURIComponent(ph)}`, { headers: { cookie: jess } })).status, 200);
   assert.equal((await fetch(`${base}/admin/whs/photo/${id}?path=${encodeURIComponent('receiving/x/y.jpg')}`, { headers: { cookie: jess } })).status, 404);
