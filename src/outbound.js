@@ -516,7 +516,7 @@ async function readBol(file) {
         pallets_printed: { type: 'integer', description: 'The printed pallet count before any correction' },
         by_hand: { type: 'boolean', description: 'true when a number on this row was corrected by hand' },
         unsure: { type: 'boolean', description: 'true when the handwriting on this row is unclear and a person should check it' },
-        note: { type: 'string', description: 'Any other handwriting on the row, exactly (e.g. "75 units")' } }, required: ['po'] } },
+        note: { type: 'string', description: 'Only extra handwriting the numbers above do not already cover, a few words exactly as written (e.g. "75 units"). Leave it out for a plain crossed-out-and-replaced number.' } }, required: ['po'] } },
       total_pkgs: int, total_weight_lb: int,
     }, required: ['lines'] } };
   const data = file.buffer.toString('base64');

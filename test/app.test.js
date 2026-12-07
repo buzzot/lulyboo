@@ -7334,7 +7334,7 @@ test('shipping: scan a BOL — AI reads POs + handwritten pallets, check screen,
   assert.equal(sent.tool.name, 'record_bol'); const sid = r.location.split('/').pop(); assert.match(r.location, /^\/admin\/whs\/bol\/[a-z0-9]+$/);
   let pg = (await req(base, 'GET', r.location, { cookie: wm })).text;
   assert.match(pg, /BOL 385509301BUR/); assert.match(pg, /name="load_no" value="CS0001158524"/); assert.match(pg, /name="carrier" value="JB Hunt Dedicated"/);
-  assert.match(pg, /2 → 1 pallet/, 'handwritten pallet change against the routing plan'); assert.match(pg, /<s class="sub">2<\/s>/); assert.match(pg, /“75 units” — check/);
+  assert.match(pg, /2 → 1 pallet/, 'handwritten pallet change against the routing plan'); assert.match(pg, /class="bol-pop" tabindex="0"><b>385509302<\/b><span class="bol-tip" role="tooltip">[\s\S]*?GKP 001[\s\S]*?3,000 pcs<\/td><td class="n">50<\/td>/, 'hover a PO: its items and qty'); assert.match(pg, /<s class="sub">2<\/s>/); assert.match(pg, /“75 units” — check/);
   assert.match(pg, /Add the 1 POs not in the portal/); assert.match(pg, /name="customer" value="Burlington"/, 'BUR → Burlington');
   assert.match(pg, /BOL grand total 91 · 1,720 ✓/); assert.match(pg, new RegExp(`name="off" value="${X}" checked> PO 385509377 is on load CS0001158524 too but not on this BOL`));
   assert.equal((await fetch(`${base}/admin/whs/bol/${sid}/file`, { headers: { cookie: wm } })).status, 200);
