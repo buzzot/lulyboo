@@ -4638,3 +4638,10 @@ button.wr-it.sh-tap::after{content:"›";grid-area:c;align-self:center;justify-s
 .ob-del{width:36px;text-align:center}
 .ob-x{width:30px;height:30px;border-radius:50%;border:1px solid #e2ddd7;background:#fff;color:#9a938b;font-size:18px;line-height:1;cursor:pointer;padding:0}
 .ob-x:hover{border-color:#c0473a;color:#c0473a;background:#fdf1ef}
+
+/* office order page: Warehouse card header with Reset shipment */
+.ob-wh-h{display:flex;align-items:center;justify-content:space-between;gap:10px}.ob-wh-h .sec-h{margin:0}.ob-wh-h form{margin:0}
+
+/* top menu: the same full width on every page (narrow pages like the warehouse screens kept it at 1100px, so the menu wrapped to two lines) */
+.top-in { max-width: 1440px; }
+@media (min-width: 1200px) { .top-in > nav { flex-wrap: nowrap; white-space: nowrap; } }
