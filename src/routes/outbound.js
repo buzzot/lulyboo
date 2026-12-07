@@ -157,7 +157,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
     needBol(req); const T = Tq(req);
     wpage(req, res, { title: 'Scan a BOL', back: B, body: html`<div class="wr-head"><h1>📷 ${T('Scan a BOL')}</h1></div>
       <p class="sub">${T('Photo of the BOL from the office (every page) or its PDF. The portal reads the POs, the load # and the handwritten changes — you check them, then they go on one truck.')}</p>
-      <form method="post" action="${`${B}/bol`}" enctype="multipart/form-data" class="wr-form" data-busy>
+      <form method="post" action="${`${B}/bol`}" enctype="multipart/form-data" class="fw-drop bol-ddrop" data-fwd-drop data-fwd-busy="Reading" data-busy>
+        <input type="file" name="bol" hidden data-fwd-file accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,image/*,application/pdf">
+        <div class="fw-dz" data-fwd-zone tabindex="0"><span aria-hidden="true">📄</span><span><b>${T('Drop the BOL here')}</b> — ${T('the PDF or a photo, paste it (⌘V) or')} <button type="button" class="link small" data-fwd-choose>${T('choose a file')}</button></span></div></form>
+      <form method="post" action="${`${B}/bol`}" enctype="multipart/form-data" class="wr-form bol-mup" data-busy>
         <label class="wr-snap sh-req bol-up" data-snap data-snap-req><input type="file" name="bol" accept="image/*,application/pdf" required><span class="wr-cam" aria-hidden="true">📄</span><b data-l="BOL">${T('BOL')}</b><span class="sub">${T('Take a photo or choose the PDF')}</span><span class="wr-thumbs" data-snap-thumbs></span></label>
         <p class="wr-need" data-snap-need role="status"></p>
         <button class="btn wr-big" data-snap-go>${T('Read the BOL')}</button></form>` });
@@ -535,8 +538,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
         ${free.length ? html`<form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/add`}" class="ob-tadd">${ddSel('id', '', [['', '+ Add a PO to this truck…'], ...free.map((o) => [o.id, `PO ${o.po_no || '—'} · ${o.customer || ''} · ${o.so_no || ''}${o.load_no ? ` · load ${o.load_no}` : ''}`])], { cls: 'ob-dd' })}<button class="btn ghost">Add</button></form>` : ''}
       </div><aside class="ob-side">
         <div class="card"><b>📄 BOL</b>${bol ? html`${bPdf ? html`<a class="ob-tbolp" href="${bUrl}" data-preview="${bUrl}" data-type="pdf" target="_blank" rel="noopener">📄 ${bol.bol_file.name || 'BOL.pdf'}</a>` : html`<a href="${bUrl}" data-preview="${bUrl}" data-type="image" data-cap="${`BOL ${bno || ''}`}"><img class="ob-tbolimg" src="${bUrl}" alt="The BOL"></a>`}` : html`<p class="sub">No BOL yet.</p>`}
-          <div class="ob-trc-a"><a class="btn ghost small" href="${`${B}/bol`}">Scan again</a></div>
-          <form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/bol`}" enctype="multipart/form-data" class="ob-trepl" data-busy><label class="sub">${bol ? 'Replace' : 'Add'} the BOL file <input type="file" name="bol" accept="application/pdf,image/*" required></label><button class="btn ghost small">Save</button></form></div>
+          <form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/bol`}" enctype="multipart/form-data" class="fw-drop ob-bdrop" data-fwd-drop data-fwd-busy="Saving" data-busy>
+            <input type="file" name="bol" hidden data-fwd-file accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,image/*,application/pdf">
+            <div class="fw-dz" data-fwd-zone tabindex="0"><span aria-hidden="true">📄</span><span><b>${bol ? 'Replace the BOL' : 'Add the BOL'}</b> — drop the PDF or photo here, paste it (⌘V) or <button type="button" class="link small" data-fwd-choose>choose a file</button></span></div></form>
+          <div class="ob-trc-a"><a class="btn ghost small" href="${`${B}/bol`}">📷 ${bol ? 'Scan again' : 'Scan a BOL'}</a><span class="sub">AI reads the POs and pallets</span></div></div>
         <div class="card"><b>Truck</b><form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/edit`}" class="ob-tedit">
           <label>Carrier load #<input name="load_no" value="${os[0].load_no}" required maxlength="40"></label><label>BOL #<input name="bol_no" value="${bno || ''}" maxlength="40"></label>
           <label>Carrier<input name="carrier" value="${car}" maxlength="80"></label><div class="ob-g2"><label>Pick-up date<input type="date" name="pickup_date" value="${o0.pickup_date || ''}"></label><label>Time<input name="pickup_time" value="${o0.pickup_time || ''}" maxlength="20"></label></div>

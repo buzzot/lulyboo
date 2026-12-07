@@ -2691,7 +2691,7 @@
     var input = form.querySelector('[data-fwd-file]'), dt = new DataTransfer();
     for (var i = 0; i < files.length; i++) dt.items.add(files[i]);
     input.files = dt.files;
-    var z = form.querySelector('[data-fwd-zone]'); if (z) { z.classList.add('busy'); z.querySelector('span:nth-child(2)').textContent = 'Reading ' + files.length + ' file' + (files.length > 1 ? 's' : '') + '…'; }
+    var z = form.querySelector('[data-fwd-zone]'); if (z) { z.classList.add('busy'); z.querySelector('span:nth-child(2)').textContent = (form.getAttribute('data-fwd-busy') || 'Reading') + ' ' + files.length + ' file' + (files.length > 1 ? 's' : '') + '…'; }
     if (form.requestSubmit) form.requestSubmit(); else form.submit();
   }
   function pasted(e) { var out = []; var items = (e.clipboardData && e.clipboardData.files) || []; for (var i = 0; i < items.length; i++) out.push(items[i]); return out; }
@@ -2699,7 +2699,7 @@
     var zone = form.querySelector('[data-fwd-zone]'), input = form.querySelector('[data-fwd-file]');
     form.querySelector('[data-fwd-choose]').addEventListener('click', function () { input.click(); });
     input.addEventListener('change', function () { if (input.files.length) send(form, input.files); });
-    form.querySelector('[data-fwd-txtopen]').addEventListener('click', function () { var t = form.querySelector('[data-fwd-txt]'); t.hidden = !t.hidden; if (!t.hidden) t.querySelector('textarea').focus(); });
+    var txo = form.querySelector('[data-fwd-txtopen]'); if (txo) txo.addEventListener('click', function () { var t = form.querySelector('[data-fwd-txt]'); t.hidden = !t.hidden; if (!t.hidden) t.querySelector('textarea').focus(); });
     ['dragenter', 'dragover'].forEach(function (ev) { zone.addEventListener(ev, function (e) { e.preventDefault(); zone.classList.add('over'); }); });
     ['dragleave', 'drop'].forEach(function (ev) { zone.addEventListener(ev, function () { zone.classList.remove('over'); }); });
     zone.addEventListener('drop', function (e) { e.preventDefault(); if (e.dataTransfer.files.length) send(form, e.dataTransfer.files); });

@@ -4733,3 +4733,10 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 /* office list: the PO is the main identifier, the SO under it */
 .ob-poc a{color:var(--brand-text);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1.5px}.ob-poc a b{font-size:15.5px;font-weight:750;letter-spacing:.01em}.ob-poc a:hover{color:var(--brand)}.ob-poc .sub{font-size:12.5px}
 .ob-day{color:var(--ink);font-weight:700}
+
+/* BOL: drop / paste on desktop, camera on the phone */
+.ob-bdrop{margin-top:10px}.ob-bdrop .fw-dz{min-height:92px;flex-direction:column;justify-content:center;text-align:center;gap:4px;padding:14px}.ob-bdrop .fw-dz>span:first-child{font-size:22px}
+.ob-trc-a .sub{align-self:center}
+.bol-ddrop .fw-dz{min-height:220px;flex-direction:column;justify-content:center;text-align:center;gap:8px;font-size:16px}.bol-ddrop .fw-dz>span:first-child{font-size:40px}
+@media (min-width:761px){.bol-mup{display:none}}
+@media (max-width:760px){.bol-ddrop{display:none}}
