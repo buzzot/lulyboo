@@ -7020,7 +7020,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   r = await post(`/admin/whs/${id}/ship`, { trailer: 'DFSU7357159', seal: '0451123', loaded: '3' }, {});
   o = db.tables.outbound_orders[0]; assert.equal(o.status, 'shipped'); assert.equal(o.load.papers.length, 1); assert.equal(o.load.truck.length, 1); assert.equal(o.load.seal, '0451123'); assert.ok(o.pallets.every((p) => p.loaded));
   assert.ok(db.tables.notifications.some((n) => /shipped/.test(n.title) && /Routing plan: 50 ctns · 3 plt · 900 lb ✓/.test(n.body)));
-  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Shipped ·/);
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Shipped ·/); assert.match(pg, /class="sh-pl"[^>]*data-gallery="pals"/); assert.match(pg, /<b>Pallet 1<\/b>/); assert.match(pg, /✓ Loaded /); assert.match(pg, /class="sh-pl-sum"/); assert.match(pg, /<b>Signed BOL<\/b>/); assert.doesNotMatch(pg, /\d lb<\/span><span class="sh-pl-i"/);
   pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /class="sh-cl" href=/); assert.match(pg, /data-gallery="bol-[^"]+"[^>]*data-cap="BOL · S-ORD134310"[^>]*>✓ BOL<\/a>/); assert.match(pg, /data-gallery="pals-[^"]+"[^>]*>✓ Photos<\/a>/); assert.match(pg, /data-cap-mid="GKP 001"/);
   // photos only for this order
   const ph = o.pallets[0].photo.path; assert.equal((await fetch(`${base}/admin/whs/photo/${id}?path=${encodeURIComponent(ph)}`, { headers: { cookie: jess } })).status, 200);

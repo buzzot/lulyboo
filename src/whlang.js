@@ -90,7 +90,7 @@ const ES = {
   'Trailer #': 'Tráiler #', 'Seal #': 'Sello #', 'Anything the office should know': 'Algo que la oficina deba saber', 'Truck left — shipped': 'El camión salió — enviado',
   'Shipped — the office has been told': 'Enviado — se avisó a la oficina', 'trailer': 'tráiler', 'Different from the routing': 'Diferente al plan de ruta',
   'Loading time': 'Tiempo de carga', 'First pallet → truck left': 'Primera tarima → salida del camión', 'Routing plan': 'Plan de ruta', 'Shipped by': 'Enviado por', 'Truck and BOL': 'Camión y BOL',
-  'Order details and history →': 'Detalles e historial del pedido →', 'Back to Shipping': 'Volver a Envíos', 'Review shipment': 'Revisar envío', 'Report with all pallets, photos and the BOL (PDF)': 'Reporte con todas las tarimas, fotos y el BOL (PDF)',
+  'Order details and history →': 'Detalles e historial del pedido →', 'Back to Shipping': 'Volver a Envíos', 'Review shipment': 'Revisar envío', 'Pallet': 'Tarima', 'Loaded': 'Cargada', 'Signed BOL': 'BOL firmado', 'Report with all pallets, photos and the BOL (PDF)': 'Reporte con todas las tarimas, fotos y el BOL (PDF)',
   'Take a photo of the wrapped pallet': 'Tome una foto de la tarima emplayada', 'Take a photo of the truck (trailer number)': 'Tome una foto del camión (número del tráiler)',
   "Take a photo of the driver's papers (signed BOL)": 'Tome una foto de los papeles del chofer (BOL firmado)', 'Already shipped': 'Ya fue enviado', 'Pallet not found': 'Tarima no encontrada',
 };
