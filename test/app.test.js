@@ -7334,7 +7334,7 @@ test('shipping: scan a BOL — AI reads POs + handwritten pallets, check screen,
   assert.equal(sent.tool.name, 'record_bol'); const sid = r.location.split('/').pop(); assert.match(r.location, /^\/admin\/whs\/bol\/[a-z0-9]+$/);
   let pg = (await req(base, 'GET', r.location, { cookie: wm })).text;
   assert.match(pg, /BOL 385509301BUR/); assert.match(pg, /name="load_no" value="CS0001158524"/); assert.match(pg, /name="carrier" value="JB Hunt Dedicated"/);
-  assert.match(pg, /2 → 1 pallet/, 'handwritten pallet change against the routing plan'); assert.match(pg, /class="bol-pop" tabindex="0"><b>385509302<\/b><span class="bol-tip" role="tooltip">[\s\S]*?GKP 001[\s\S]*?3,000 pcs<\/td><td class="n">50<\/td>/, 'hover a PO: its items and qty'); assert.match(pg, /<s class="sub">2<\/s>/); assert.match(pg, /“75 units” — check/);
+  assert.match(pg, /2 → 1 pallet/, 'handwritten pallet change against the routing plan'); assert.match(pg, /class="bol-pop" tabindex="0"><b>385509302<\/b><span class="bol-tip" role="tooltip">[\s\S]*?GKP 001[\s\S]*?3,000 pcs<\/td><td class="n">50<\/td>/, 'hover a PO: its items and qty'); assert.match(pg, /“75 units” — check/);
   assert.match(pg, /Add the 1 POs not in the portal/); assert.match(pg, /name="customer" value="Burlington"/, 'BUR → Burlington');
   assert.match(pg, /BOL grand total 91 · 1,720 ✓/); assert.match(pg, new RegExp(`name="off" value="${X}" checked> PO 385509377 is on load CS0001158524 too but not on this BOL`));
   assert.equal((await fetch(`${base}/admin/whs/bol/${sid}/file`, { headers: { cookie: wm } })).status, 200);
@@ -7346,6 +7346,9 @@ test('shipping: scan a BOL — AI reads POs + handwritten pallets, check screen,
   const N = db.tables.outbound_orders.find((o) => o.po_no === '385588302'); assert.ok(N); assert.equal(N.customer, 'Burlington'); assert.equal(N.plan_ctns, 3); assert.equal(N.lines[0].ctns, 3); assert.equal(N.carrier, 'JB Hunt Dedicated');
   for (const o of [get(A), get(Bq), N]) { assert.equal(o.load_no, 'CS0001158524'); assert.equal(o.bol_no, '385509301BUR'); assert.match(o.bol_file.path, /^outbound\/scan-/); }
   assert.equal(get(X).load_no, null, 'taken off: not on the BOL');
+  // coming back to the scan shows what was confirmed (the edited numbers), not the AI's reading again
+  pg = (await req(base, 'GET', `/admin/whs/bol/${sid}`, { cookie: wm })).text;
+  assert.match(pg, /class="bol-done">✓ Confirmed/); assert.match(pg, /Save the changes/); assert.match(pg, /name="pickup_time" value="2:00pm"/);
   // the BOL can be opened from any of its orders
   assert.equal((await fetch(`${base}/admin/whs/photo/${N.id}?path=${encodeURIComponent(N.bol_file.path)}`, { headers: { cookie: jess } })).status, 200);
   // the warehouse builds a BOL-only order by cartons

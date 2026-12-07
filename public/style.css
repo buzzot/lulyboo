@@ -4762,3 +4762,6 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 .bol-ln>span:nth-child(6){padding-left:8px}.bol-th>span:nth-child(5){padding-left:8px}
 .bol-th>span:nth-child(4){text-align:center}.bol-ln>label:nth-child(5){justify-content:center}.bol-ln>label:nth-child(3){justify-content:center}.bol-th>span:nth-child(2){text-align:center}
 @media (max-width:1000px){.bol-ln>label:nth-child(5),.bol-ln>label:nth-child(3){justify-content:stretch}}
+.bol-in{grid-template-columns:22px 62px 22px}
+@media (max-width:1000px){.bol-in{grid-template-columns:0 1fr auto}}
+.bol-done{background:#e6f3ea;border:1px solid #bcd9c5;color:#1d5a36;border-radius:12px;padding:10px 14px;margin:12px 0 0;font-size:14px}.bol-done a{font-weight:700}
