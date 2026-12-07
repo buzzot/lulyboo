@@ -537,11 +537,13 @@ const npo = (v) => String(v || '').replace(/\D+/g, '');
 function matchBol(list, scan) {
   return (scan.lines || []).map((l) => { const o = list.filter((x) => npo(x.po_no) && npo(x.po_no) === npo(l.po)).sort((a, b) => (a.status === 'shipped') - (b.status === 'shipped'))[0] || null; return { ...l, order: o }; });
 }
-/** Confirm a scanned BOL: the routing plan from the BOL (optional), new orders for the POs not in the portal (optional),
- *  everything on one truck (load #, BOL #, pick-up, carrier, the BOL file). off: ids to take off that truck. */
-async function applyBol(db, { lines = [], load_no = '', bol_no = '', pickup_date = '', pickup_time = '', carrier = '', customer = '', usePlan = true, addNew = true, file = null, off = [], by = '' }) {
+/** Confirm a scanned BOL. The order itself is not changed: the BOL's cartons / pallets / lb are kept next to it (bol_plan)
+ *  to compare with the order and with what was built. POs not in the portal are added (optional), all go on one truck
+ *  (load #, BOL #, the BOL file); pick-up and carrier only fill what the order doesn't have. off: ids to take off that truck. */
+async function applyBol(db, { lines = [], load_no = '', bol_no = '', pickup_date = '', pickup_time = '', carrier = '', customer = '', addNew = true, file = null, off = [], by = '' }) {
   const ln = String(load_no || '').trim(); if (!ln) throw new Error('Type the carrier load # of the truck');
-  const list = await all(db); const on = []; const made = []; const skipped = [];
+  const list = await all(db); const on = []; const made = []; const skipped = []; const at = now();
+  const bp = (l) => ({ bol_no: String(bol_no || '').trim() || null, ctns: l.ctns ?? null, plt: l.plt ?? null, lb: l.lb ?? null, at });
   for (const l of lines) {
     const o = list.find((x) => npo(x.po_no) && npo(x.po_no) === npo(l.po) && x.status !== 'shipped');
     if (!o) {
@@ -549,20 +551,37 @@ async function applyBol(db, { lines = [], load_no = '', bol_no = '', pickup_date
       if (!addNew) { skipped.push(`PO ${l.po} (not in the portal)`); continue; }
       const r = await create(db, { customer: customer || null, po_no: l.po, pickup_date, pickup_time, carrier, load_no: ln, plan_ctns: l.ctns, plan_plt: l.plt, plan_lb: l.lb },
         [{ sku: '', name: 'Items to add (from the BOL)', qty: 0, ctns: l.ctns || 0 }], by);
-      made.push(r.order); on.push(r.order); continue;
+      await db.update(T_, { id: r.order.id }, { bol_plan: bp(l) }); made.push(r.order); on.push(r.order); continue;
     }
-    if (usePlan) {
-      const patch = {}; if (l.ctns != null) patch.plan_ctns = l.ctns; if (l.plt != null) patch.plan_plt = l.plt; if (l.lb != null) patch.plan_lb = l.lb;
-      const ch = [['plan_ctns', 'ctns'], ['plan_plt', 'plt'], ['plan_lb', 'lb']].filter(([k]) => k in patch && n0(o[k]) !== patch[k]).map(([k, u]) => `${o[k] ?? '—'} → ${patch[k]} ${u}`);
-      if (ch.length) { patch.log = log(o, by, `Routing plan from the BOL ${bol_no || ''}: ${ch.join(', ')}`.replace('  ', ' ')); await db.update(T_, { id: o.id }, { ...patch, updated_at: now() }); Object.assign(o, patch); }
-    }
-    if (carrier && !o.carrier) { await db.update(T_, { id: o.id }, { carrier }); o.carrier = carrier; }
-    on.push(o);
+    // the order stays as it is — only empty pick-up / carrier are filled
+    const patch = { bol_plan: bp(l) };
+    if (!o.pickup_date && /^\d{4}-\d{2}-\d{2}$/.test(String(pickup_date))) patch.pickup_date = pickup_date;
+    if (!o.pickup_time && String(pickup_time || '').trim()) patch.pickup_time = String(pickup_time).trim().slice(0, 20);
+    if (!o.carrier && String(carrier || '').trim()) patch.carrier = String(carrier).trim().slice(0, 80);
+    await db.update(T_, { id: o.id }, patch); Object.assign(o, patch); on.push(o);
   }
   if (!on.length) throw new Error('None of the POs on this BOL can go on the truck');
-  const done = await putOnTruck(db, on, { load_no: ln, bol_no, pickup_date, pickup_time, bolRef: file, by });
+  const done = await putOnTruck(db, on, { load_no: ln, bol_no, bolRef: file, by });
   for (const id of [].concat(off).filter(Boolean)) { const o = list.find((x) => x.id === id); if (o && o.status !== 'shipped' && !on.some((x) => x.id === id)) await offTruck(db, (await get(db, id)), by); }
   return { orders: done, made, skipped, key: truckKey({ load_no: ln }) };
 }
+/** Order (routing plan) vs BOL: ["2 → 1 plt", …] where they differ. */
+function bolDiff(o) {
+  const b = o?.bol_plan; if (!b) return [];
+  return [['plan_ctns', 'ctns', 'ctns'], ['plan_plt', 'plt', 'plt'], ['plan_lb', 'lb', 'lb']].filter(([k, x]) => b[x] != null && o[k] != null && Number(o[k]) !== Number(b[x])).map(([k, x, u]) => ({ field: x, order: Number(o[k]), bol: Number(b[x]), unit: u }));
+}
+/** Undo an earlier BOL scan that wrote the BOL's numbers over the order's routing plan ("Routing plan from the BOL …: 2 → 1 plt").
+ *  The order gets its own numbers back; the BOL's numbers are kept next to it for the comparison. */
+async function restorePlan(db, o, by = '') {
+  const done = (o.log || []).some((x) => /^Routing plan restored/.test(x.text));
+  const e = done ? null : [...(o.log || [])].reverse().find((x) => /^Routing plan from the BOL/.test(x.text)); if (!e) return null;
+  const patch = {}; const bolp = { ...(o.bol_plan || {}) }; const key = { ctns: 'plan_ctns', plt: 'plan_plt', lb: 'plan_lb' };
+  for (const m of e.text.matchAll(/(—|\d+) → (\d+) (ctns|plt|lb)/g)) { patch[key[m[3]]] = m[1] === '—' ? null : Number(m[1]); if (bolp[m[3]] == null) bolp[m[3]] = Number(m[2]); }
+  if (!Object.keys(patch).length) return null;
+  const bn = (e.text.match(/BOL (\S+):/) || [])[1]; if (bn && !bolp.bol_no) bolp.bol_no = bn;
+  await db.update(T_, { id: o.id }, { ...patch, bol_plan: { at: now(), ...bolp }, log: log(o, by, 'Routing plan restored — the BOL numbers are kept only to compare'), updated_at: now() });
+  return patch;
+}
+const needsRestore = (o) => (o.log || []).some((x) => /^Routing plan from the BOL/.test(x.text)) && !(o.log || []).some((x) => /^Routing plan restored/.test(x.text));
 
-module.exports = { readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+module.exports = { bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
