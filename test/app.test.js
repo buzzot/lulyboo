@@ -7252,3 +7252,57 @@ test('pdf: a JPEG photo is embedded (size read from the file), anything else is 
   const d = PDF.doc(); const box = d.image(40, 40, 200, 200, jpg); assert.deepEqual([box.w, box.h], [200, 100]); assert.equal(d.image(0, 0, 10, 10, Buffer.from('png')), null);
   const out = d.end().toString('latin1'); assert.match(out, /\/Subtype \/Image \/Width 40 \/Height 20 \/ColorSpace \/DeviceRGB/); assert.match(out, /\/XObject << \/Im1 \d+ 0 R >>/);
 });
+
+test('shipping: several POs on one truck (same carrier load #) — office groups them, warehouse loads and ships them as one', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((c) => c.split(';')[0]).join('; ');
+  const flashOf = (r) => { const c = r.cookies.find((x) => x.startsWith('lb_flash=')); return c ? decodeURIComponent(c.split(';')[0].slice(9)) : ''; };
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const OB = require('../src/outbound'); const T = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+  const mk = async (po, sku, qty, upc, extra = {}) => { const nw = await req(base, 'POST', '/admin/outbound/new', { cookie: owner }); const id = nw.location.split('/').pop();
+    await req(base, 'POST', `/admin/outbound/${id}`, { cookie: owner, form: { customer: 'Ross', so_no: `S-${po}`, po_no: po, pickup_date: T, l_id: '', l_sku: sku, l_name: sku, l_qty: String(qty), l_upc: String(upc), ...extra } }); return id; };
+  const A = await mk('111', 'GKP 001', 600, 60); const Bq = await mk('222', 'STSF', 400, 80); const C = await mk('333', 'NAKB', 120, 60);
+  const send = async (p, fields, files = {}, cookie = owner) => { const fd = new FormData(); for (const [k, v] of Object.entries(fields)) [].concat(v).forEach((x) => fd.append(k, x)); for (const [k, n] of Object.entries(files)) fd.append(k, new Blob([Buffer.from('jpg')], { type: /pdf$/.test(n) ? 'application/pdf' : 'image/jpeg' }), n);
+    const r = await fetch(base + p, { method: 'POST', body: fd, redirect: 'manual', headers: { cookie } }); return { status: r.status, location: r.headers.get('location'), cookies: r.headers.getSetCookie() }; };
+  const get = (id) => db.tables.outbound_orders.find((o) => o.id === id);
+  // office: tick A and B → one truck
+  let pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text;
+  assert.match(pg, new RegExp(`<input type="checkbox" form="ob-truck" name="ids" value="${A}"`)); assert.match(pg, /id="ob-truck" method="post" action="\/admin\/outbound\/truck"/);
+  assert.match(flashOf(await send('/admin/outbound/truck', { ids: [A, Bq], load_no: '' })), /carrier load #/);
+  let r = await send('/admin/outbound/truck', { ids: [A, Bq], load_no: ' CS9 ', bol_no: 'B77', pickup_time: '10:00am' }, { bol: 'office-bol.pdf' });
+  assert.match(flashOf(r), /On one truck: PO 111, 222 — Load CS9/);
+  assert.equal(get(A).load_no, 'CS9'); assert.equal(get(Bq).load_no, 'CS9'); assert.equal(get(A).bol_no, 'B77'); assert.equal(get(A).bol_file.path, get(Bq).bol_file.path); assert.equal(get(Bq).pickup_time, '10:00am'); assert.equal(get(C).load_no || '', '');
+  pg = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text; assert.match(pg, /class="ob-trh"[\s\S]*?Truck · Load CS9<\/b> · Ross[\s\S]*?2 POs · 15 ctns/);
+  pg = (await req(base, 'GET', `/admin/outbound/${A}`, { cookie: owner })).text; assert.match(pg, /One truck · 2 POs · Load CS9/); assert.match(pg, /Take off this truck/); assert.match(pg, /📄 Office BOL/);
+  // warehouse
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jess Ruiz', username: 'jess', email: 'jess@lulyboo.com', role: 'warehouse', password: 'temp-pass-1234' } });
+  const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'jess', password: 'temp-pass-1234' } }));
+  const jess = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'jess-pass-5678', confirm: 'jess-pass-5678' } }));
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text;
+  assert.match(pg, /class="sh-truck[^"]*" data-sh-q="[^"]*111[^"]*222/); assert.match(pg, /0 of 2 ready/); assert.match(pg, /sh-off">🚚 Load truck — when all POs are ready/); assert.match(pg, /BOL from the office/);
+  assert.equal((pg.match(/class="wr-card sh-card/g) || []).length, 1, 'only PO 333 on its own');
+  pg = (await req(base, 'GET', `/admin/whs/${A}`, { cookie: jess })).text; assert.match(pg, /One truck with PO 222/);
+  for (const [id, n] of [[A, '10'], [Bq, '5']]) { await send(`/admin/whs/${id}/pallet`, { [`c_${get(id).lines[0].id}`]: n }, { photo: 'p.jpg' }, jess); await send(`/admin/whs/${id}/ready`, { spot_new: 'Dock 1' }, {}, jess); }
+  assert.equal(get(A).status, 'ready'); assert.equal(get(Bq).status, 'ready');
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /2 of 2 ready/); assert.match(pg, /href="\/admin\/whs\/truck\/CS9">🚚 Load truck/);
+  assert.equal((await req(base, 'GET', `/admin/whs/${A}/load`, { cookie: jess })).location, '/admin/whs/truck/CS9');
+  pg = (await req(base, 'GET', '/admin/whs/truck/CS9', { cookie: jess })).text;
+  assert.match(pg, new RegExp(`name="loaded" value="${A}:1"[^>]*data-sh-base="/admin/whs/${A}"`)); assert.match(pg, /Truck left — ships all 2 POs/);
+  // only A ticked → kept, asks for B's pallet
+  r = await send('/admin/whs/truck/CS9/ship', { loaded: `${A}:1`, trailer: 'TRL1' }, { truck: 't.jpg' }, jess);
+  assert.match(flashOf(r), /PO 222 #1/); assert.equal(get(A).status, 'loading'); assert.equal(get(A).pallets[0].loaded, true); assert.equal(get(Bq).load.truck.length, 1, 'the truck photo is kept for every PO');
+  r = await send('/admin/whs/truck/CS9/ship', { loaded: `${Bq}:1` }, { papers: 'bol.jpg' }, jess);
+  assert.match(flashOf(r), /Truck shipped with 2 POs/); assert.equal(get(A).status, 'shipped'); assert.equal(get(Bq).status, 'shipped');
+  assert.equal(get(A).load.papers[0].path, get(Bq).load.papers[0].path); assert.equal(get(Bq).load.trailer, 'TRL1'); assert.match(get(Bq).log.at(-1).text, /one truck with PO 111, 222/);
+  // B can show the shared photo (stored under A)
+  const tp = get(Bq).load.truck[0].path; assert.ok(tp.startsWith(`outbound/${A}/`));
+  assert.equal((await fetch(`${base}/admin/whs/photo/${Bq}?path=${encodeURIComponent(tp)}`, { headers: { cookie: jess } })).status, 200);
+  assert.equal((await fetch(`${base}/admin/whs/photo/${C}?path=${encodeURIComponent(tp)}`, { headers: { cookie: jess } })).status, 404, 'not another order’s photo');
+  // admin: reset the truck — shared files go only when no PO uses them any more
+  assert.equal((await send('/admin/outbound/truck/reset', { key: 'CS9' }, {}, jess)).status, 403);
+  r = await send('/admin/outbound/truck/reset', { key: 'CS9' }, {}); assert.match(flashOf(r), /Truck reset — 2 POs/);
+  assert.equal(get(A).status, 'planned'); assert.equal(get(Bq).status, 'planned'); assert.equal(get(A).load_no, 'CS9', 'still on the truck'); assert.equal(await db.docs.download(tp), undefined);
+  // take one off
+  r = await send(`/admin/outbound/${Bq}/offtruck`, {}); assert.equal(get(Bq).load_no, null); assert.equal(get(Bq).bol_file, null);
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.doesNotMatch(pg, /class="sh-truck/);
+});

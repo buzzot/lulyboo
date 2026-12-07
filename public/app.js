@@ -3739,7 +3739,7 @@
       var row = cb.closest('.sh-pal'); if (row) row.classList.toggle('on', cb.checked);
       if (navigator.vibrate) { try { navigator.vibrate(8); } catch (e) { /* not allowed */ } }
       if (need && need.hasAttribute('data-sh-shown')) { need.textContent = ''; need.removeAttribute('data-sh-shown'); }
-      var x = new XMLHttpRequest(); x.open('POST', base + '/pallet/' + cb.getAttribute('data-sh-tick') + '/tick'); x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded'); x.send('on=' + (cb.checked ? '1' : '0'));
+      var x = new XMLHttpRequest(); x.open('POST', (cb.getAttribute('data-sh-base') || base) + '/pallet/' + cb.getAttribute('data-sh-tick') + '/tick'); x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded'); x.send('on=' + (cb.checked ? '1' : '0'));
     });
   });
   // before the photo upload takes the submit over
@@ -3748,7 +3748,7 @@
     var open = Array.prototype.filter.call(form.querySelectorAll('[data-sh-tick]'), function (cb) { return !cb.checked; });
     if (!open.length) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    if (need) { need.textContent = form.getAttribute('data-sh-msg') + ': #' + open.map(function (cb) { return cb.getAttribute('data-sh-tick'); }).join(', #'); need.setAttribute('data-sh-shown', ''); }
+    if (need) { need.textContent = form.getAttribute('data-sh-msg') + ': ' + open.map(function (cb) { return cb.getAttribute('data-sh-name') || '#' + cb.getAttribute('data-sh-tick'); }).join(', '); need.setAttribute('data-sh-shown', ''); }
     open[0].closest('.sh-pal').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, true);
 })();
@@ -3813,4 +3813,31 @@
   x.addEventListener('click', function () { inp.value = ''; run(); inp.focus(); });
   abc.addEventListener('click', function () { var num = inp.getAttribute('inputmode') === 'numeric'; inp.setAttribute('inputmode', num ? 'text' : 'numeric'); abc.textContent = num ? '123' : 'ABC'; inp.blur(); inp.focus(); });
   run();
+})();
+
+// Outbound (office): tick the POs that leave on one truck → "Put on one truck" (popup lists them with the truck total)
+(function () {
+  var bar = document.querySelector('[data-ob-tbar]'); if (!bar) return;
+  var cnt = bar.querySelector('[data-ob-tcnt]'); var list = document.querySelector('[data-ob-tlist]');
+  var load = document.querySelector('[data-ob-tload]'); var day = document.querySelector('[data-ob-tday]'); var time = document.querySelector('[data-ob-ttime]');
+  function boxes() { return Array.prototype.slice.call(document.querySelectorAll('input.ob-cb')); }
+  function esc(t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+  function n(v) { return Math.round(+v || 0).toLocaleString('en-US'); }
+  function upd() {
+    var on = boxes().filter(function (b) { return b.checked; });
+    boxes().forEach(function (b) { var tr = b.closest('tr'); if (tr) tr.classList.toggle('ob-sel', b.checked); });
+    bar.hidden = !on.length; cnt.textContent = on.length + (on.length === 1 ? ' order selected' : ' orders selected');
+    var c = 0, p = 0, lb = 0;
+    list.innerHTML = on.map(function (b) { c += +b.getAttribute('data-ctns') || 0; p += +b.getAttribute('data-plt') || 0; lb += +b.getAttribute('data-lb') || 0;
+      return '<div><span><b>PO ' + esc(b.getAttribute('data-po')) + '</b> · ' + esc(b.getAttribute('data-sku')) + '</span><span>' + n(b.getAttribute('data-ctns')) + ' ctns · ' + n(b.getAttribute('data-plt')) + ' plt</span></div>'; }).join('')
+      + '<div class="tot"><span>Truck total</span><span>' + n(c) + ' ctns · ' + n(p) + ' plt' + (lb ? ' · ~' + n(lb) + ' lb' : '') + '</span></div>';
+    // the load #, date and time they share (or the first one set)
+    function first(a) { var v = on.map(function (b) { return b.getAttribute(a); }).filter(Boolean); return v[0] || ''; }
+    if (load && !load.getAttribute('data-typed')) load.value = first('data-load');
+    if (day && !day.getAttribute('data-typed')) day.value = first('data-day');
+    if (time && !time.getAttribute('data-typed')) time.value = first('data-time');
+  }
+  [load, day, time].forEach(function (i) { if (i) i.addEventListener('input', function () { i.setAttribute('data-typed', '1'); }); });
+  document.addEventListener('change', function (e) { if (e.target.classList && e.target.classList.contains('ob-cb')) upd(); });
+  upd();
 })();

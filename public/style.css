@@ -4668,3 +4668,25 @@ button.wr-it.sh-tap::after{content:"›";grid-area:c;align-self:center;justify-s
 @media (max-width:760px){.sh-search{position:sticky;top:8px;z-index:5;max-width:none}.sh-s-res{max-width:none}}
 [data-sh-hide][hidden],[data-sh-res][hidden],[data-sh-open][hidden],[data-sh-x][hidden]{display:none!important}
 .sh-s-res>span{white-space:nowrap}.sh-s-res .sh-s-open{flex:1;max-width:320px;width:auto}
+
+/* one truck, several POs — warehouse */
+.sh-truck{background:#fff;border:1.5px solid #bcd9c5;border-radius:16px;overflow:hidden}.sh-truck.today{border-color:#9fcbad}
+.sh-th{background:#eef6f1;padding:12px 14px}.sh-th1{display:flex;justify-content:space-between;align-items:center;gap:8px}.sh-th1 b{font-size:17px}.sh-th .sub{color:#4d6b57}.sh-th2{margin-top:4px;font-weight:700}
+.sh-truck .chip,.sh-tgrp .chip{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;white-space:nowrap}
+.chip.c-ok{background:#e6f3ea;color:#1d7a46}.chip.c-amb{background:#fdf4e7;color:#a86a12}.chip.c-gr{background:#f4f6f5;color:#78746e}
+.sh-tpo{display:flex;align-items:center;gap:10px;padding:11px 14px;border-top:1px solid #eef1ef;color:inherit;text-decoration:none}.sh-tpo .m{flex:1;min-width:0}.sh-tpo b{font-size:15.5px}.sh-tpo .wr-prog{display:block;margin-top:6px}.sh-tgo{color:var(--brand-text);font-size:22px}
+.sh-tf{padding:12px 14px;border-top:1px solid #eef1ef;background:#fcfbfa;display:flex;flex-direction:column;gap:8px;align-items:stretch}.sh-off{color:var(--muted);pointer-events:none;font-size:15px}
+.sh-tbol{text-align:center;font-weight:600;font-size:14px}.sh-tbol.big{display:block;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;text-decoration:none}
+.sh-tban{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#eef6f1;border:1.5px solid #bcd9c5;border-radius:14px;padding:12px 14px;margin:10px 0;color:inherit;text-decoration:none}.sh-tban>span:first-child{display:flex;flex-direction:column}.sh-tban>span:last-child{font-size:24px;color:var(--brand-text)}
+.sh-tgrp{background:#fff;border:1px solid var(--line);border-radius:14px;margin-bottom:12px;overflow:hidden}.sh-tgh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;background:#faf8f6}.sh-tgrp .wr-pals{padding:8px}
+/* one truck — office */
+.ob-cbc{width:34px}.ob-cb{width:18px;height:18px;accent-color:var(--brand)}
+.ob-trh td{background:#eef6f1;color:#2d5a3c;padding:8px 12px!important}.ob-trh-in{display:flex;justify-content:space-between;align-items:center;gap:12px}.ob-trh form{margin:0}
+tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
+.ob-tbar{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;z-index:20;background:#2b2925;color:#fff;border-radius:14px;padding:8px 8px 8px 18px;display:flex;align-items:center;gap:16px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+[data-ob-tbar][hidden]{display:none!important}
+.ob-trd{max-width:560px}.ob-trd .fld{display:flex;flex-direction:column;gap:5px;font-weight:700;font-size:14px;margin-top:12px}.ob-g2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ob-tl{border:1px solid var(--line);border-radius:12px;margin-top:12px;overflow:hidden}.ob-tl>div{display:flex;justify-content:space-between;gap:10px;padding:9px 12px;border-bottom:1px solid #eef1ef;font-size:14px}.ob-tl>div.tot{border:0;background:#faf8f6;font-weight:700}
+.ob-tbtns{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+.ob-trc{border-color:#bcd9c5;background:#f6fbf8}.ob-trc ul{margin:8px 0;padding-left:18px}.ob-trc-a{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.ob-trc-a form{margin:0}
+.sh-truck,.sh-th,.sh-tpo,.sh-tf{text-align:left}.sh-th1{justify-content:space-between}.sh-tf .sh-tbol{text-align:center}

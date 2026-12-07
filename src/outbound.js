@@ -267,9 +267,85 @@ async function reopen(db, o, by = '') {
 
 /** Photo paths kept on an order (pallets, truck, BOL, staged). */
 const photoPaths = (o) => [...(o.pallets || []).map((p) => p.photo?.path), ...['truck', 'papers', 'staged'].flatMap((k) => (o.load?.[k] || []).map((f) => f.path))].filter(Boolean);
+// ── one truck = several POs (same carrier load #) ─────────────────────────────
+/** The truck an order goes on: its carrier load # (spaces/case ignored), or '' (a truck of its own). */
+const truckKey = (o) => String(o?.load_no || '').toUpperCase().replace(/\s+/g, '');
+/** The orders on the same truck as o (o included), by PO. */
+const truckOf = (list, o) => { const k = truckKey(o); return k ? list.filter((x) => truckKey(x) === k).sort((a, b) => String(a.po_no || a.so_no || '').localeCompare(String(b.po_no || b.so_no || ''))) : [o]; };
+/** Group a list into trucks: [{ key, orders }] — orders without a load # (or alone on theirs) are a truck of one. */
+function trucks(list) {
+  const m = new Map(); for (const o of list) { const k = truckKey(o) || `#${o.id}`; if (!m.has(k)) m.set(k, []); m.get(k).push(o); }
+  return [...m.entries()].map(([key, orders]) => ({ key: key.startsWith('#') ? '' : key, orders: orders.sort((a, b) => String(a.po_no || '').localeCompare(String(b.po_no || ''))) }));
+}
+/** Truck totals: cartons (routed), pallets (routed or built), lb. */
+function truckSum(orders) {
+  const ss = orders.map(summary); return { ctns: ss.reduce((a, s) => a + (s.plan.ctns || s.need), 0), plt: ss.reduce((a, s) => a + Math.max(s.plan.plt || 0, s.pallets), 0), lb: ss.reduce((a, s) => a + (s.lb || s.plan.lb || 0), 0), built: ss.reduce((a, s) => a + s.pallets, 0), got: ss.reduce((a, s) => a + s.got, 0) };
+}
+/** Office: these orders leave on one truck — same carrier load #, BOL #, pick-up; the office BOL (optional) goes with each. */
+async function putOnTruck(db, orders, { load_no = '', bol_no = '', pickup_date = '', pickup_time = '', bol = [], by = '' }) {
+  const ln = String(load_no || '').trim().slice(0, 40); if (!ln) throw new Error('Type the carrier load # of the truck');
+  if (!orders.length) throw new Error('Tick the orders that go on the truck');
+  const shipped = orders.filter((o) => o.status === 'shipped'); if (shipped.length) throw new Error(`Already shipped: ${shipped.map((o) => `PO ${o.po_no || o.so_no}`).join(', ')}`);
+  const bf = (await store(db, orders[0].id, bol, 'office-bol'))[0] || null; const at = now();
+  const pos = orders.map((o) => o.po_no || o.so_no).filter(Boolean).join(', ');
+  const out = [];
+  for (const o of orders) {
+    const patch = { load_no: ln, updated_at: at, log: log(o, by, `On one truck — Load ${ln}${orders.length > 1 ? ` with PO ${pos}` : ''}`) };
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(pickup_date))) patch.pickup_date = pickup_date;
+    if (String(pickup_time || '').trim()) patch.pickup_time = String(pickup_time).trim().slice(0, 20);
+    if (String(bol_no || '').trim()) patch.bol_no = String(bol_no).trim().slice(0, 40);
+    if (bf) patch.bol_file = bf;
+    await db.update(T_, { id: o.id }, patch); out.push({ ...o, ...patch });
+  }
+  return out;
+}
+/** Office: take one order off its truck (it goes on its own again). */
+async function offTruck(db, o, by = '') {
+  if (o.status === 'shipped') throw new Error('Already shipped');
+  const patch = { load_no: null, bol_no: null, bol_file: null, updated_at: now(), log: log(o, by, `Taken off the truck (Load ${o.load_no || '—'})`) };
+  await db.update(T_, { id: o.id }, patch); return { ...o, ...patch };
+}
+/** Truck left with all its POs: every pallet of every PO ticked, one truck photo and one signed BOL for all of them.
+ *  loaded: ["<orderId>:<pallet n>"]. Ticks and photos sent are kept even when something is still missing. */
+async function shipTruck(db, orders, { truck = [], papers = [], trailer = '', seal = '', note = '', loaded = [], by = '', config = null }) {
+  const open = orders.filter((o) => o.status !== 'shipped'); if (!open.length) throw new Error('Already shipped');
+  const none = open.filter((o) => !(o.pallets || []).length); if (none.length) throw new Error(`Build the pallets first: PO ${none.map((o) => o.po_no || o.so_no).join(', ')}`);
+  const at = now(); const tk = new Set([].concat(loaded).map(String));
+  const tp = await store(db, open[0].id, truck, 'truck'); const pp = await store(db, open[0].id, papers, 'bol');
+  // what the truck already has (saved on any of its POs on an earlier try)
+  const has = (k) => { const seen = new Set(); return open.flatMap((o) => o.load?.[k] || []).filter((f) => !seen.has(f.path) && seen.add(f.path)); };
+  const T0 = [...has('truck'), ...tp]; const P0 = [...has('papers'), ...pp];
+  const tr = String(trailer || open.map((o) => o.load?.trailer || o.trailer).find(Boolean) || '').trim().slice(0, 30);
+  const sl = String(seal || open.map((o) => o.load?.seal).find(Boolean) || '').trim().slice(0, 30);
+  const nt = String(note || open.map((o) => o.load?.note).find(Boolean) || '').trim().slice(0, 1000);
+  const next = open.map((o) => {
+    const pallets = (o.pallets || []).map((p) => (p.loaded || !tk.has(`${o.id}:${p.n}`) ? p : { ...p, loaded: true, loaded_at: at, loaded_by: by }));
+    const load = { ...(o.load || {}), started_at: o.load?.started_at || at, truck: T0, papers: P0, trailer: tr, seal: sl, note: nt };
+    return { o, pallets, load };
+  });
+  const miss = next.flatMap(({ o, pallets }) => pallets.filter((p) => !p.loaded).map((p) => `PO ${o.po_no || o.so_no} #${p.n}`));
+  const err = miss.length ? `Tick pallet ${miss.join(', ')} — is it on the truck?` : !T0.length ? 'Take a photo of the truck (trailer number)' : !P0.length ? "Take a photo of the driver's papers (signed BOL)" : '';
+  if (err) { for (const { o, pallets, load } of next) await db.update(T_, { id: o.id }, { pallets, load, status: 'loading', updated_at: at }); throw new Error(err); }
+  const pos = open.map((o) => o.po_no || o.so_no).join(', '); const done = [];
+  for (const { o, pallets, load } of next) {
+    const s = summary({ ...o, pallets });
+    const patch = { pallets, load, status: 'shipped', shipped_at: at, shipped_by: by, result: { ctns: s.got, plt: s.pallets, lb: s.lb, diffs: s.diffs }, log: log(o, by, `Shipped — ${s.pallets} pallets, ${s.got} cartons${s.lb ? `, ${s.lb} lb` : ''}${open.length > 1 ? ` (one truck with PO ${pos})` : ''}${s.diffs.length ? ` (${s.diffs.join('; ')})` : ''}`), updated_at: at };
+    await db.update(T_, { id: o.id }, patch); done.push({ ...o, ...patch });
+  }
+  // one notice per PO in the portal; one email for the truck
+  for (let i = 0; i < done.length; i++) await announce(db, i === 0 ? config : null, done[i], 'shipped', done.length > 1 ? done : null).catch((e) => console.error('Outbound shipped notice failed:', e.message));
+  return done;
+}
+/** Photo paths of o that another order still uses (one truck shares its truck photo and BOL) — keep those files. */
+async function sharedPaths(db, o) {
+  if (!truckKey(o)) return new Set();
+  const others = (await all(db)).filter((x) => x.id !== o.id && truckKey(x) === truckKey(o));
+  return new Set(others.flatMap(photoPaths).concat(others.map((x) => x.bol_file?.path).filter(Boolean)));
+}
+
 /** Admin: start the shipment over — pallets, photos, BOL and loading cleared; order lines and labels kept. */
 async function resetShipment(db, o, by = '') {
-  const paths = photoPaths(o);
+  const keep = await sharedPaths(db, o); const paths = photoPaths(o).filter((x) => !keep.has(x));
   await db.update(T_, { id: o.id }, { status: 'planned', pallets: [], load: {}, spot: null, ready_at: null, ready_by: null, started_at: null, started_by: null, shipped_at: null, shipped_by: null, result: null, log: log(o, by, 'Reset — pallets, photos and loading cleared'), updated_at: now() });
   await Promise.resolve(db.docs.remove(paths)).catch(() => null);
   return paths.length;
@@ -279,7 +355,7 @@ const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'Amer
 const took = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
 const nameOf = (o) => [o.customer, o.po_no ? `PO ${o.po_no}` : '', o.so_no].filter(Boolean).join(' · ') || 'Order';
 /** Pallets started (bell + Telegram) / truck left (bell + Telegram + email to the owners and Jess). */
-async function announce(db, config, o, phase) {
+async function announce(db, config, o, phase, truck = null) {
   const P = require('./placement'); const link = `/admin/outbound/${o.id}`; const s = summary(o);
   if (phase === 'ready') {
     await P.notify(db, { kind: 'outbound', ref: o.id, link, action: false, icon: '✅', title: `${nameOf(o)} — ready${o.spot ? ` at ${o.spot}` : ''}`,
@@ -300,9 +376,11 @@ async function announce(db, config, o, phase) {
   try {
     const { sendEmail, layout, esc } = require('./email');
     const to = [...new Set([...require('./projects').ownerEmails(), 'jess@lulyboo.com'])];
-    const text = `${title}.\n\n${facts}\n\nPhotos and the signed BOL:\n${process.env.PUBLIC_URL || ''}${link}`;
-    await sendEmail(config, { to, subject: title, text,
-      html: layout({ english: true, preheader: facts.split('\n')[0], body: `<tr><td style="padding:24px 0 30px;">${esc(text).split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px;font-size:15px;line-height:24px;">${x.replace(/\n/g, '<br>')}</p>`).join('')}</td></tr>` }) });
+    const subject = truck ? `${o.customer || 'Truck'} — truck shipped with ${truck.length} POs${truck.some((x) => summary(x).diffs.length) ? ', different from the routing' : ''}` : title;
+    const text = truck ? `${subject}.\n\nLoad ${o.load_no || '—'}${o.load?.trailer ? ` · trailer ${o.load.trailer}` : ''}${o.shipped_by ? ` · ${o.shipped_by}` : ''}\n\n${truck.map((x) => { const t = summary(x); return `PO ${x.po_no || x.so_no}: ${t.pallets} plt · ${t.got} ctns${t.lb ? ` · ${t.lb} lb` : ''} — routing ${t.plan.ctns || '—'} ctns · ${t.plan.plt || '—'} plt${t.diffs.length ? ` ⚠ ${t.diffs.join('; ')}` : ' ✓'}\n${process.env.PUBLIC_URL || ''}/admin/outbound/${x.id}`; }).join('\n\n')}`
+      : `${title}.\n\n${facts}\n\nPhotos and the signed BOL:\n${process.env.PUBLIC_URL || ''}${link}`;
+    await sendEmail(config, { to, subject, text,
+      html: layout({ english: true, preheader: truck ? subject : facts.split('\n')[0], body: `<tr><td style="padding:24px 0 30px;">${esc(text).split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px;font-size:15px;line-height:24px;">${x.replace(/\n/g, '<br>')}</p>`).join('')}</td></tr>` }) });
   } catch (e) { console.error('Outbound shipped email failed:', e.message); }
 }
 
@@ -420,4 +498,4 @@ async function extract({ text = '', file = null }) {
   return result.orders || [];
 }
 
-module.exports = { photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+module.exports = { truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
