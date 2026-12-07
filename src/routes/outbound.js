@@ -13,7 +13,7 @@
 // Office:
 //   GET  /admin/outbound                 list + add orders (paste / drop from the order system → AI reads; or type one)
 //   POST /admin/outbound/import | /new
-//   GET  /admin/outbound/:id             edit, progress, photos, BOL      POST /admin/outbound/:id (save) | /delete | /reopen
+//   GET  /admin/outbound/:id             edit, progress, photos, BOL      POST /admin/outbound/:id (save) | /delete | /reopen | /reset
 const { html, raw } = require('../lib/html');
 const { parseForm, flash, takeFlash, HttpError } = require('../lib/http');
 const { page, adminNav } = require('../views/layout');
@@ -65,7 +65,11 @@ module.exports = function outboundRoutes(router, { db, config }) {
   // link = false inside a card (the card itself is a link — no link in a link)
   const docChips = (o, T, link = true) => { const s = OB.summary(o);
     const lab = o.labels_at ? 'ok' : '';
-    return html`<span class="wr-docs">${link ? html`<a class="${`wr-doc ${lab}`}" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener" title="${o.labels_at ? T('Labels printed') : T('Labels not printed yet — our 4×6 labels as a backup')}">${o.labels_at ? '✓ ' : ''}${T('Labels')}</a>` : html`<span class="${`wr-doc ${lab}`}">${o.labels_at ? '✓ ' : ''}${T('Labels')}</span>`}<span class="wr-doc ${s.pallets ? 'ok' : ''}">${s.pallets ? '✓ ' : ''}${T('Photos')}</span><span class="wr-doc ${(o.load?.papers || []).length ? 'ok' : ''}">${(o.load?.papers || []).length ? '✓ ' : ''}BOL</span></span>`; };
+    return html`<span class="wr-docs">${link ? html`<a class="${`wr-doc ${lab}`}" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener" title="${o.labels_at ? T('Labels printed') : T('Labels not printed yet — our 4×6 labels as a backup')}">${o.labels_at ? '✓ ' : ''}${T('Labels')}</a>` : html`<span class="${`wr-doc ${lab}`}">${o.labels_at ? '✓ ' : ''}${T('Labels')}</span>`}${galChip(o, T, 'pals', (o.pallets || []).filter((p) => p.photo).map((p) => [p.photo, palCap(o, p, T)]), `✓ ${T('Photos')}`, T('Photos'))}${galChip(o, T, 'bol', [...(o.load?.papers || []).map((f, i, a) => [f, raw(` data-cap="${html`BOL · ${big(o, T)}`}" data-cap-sub="${html`${[stamp(f.at), a.length > 1 ? `page ${i + 1} of ${a.length}` : ''].filter(Boolean).join(' · ')}`}"`)]), ...(o.load?.truck || []).map((f) => [f, raw(` data-cap="${html`${T('Truck')}${o.load?.trailer ? ` · ${o.load.trailer}` : ''}`}" data-cap-sub="${html`${stamp(f.at)}`}"`)])], '✓ BOL', 'BOL', (o.load?.papers || []).length)}</span>`; };
+  /** A chip that opens its photos in the viewer (first one shown, the rest in the same gallery) — or a plain grey chip when there are none. */
+  const galChip = (o, T, kind, list, on, off, ok = list.length) => { if (!list.length || !ok) return html`<span class="wr-doc">${off}</span>`; const g = `${kind}-${o.id}`;
+    const a = ([f, cap], hide) => html`<a class="${hide ? '' : 'wr-doc ok'}" ${raw(hide ? 'hidden data-gal-hidden' : '')} href="${purl(o, f)}" data-preview="${purl(o, f)}" data-type="image" data-gallery="${g}"${cap}>${hide ? '' : on}</a>`;
+    return html`${a(list[0], false)}${list.slice(1).map((x) => a(x, true))}`; };
   // warehouse screens: the SO is the big number (what the warehouse works by), the customer's PO smaller under it
   const big = (o, T) => o.so_no || (o.po_no ? `PO ${o.po_no}` : T('Order'));
   const small = (o) => (o.so_no && o.po_no ? `PO ${o.po_no}` : '');
@@ -92,12 +96,13 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const shipped = list.filter((o) => o.status === 'shipped' && String(o.shipped_at || '').slice(0, 10) >= PL.addDays(t, -1)).slice(0, 8);
     const card = (o) => { const s = OB.summary(o); const today = o.pickup_date === t;
       const prog = o.status === 'ready' ? `✓ ${T('Ready')}${o.spot ? ` · ${o.spot}` : ''}` : o.status === 'building' ? T('Pallets: {n} built · {got} of {need} cartons', { n: s.pallets, got: s.got, need: s.need }) : o.status === 'loading' ? T('Truck loading · {a} of {b} pallets on', { a: s.loaded, b: s.pallets }) : o.status === 'shipped' ? `${T('Shipped')} ${tm(o.shipped_at)}` : '';
-      return html`<a class="wr-card ${today ? 'today' : ''} ${o.status}" href="${`${B}/${o.id}`}">
-        <div class="wr-when"><b>${when(o, T).split(' ')[0]}</b>${o.pickup_date && o.pickup_date !== t && o.pickup_date !== PL.addDays(t, 1) ? html`<span>${T.day(o.pickup_date)}</span>` : ''}${o.pickup_time ? html`<span>${o.pickup_time}</span>` : ''}</div>
+      return html`<div class="wr-card sh-card ${today && o.status !== 'shipped' ? 'today' : ''} ${o.status}"><a class="sh-cl" href="${`${B}/${o.id}`}" aria-label="${`${big(o, T)} — ${o.customer || ''}`}"></a>
+        ${o.status === 'shipped' ? html`<div class="wr-when"><b>${laDay(o.shipped_at) === t ? T('Today') : T.wk(laDay(o.shipped_at))}</b>${laDay(o.shipped_at) === t ? '' : html`<span>${T.day(laDay(o.shipped_at))}</span>`}<span>${tm(o.shipped_at)}</span></div>`
+          : html`<div class="wr-when"><b>${when(o, T).split(' ')[0]}</b>${o.pickup_date && o.pickup_date !== t && o.pickup_date !== PL.addDays(t, 1) ? html`<span>${T.day(o.pickup_date)}</span>` : ''}${o.pickup_time ? html`<span>${o.pickup_time}</span>` : ''}</div>`}
         <div class="wr-main"><div class="wr-ttl">${o.customer ? html`<span class="sh-cust">${o.customer}</span>` : ''}<b>${big(o, T)}</b><span class="sub">${[small(o), (o.lines || []).length === 1 ? o.lines[0].sku || o.lines[0].name : T.n((o.lines || []).length, 'item')].filter(Boolean).join(' · ')}</span></div>
-          <div class="wr-meta"><span><b>${fmtN(s.plan.ctns || s.need)}</b> ${T('ctns')}</span>${s.plan.plt ? html`<span>${s.plan.plt} ${T('plt')}${s.plan.lb ? ` · ${fmtN(s.plan.lb)} lb` : ''}</span>` : ''}${docChips(o, T, false)}</div>
+          <div class="wr-meta"><span><b>${fmtN(s.plan.ctns || s.need)}</b> ${T('ctns')}</span>${s.plan.plt ? html`<span>${s.plan.plt} ${T('plt')}${s.plan.lb ? ` · ${fmtN(s.plan.lb)} lb` : ''}</span>` : ''}${docChips(o, T)}</div>
           ${prog ? html`<div class="${`wr-pt ${o.status === 'ready' ? 'sh-rdy' : ''}`}">${prog}</div>` : ''}${OB.late(o, t) ? html`<div class="sh-late">${T('Pick-up today — not ready yet')}</div>` : ''}${!o.labels_at && o.status !== 'shipped' ? html`<div class="sh-nolab">${T('Labels not printed yet')}</div>` : ''}</div>
-        <span class="wr-go">${o.status === 'shipped' ? T('View') : o.status === 'planned' ? T('Start') : T('Continue')}</span></a>`; };
+        <span class="wr-go">${o.status === 'shipped' ? T('View') : o.status === 'planned' ? T('Start') : T('Continue')}</span></div>`; };
     const kpi = (n, l, sub, cls = '') => html`<div class="wr-k ${cls}"><b>${n}</b><span>${l}</span>${sub ? html`<em>${sub}</em>` : ''}</div>`;
     const tdy = sched.filter((o) => o.pickup_date === t); const tmr = sched.filter((o) => o.pickup_date === PL.addDays(t, 1)); const wk = sched.filter((o) => o.pickup_date && o.pickup_date <= PL.addDays(t, 6));
     wpage(req, res, { title: 'Shipping', wide: true, body: html`
@@ -386,6 +391,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
           ${shipped ? html`<p class="sub">Shipped ${stamp(o.shipped_at)} by ${o.shipped_by || ''}${ld.trailer ? ` · trailer ${ld.trailer}` : ''}${ld.seal ? ` · seal ${ld.seal}` : ''}${o.started_at ? ` · ${took(o.started_at, o.shipped_at)} from the first pallet` : ''}</p>${ld.note ? html`<p class="sh-note">${ld.note}</p>` : ''}` : ''}
           ${shipped && ST.can(req.staff?.role || ST.current()?.role, 'delete') ? html`<form method="post" action="${`${O}/${o.id}/reopen`}" data-confirm="Undo “shipped”? The warehouse can load and ship it again."><button class="link small">Undo shipped</button></form>` : ''}</div>
         <div class="card"><h2 class="sec-h">History</h2><ul class="ob-log">${[...(o.log || [])].reverse().slice(0, 20).map((x) => html`<li><span class="sub">${stamp(x.at)}</span> ${x.text}${x.by ? html` <span class="sub">· ${x.by}</span>` : ''}</li>`)}</ul></div>
+        ${ST.can(req.staff?.role || ST.current()?.role, 'delete') && o.status !== 'planned' ? html`<form method="post" action="${`${O}/${o.id}/reset`}" data-confirm="Reset this shipment? All pallets, photos, the BOL and loading are deleted and the order goes back to Planned. Order lines stay. This cannot be undone."><button class="btn ghost small">Reset shipment</button></form>` : ''}
         ${ST.can(req.staff?.role || ST.current()?.role, 'delete') ? html`<form method="post" action="${`${O}/${o.id}/delete`}" data-confirm="Delete this order and its photos? This cannot be undone."><button class="btn danger ghost small">Delete order</button></form>` : ''}
       </aside></div>` });
   }));
@@ -409,10 +415,14 @@ module.exports = function outboundRoutes(router, { db, config }) {
     if (!ST.can(req.staff?.role || ST.current()?.role, 'delete')) throw new HttpError(403, 'Only an Admin can undo shipped');
     const o = await load(req.params.id); await OB.reopen(db, o, by(req)); flash(res, 'ok', 'Reopened — not shipped'); res.redirect(`${O}/${o.id}`);
   }));
+  router.post(`${O}/:id/reset`, G(async (req, res) => {
+    if (!ST.can(req.staff?.role || ST.current()?.role, 'delete')) throw new HttpError(403, 'Only an Admin can reset a shipment');
+    const o = await load(req.params.id); await OB.resetShipment(db, o, by(req)); flash(res, 'ok', 'Shipment reset — back to Planned'); res.redirect(`${O}/${o.id}`);
+  }));
   router.post(`${O}/:id/delete`, G(async (req, res) => {
     if (!ST.can(req.staff?.role || ST.current()?.role, 'delete')) throw new HttpError(403, 'Only an Admin can delete');
     const o = await load(req.params.id);
-    const paths = [...(o.pallets || []).map((p) => p.photo?.path), ...(o.load?.truck || []).map((f) => f.path), ...(o.load?.papers || []).map((f) => f.path), ...(o.load?.staged || []).map((f) => f.path)].filter(Boolean);
+    const paths = OB.photoPaths(o);
     await db.remove(OB.T_, { id: o.id }); await Promise.resolve(db.docs.remove(paths)).catch(() => null);
     flash(res, 'ok', `Deleted ${o.customer || ''} ${o.po_no || ''}`.trim()); res.redirect(O);
   }));

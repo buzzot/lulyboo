@@ -265,6 +265,16 @@ async function reopen(db, o, by = '') {
   await db.update(T_, { id: o.id }, { status: 'loading', shipped_at: null, shipped_by: null, log: log(o, by, 'Reopened — not shipped yet'), updated_at: now() });
 }
 
+/** Photo paths kept on an order (pallets, truck, BOL, staged). */
+const photoPaths = (o) => [...(o.pallets || []).map((p) => p.photo?.path), ...['truck', 'papers', 'staged'].flatMap((k) => (o.load?.[k] || []).map((f) => f.path))].filter(Boolean);
+/** Admin: start the shipment over — pallets, photos, BOL and loading cleared; order lines and labels kept. */
+async function resetShipment(db, o, by = '') {
+  const paths = photoPaths(o);
+  await db.update(T_, { id: o.id }, { status: 'planned', pallets: [], load: {}, spot: null, ready_at: null, ready_by: null, started_at: null, started_by: null, shipped_at: null, shipped_by: null, result: null, log: log(o, by, 'Reset — pallets, photos and loading cleared'), updated_at: now() });
+  await Promise.resolve(db.docs.remove(paths)).catch(() => null);
+  return paths.length;
+}
+
 const tm = (v) => (v ? new Date(v).toLocaleTimeString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: '2-digit' }) : '');
 const took = (a, b) => { const m = Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
 const nameOf = (o) => [o.customer, o.po_no ? `PO ${o.po_no}` : '', o.so_no].filter(Boolean).join(' · ') || 'Order';
@@ -345,4 +355,4 @@ async function extract({ text = '', file = null }) {
   return result.orders || [];
 }
 
-module.exports = { STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };
+module.exports = { photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, extract, isMissing, nameOf, T_ };

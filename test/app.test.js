@@ -7020,7 +7020,8 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   r = await post(`/admin/whs/${id}/ship`, { trailer: 'DFSU7357159', seal: '0451123', loaded: '3' }, {});
   o = db.tables.outbound_orders[0]; assert.equal(o.status, 'shipped'); assert.equal(o.load.papers.length, 1); assert.equal(o.load.truck.length, 1); assert.equal(o.load.seal, '0451123'); assert.ok(o.pallets.every((p) => p.loaded));
   assert.ok(db.tables.notifications.some((n) => /shipped/.test(n.title) && /Routing plan: 50 ctns · 3 plt · 900 lb ✓/.test(n.body)));
-  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Shipped ·/); assert.match(pg, /data-cap-mid="GKP 001"/);
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Shipped ·/);
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /class="sh-cl" href=/); assert.match(pg, /data-gallery="bol-[^"]+"[^>]*data-cap="BOL · S-ORD134310"[^>]*>✓ BOL<\/a>/); assert.match(pg, /data-gallery="pals-[^"]+"[^>]*>✓ Photos<\/a>/); assert.match(pg, /data-cap-mid="GKP 001"/);
   // photos only for this order
   const ph = o.pallets[0].photo.path; assert.equal((await fetch(`${base}/admin/whs/photo/${id}?path=${encodeURIComponent(ph)}`, { headers: { cookie: jess } })).status, 200);
   assert.equal((await fetch(`${base}/admin/whs/photo/${id}?path=${encodeURIComponent('receiving/x/y.jpg')}`, { headers: { cookie: jess } })).status, 404);
@@ -7030,6 +7031,15 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   const o2 = { ...o, pallets: [...o.pallets, { n: 4, items: [{ line, ctns: 1 }], ctns: 1, lb: 10 }] }; assert.deepEqual(OB.summary(o2).diffs, ['51 cartons, routed 50', '4 pallets, routed 3']);
   // office: admin can undo shipped, then delete
   assert.equal((await req(base, 'POST', `/admin/outbound/${id}/reopen`, { cookie: owner })).status, 303); assert.equal(db.tables.outbound_orders[0].status, 'loading');
+  // admin can reset the shipment: pallets, photos, BOL and loading gone; lines stay
+  assert.match((await req(base, 'GET', `/admin/outbound/${id}`, { cookie: owner })).text, /Reset shipment/);
+  assert.equal((await req(base, 'POST', `/admin/outbound/${id}/reset`, { cookie: jess })).status, 403);
+  const before = db.tables.outbound_orders[0]; const paths = OB.photoPaths(before); assert.ok(paths.length >= 5);
+  assert.equal((await db.docs.download(paths[0])) != null, true);
+  assert.equal((await req(base, 'POST', `/admin/outbound/${id}/reset`, { cookie: owner })).status, 303);
+  o = db.tables.outbound_orders[0]; assert.equal(o.status, 'planned'); assert.deepEqual(o.pallets, []); assert.deepEqual(o.load, {}); assert.equal(o.shipped_at, null); assert.equal(o.started_at, null); assert.ok(o.lines.length > 0);
+  assert.equal(await db.docs.download(paths[0]), undefined); assert.match(o.log.at(-1).text, /Reset/);
+  assert.doesNotMatch((await req(base, 'GET', `/admin/outbound/${id}`, { cookie: owner })).text, /Reset shipment/);
   assert.equal((await req(base, 'POST', `/admin/outbound/${id}/delete`, { cookie: jess })).status, 403);
   await req(base, 'POST', `/admin/outbound/${id}/delete`, { cookie: owner }); assert.equal(db.tables.outbound_orders.length, 0);
 });

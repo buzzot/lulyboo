@@ -4611,3 +4611,7 @@ button.wr-it.sh-tap::after{content:"›";grid-area:c;align-self:center;justify-s
 .sh-addbtn{border:1.5px dashed #d8d2ca;background:#fff;border-radius:12px;min-height:44px;width:100%;font:inherit;font-weight:600;color:#6b6762;cursor:pointer}
 .sh-addbtn[hidden],.sh-addl[hidden],.sh-addl .wr-chip[hidden]{display:none}
 .sh-addl{display:flex;flex-direction:column;gap:6px;margin-top:8px}.sh-addl .sub{font-size:12.5px}
+/* shipping list cards: the whole card opens the order; the chips (Labels / Photos / BOL) open their own files */
+.sh-card{position:relative}.sh-cl{position:absolute;inset:0;z-index:1;border-radius:inherit}
+.sh-card .wr-docs{position:relative;z-index:2}.sh-card .wr-docs a.wr-doc{cursor:zoom-in}.sh-card .wr-docs a.wr-doc[href$=".pdf"]{cursor:pointer}
+.sh-cl:focus-visible{outline:2px solid #1f5fa8;outline-offset:2px}
