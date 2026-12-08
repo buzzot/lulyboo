@@ -7404,15 +7404,35 @@ test('Inspection calendar: supplier asked 14 days before ready (POs within 7 day
   assert.equal(db.tables.inspection_companies.find((c) => c.id === co.id).is_default, true);
 
   // 1. hourly run: one "to request" row per PO, then the two POs ready within 7 days → one inspection, one email to the supplier
-  const r1 = await IN.runInspections({ db, config });
-  assert.equal(r1.created, 3); assert.equal(r1.asked, 1);
+  // default: no automatic supplier emails — you ask from the calendar
+  const nMail = sent.length; const r1 = await IN.runInspections({ db, config });
+  assert.equal(r1.created, 3); assert.equal(r1.asked, 0); assert.equal(sent.length, nMail, 'nothing sent automatically');
+  const t30 = db.tables.inspections.find((i) => i.pos.includes('900030'));
+  const pv = (await req(base, 'GET', `/admin/orders/inspections/calendar?sel=${t30.id}`, { cookie })).text;
+  assert.match(pv, /Ask the supplier for the ready date/); assert.match(pv, /Will be joined: PO 900031/); assert.match(pv, /Supplier emails: you ask/);
+  await req(base, 'POST', `/admin/orders/inspections/${t30.id}/review`, { cookie, form: { action: 'ask' } });
   const open = db.tables.inspections.filter((i) => i.status !== 'cancelled');
   const i0 = open.find((i) => i.status === 'asked');
   assert.deepEqual(i0.pos.slice().sort(), ['900030', '900031']);
   assert.equal(open.find((i) => i.pos.includes('900032')).status, 'todo');
   assert.equal(open.filter((i) => i.pos.includes('900031')).length, 1, 'joined, not duplicated');
   const ask = sent.at(-1); assert.deepEqual(ask.to, ['sales@kean.cn']); assert.match(ask.subject, /Inspection date — PO 900030, 900031/); assert.match(ask.html, /finished/);
-  assert.equal((await IN.runInspections({ db, config })).asked || 0, 0, 'asked once');
+  assert.equal(sent.length, nMail + 1);
+  // no second email within 2 days (button gone, POST refused)
+  assert.match((await req(base, 'GET', `/admin/orders/inspections/calendar?sel=${i0.id}`, { cookie })).text, /a reminder is possible from/);
+  await req(base, 'POST', `/admin/orders/inspections/${i0.id}/review`, { cookie, form: { action: 'ask' } });
+  assert.equal(sent.length, nMail + 1, 'not re-sent');
+  // automatic: on → asked 14 days before ready, at most one email per supplier a day
+  await req(base, 'POST', '/admin/orders/inspections/auto-ask', { cookie, form: { on: '1' } });
+  assert.equal(await IN.autoAsk(db), true);
+  { const p2 = await db.insert('plan_orders', { supplier_id: k.id, po: '900033', product: 'Spoon', qty: 100, ready_date: D(13), port: 'CNYTN' });
+    const r = await IN.runInspections({ db, config }); assert.equal(r.asked, 0, 'Kean already emailed today');
+    const k2 = await db.insert('suppliers', { name: 'Other Co', email: 'a@other.cn' }); await db.insert('plan_orders', { supplier_id: k2.id, po: '900034', product: 'Cup', qty: 100, ready_date: D(9), port: 'CNYTN' });
+    const r2 = await IN.runInspections({ db, config }); assert.equal(r2.asked, 1); assert.deepEqual(sent.at(-1).to, ['a@other.cn']);
+    for (const x of db.tables.inspections.filter((y) => y.pos.includes('900033') || y.pos.includes('900034'))) await db.remove('inspections', { id: x.id });
+    await db.remove('plan_orders', { id: p2.id }); for (const x of db.tables.plan_orders.filter((y) => y.po === '900034')) await db.remove('plan_orders', { id: x.id }); }
+  await req(base, 'POST', '/admin/orders/inspections/auto-ask', { cookie, form: { on: '' } });
+  assert.equal(await IN.autoAsk(db), false);
 
   // a PO whose ready date has passed gets no email
   { const late = await db.insert('plan_orders', { supplier_id: k.id, po: '900039', product: 'Cup', qty: 100, ready_date: D(-3), port: 'CNYTN' });

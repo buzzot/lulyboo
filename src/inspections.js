@@ -384,7 +384,20 @@ async function askDraft(db, i, rm, { reminder = false } = {}) {
   const m = mail({ title: `${reminder ? 'Reminder: ' : ''}Inspection date — PO ${pos.join(', ')}`, name: c.sup.contact_name || c.sup.name, intro, rows: c.rows, facts, closing: CLOSING });
   return { to, cc: ALWAYS_CC.filter((e) => !to.includes(e)), subject: `${reminder ? 'Reminder: ' : ''}Inspection date — PO ${pos.join(', ')} [${i.ref}]`, ...m };
 }
+/** Settings: automatic supplier emails (ask 14 days before ready + reminder). Off by default — you ask from the calendar. */
+async function autoAsk(db) { const st = (await db.list('settings', { limit: 1 }).catch(() => []))[0]; return !!st?.inspection_auto_ask; }
+async function setAutoAsk(db, on) {
+  const st = (await db.list('settings', { limit: 1 }).catch(() => []))[0];
+  if (st) await db.update('settings', { id: st.id }, { inspection_auto_ask: !!on }); else await db.insert('settings', { inspection_auto_ask: !!on });
+}
+/** Last email to the supplier about this inspection (ask or reminder). */
+const lastAsk = (i) => [i.asked_at, i.asked_reminded_at].filter(Boolean).sort().pop() || null;
 async function askSupplier(db, config, i, rm, { reminder = false, by = null } = {}) {
+  const ready = readyOf(i, rm);
+  if (ready && ready < PL.today()) throw new Error(`The ready date ${PL.short(ready)} has passed — no email sent`);
+  const last = lastAsk(i);
+  if (last && Date.now() - Date.parse(last) < ASK.remind_after * 24 * 3600e3) throw new Error(`The supplier was emailed ${PL.short(String(last).slice(0, 10))} — wait ${ASK.remind_after} days before writing again`);
+  if (reminder && !i.asked_at) throw new Error('Ask the supplier first');
   const d = await askDraft(db, i, rm, { reminder });
   if (!d.to.length) throw new Error('The supplier has no email address');
   await sendEmail(config, { to: d.to, cc: d.cc, subject: d.subject, text: d.text, html: d.html, replyTo: [inspectAddress()] });
@@ -394,6 +407,24 @@ async function askSupplier(db, config, i, rm, { reminder = false, by = null } = 
     messages: [...(i.messages || []), { id: Math.random().toString(36).slice(2, 10), dir: 'out', at, to: d.to.join(', '), cc: d.cc.join(', '), subject: d.subject, text: d.text.slice(0, 6000), action: reminder ? 'ask_reminder' : 'ask', by }].slice(-40) });
   await db.update('inspections', { id: i.id }, patch);
   return { ...i, ...patch };
+}
+/** Same supplier, "to request", ready within 7 days of this one → joined into it (one inspection, one email). */
+async function joinNear(db, i, rm, rows) {
+  const ready = readyOf(i, rm); if (!ready) return i;
+  const group = rows.filter((x) => x.id !== i.id && x.status === 'todo' && !x.hold && !x.inspection_date && x.supplier_id === i.supplier_id && readyOf(x, rm) && readyOf(x, rm) >= PL.today() && readyOf(x, rm) >= PL.addDays(ready, -ASK.join_days) && readyOf(x, rm) <= PL.addDays(ready, ASK.join_days));
+  if (!group.length) return i;
+  const pos = [...new Set([...posOf(i), ...group.flatMap(posOf)])];
+  for (const b of group) await db.remove('inspections', { id: b.id });
+  const first = [ready, ...group.map((b) => readyOf(b, rm))].sort()[0];
+  const patch = { pos, target_date: PL.addDays(first, -LEAD.before_ready), log: withLog(i, `Joined: PO ${pos.join(', ')} — ready within ${ASK.join_days} days, one inspection`) };
+  await db.update('inspections', { id: i.id }, patch); return { ...i, ...patch };
+}
+/** You click "Ask the supplier": joins POs ready within 7 days, then one email. */
+async function askNow(db, config, i, { by = null } = {}) {
+  const { rows } = await loadAll(db); const rm = await readyMap(db);
+  if (!['todo', 'asked'].includes(i.status)) throw new Error('The date is already known');
+  const j = i.status === 'todo' ? await joinNear(db, i, rm, rows) : i;
+  return askSupplier(db, config, j, rm, { reminder: i.status === 'asked', by });
 }
 /** After your review (or 24 h without one): the request goes to the inspection company with the supplier's date. */
 async function sendToCompany(db, config, i, { by = null, auto = false } = {}) {
@@ -413,6 +444,7 @@ async function sendToCompany(db, config, i, { by = null, auto = false } = {}) {
 async function review(db, config, i, action, { date = null, po = null, by = null } = {}) {
   const at = now();
   if (action === 'approve') return sendToCompany(db, config, i, { by });
+  if (action === 'ask') return askNow(db, config, i, { by });
   if (action === 'date') {
     const d = PL.isoDay(date); if (!d) throw new Error('Choose a date');
     if (d < PL.today()) throw new Error('Choose a date from today on');
@@ -454,12 +486,15 @@ async function schedule(db, config, i, date, { by = null, note = '' } = {}) {
 async function runSupplierFirst(db, config, rows) {
   const today = PL.today(); const rm = await readyMap(db); const out = { asked: 0, joined: 0, reminded: 0, sent: 0 };
   const sups = Object.fromEntries((await db.list('suppliers').catch(() => [])).map((s) => [s.id, s]));
-  // 1. ask: "to request" rows whose earliest ready date is ≤ 14 days away; same supplier, ready within 7 days → one inspection
+  const auto = await autoAsk(db);
+  // 1. ask (only when automatic emails are on — otherwise you ask from the calendar): "to request" rows whose earliest ready date is ≤ 14 days away; same supplier, ready within 7 days → one inspection
   // ready date already passed → no email (you book those yourself)
-  const todo = rows.filter((x) => x.status === 'todo' && !x.hold && !x.inspection_date && readyOf(x, rm) && readyOf(x, rm) >= today).map((x) => ({ x, ready: readyOf(x, rm) })).sort((a, b) => a.ready.localeCompare(b.ready));
+  const todo = !auto ? [] : rows.filter((x) => x.status === 'todo' && !x.hold && !x.inspection_date && readyOf(x, rm) && readyOf(x, rm) >= today).map((x) => ({ x, ready: readyOf(x, rm) })).sort((a, b) => a.ready.localeCompare(b.ready));
   const used = new Set();
+  // at most one inspection email per supplier per day
+  const mailed = new Set(rows.filter((x) => lastAsk(x) && Date.now() - Date.parse(lastAsk(x)) < 24 * 3600e3).map((x) => x.supplier_id));
   for (const a of todo) {
-    if (used.has(a.x.id) || a.ready > PL.addDays(today, ASK.before_ready)) continue;
+    if (used.has(a.x.id) || a.ready > PL.addDays(today, ASK.before_ready) || mailed.has(a.x.supplier_id)) continue;
     if ((a.x.log || []).some((l) => String(l.at).slice(0, 10) === today && /Couldn't ask the supplier/.test(l.text))) continue;
     const group = todo.filter((b) => !used.has(b.x.id) && b.x.supplier_id === a.x.supplier_id && b.ready <= PL.addDays(a.ready, ASK.join_days));
     group.forEach((b) => used.add(b.x.id));
@@ -470,14 +505,14 @@ async function runSupplierFirst(db, config, rows) {
       const patch = { pos, target_date: PL.addDays(a.ready, -LEAD.before_ready), log: withLog(i, `Joined: PO ${pos.join(', ')} — ready within ${ASK.join_days} days, one inspection`) };
       await db.update('inspections', { id: i.id }, patch); i = { ...i, ...patch }; out.joined += group.length - 1;
     }
-    try { await askSupplier(db, config, i, rm); out.asked++; }
+    try { await askSupplier(db, config, i, rm); out.asked++; mailed.add(i.supplier_id); }
     catch (e) { await db.update('inspections', { id: i.id }, { log: withLog(i, `Couldn't ask the supplier: ${e.message}`), updated_at: now() }).catch(() => null); await tell(db, config, i, `Couldn't ask ${sups[i.supplier_id]?.name || 'the supplier'} for the inspection date: ${e.message}`, { email: false }); }
   }
   // 2. no answer: reminder after 2 days, tell you after 4
   for (const i of rows.filter((x) => x.status === 'asked' && x.asked_at && !x.supplier_date && (readyOf(x, rm) || today) >= today)) {
     const day = String(i.asked_at).slice(0, 10);
-    if (!i.asked_reminded_at && PL.addDays(day, ASK.remind_after) <= today) { try { await askSupplier(db, config, i, rm, { reminder: true }); out.reminded++; } catch { /* logged on the next run */ } }
-    else if (PL.addDays(day, ASK.tell_after) <= today && !(i.log || []).some((l) => /No answer from the supplier/.test(l.text))) {
+    if (auto && !i.asked_reminded_at && PL.addDays(day, ASK.remind_after) <= today) { if (mailed.has(i.supplier_id)) continue; try { await askSupplier(db, config, i, rm, { reminder: true }); out.reminded++; mailed.add(i.supplier_id); } catch { /* logged on the next run */ } }
+    else if (PL.addDays(String(lastAsk(i)).slice(0, 10), ASK.tell_after) <= today && !(i.log || []).some((l) => /No answer from the supplier/.test(l.text))) {
       await db.update('inspections', { id: i.id }, { log: withLog(i, `No answer from the supplier for ${ASK.tell_after} days`), updated_at: now() });
       await tell(db, config, i, `No answer from ${sups[i.supplier_id]?.name || 'the supplier'} for ${ASK.tell_after} days about the inspection date — call or set the date yourself.`);
     }
@@ -601,4 +636,4 @@ async function reply(db, config, i, msgId, { action, to = [], cc = [], subject, 
   return { ...i, ...patch, label };
 }
 
-module.exports = { context, ASK, readyMap, readyOf, companyFor, askDraft, askSupplier, sendToCompany, review, schedule, runSupplierFirst, ACTIONS, replyDraft, reply, REQ_KIND, reqSet, ALWAYS_CC, TYPES, SHORT, AQLS, STATUS, OPEN, LEAD, REF_RE, inspectAddress, newRef, timing, loadAll, openPos, needs, forPo, filesOf, reqVersions, storeFile, requestDraft, sendRequest, sendConfirmations, afterConfirm, readEmail, handleInspectionEmail, decide, poGate, runInspections, withLog, posOf, covers, usd, num, isMissing, longDay, attachmentsFor };
+module.exports = { autoAsk, setAutoAsk, askNow, joinNear, lastAsk, context, ASK, readyMap, readyOf, companyFor, askDraft, askSupplier, sendToCompany, review, schedule, runSupplierFirst, ACTIONS, replyDraft, reply, REQ_KIND, reqSet, ALWAYS_CC, TYPES, SHORT, AQLS, STATUS, OPEN, LEAD, REF_RE, inspectAddress, newRef, timing, loadAll, openPos, needs, forPo, filesOf, reqVersions, storeFile, requestDraft, sendRequest, sendConfirmations, afterConfirm, readEmail, handleInspectionEmail, decide, poGate, runInspections, withLog, posOf, covers, usd, num, isMissing, longDay, attachmentsFor };

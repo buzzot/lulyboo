@@ -8,3 +8,4 @@ alter table public.inspections add column if not exists hold boolean not null de
 alter table public.inspection_companies add column if not exists is_default boolean not null default false;
 alter table public.suppliers add column if not exists inspection_company_id uuid;
 alter table public.staff_users add column if not exists inspection_company_id uuid;
+alter table public.settings add column if not exists inspection_auto_ask boolean not null default false;
