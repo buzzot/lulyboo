@@ -20,10 +20,13 @@ const TYPES = { psi: 'Pre-shipment (PSI)', dupro: 'During production (DUPRO)', l
 const SHORT = { psi: 'PSI', dupro: 'DUPRO', loading: 'Loading check', audit: 'Factory audit' };
 const AQLS = ['II · 2.5 / 4.0', 'II · 1.5 / 4.0', 'II · 1.0 / 2.5', 'I · 2.5 / 4.0', 'S-4 · 2.5 / 4.0'];
 const STATUS = {
-  todo: ['To request', 'warn'], requested: ['Requested', 'plan'], scheduled: ['Scheduled', 'bk'], confirmed: ['Confirmed', 'ok'],
+  todo: ['To request', 'warn'], asked: ['Supplier asked', 'plan'], review: ['Your review', 'warn'], requested: ['Requested', 'plan'], scheduled: ['Scheduled', 'bk'], confirmed: ['Confirmed', 'ok'],
   report: ['Report in — your decision', 'warn'], passed: ['Passed', 'ok'], failed: ['Failed', 'bad'], skipped: ['Not needed', 'done'], cancelled: ['Cancelled', 'done'],
 };
-const OPEN = ['todo', 'requested', 'scheduled', 'confirmed', 'report'];
+const OPEN = ['todo', 'asked', 'review', 'requested', 'scheduled', 'confirmed', 'report'];
+// Supplier first: 14 days before the ready date the supplier is asked for the earliest date all goods are finished and packed
+// (POs of the same supplier ready within 7 days → one inspection). Their date waits 24 h for your review, then goes to the company.
+const ASK = { before_ready: 14, join_days: 7, remind_after: 2, tell_after: 4, review_hours: 24 };
 const LEAD = { before_ready: 3, book_ahead: 30, remind_after: 2 };
 const domain = () => (process.env.INBOUND_EMAIL_DOMAIN || 'in.lulyboo.space').toLowerCase();
 const inspectAddress = () => (process.env.INSPECT_EMAIL || `inspect@${domain()}`).toLowerCase();
@@ -152,8 +155,9 @@ async function requestDraft(db, i, edits = {}) {
   const P = require('./projects');
   const to = edits.to?.length ? edits.to : [c.co?.email].filter(Boolean);
   const cc = edits.cc?.length ? edits.cc : [...(c.co?.cc ? String(c.co.cc).split(/[,;\s]+/) : []), ...(await P.supplierRecipients(db, c.sup).catch(() => []))].filter(Boolean);
-  const intro = edits.intro || `Please arrange a ${TYPES[i.type] || 'pre-shipment inspection'} for ${c.sup.name || 'our supplier'}, PO ${posOf(i).join(', ')}${i.inspection_date ? `, on ${longDay(i.inspection_date)}` : ''}. Our testing requirements are attached — please follow them and report against them.`;
-  const facts = [['Reference', i.ref], ['Inspection', TYPES[i.type] || 'Pre-shipment (PSI)'], ['Date', i.inspection_date ? longDay(i.inspection_date) : 'please propose'], ['AQL', i.aql || 'General level II · 2.5 / 4.0'], ['Factory', c.sup.name || ''], ...(c.addr ? [['Address', c.addr]] : []), ...(c.contact ? [['Contact', c.contact]] : []), ['Total', `${c.totalQty.toLocaleString('en-US')} pcs${c.totalCtn ? ` · ${c.totalCtn.toLocaleString('en-US')} cartons` : ''}`]];
+  const sd = !i.inspection_date && i.supplier_date ? i.supplier_date : null;
+  const intro = edits.intro || `Please arrange a ${TYPES[i.type] || 'pre-shipment inspection'} for ${c.sup.name || 'our supplier'}, PO ${posOf(i).join(', ')}${i.inspection_date ? `, on ${longDay(i.inspection_date)}` : sd ? `. The factory confirms all goods are finished and packed from ${longDay(sd)} — please schedule the inspection on that day or the next possible one and tell us the date` : ''}. Our testing requirements are attached — please follow them and report against them.`;
+  const facts = [['Reference', i.ref], ['Inspection', TYPES[i.type] || 'Pre-shipment (PSI)'], ['Date', i.inspection_date ? longDay(i.inspection_date) : sd ? `from ${longDay(sd)} (factory ready) — please schedule` : 'please propose'], ['AQL', i.aql || 'General level II · 2.5 / 4.0'], ['Factory', c.sup.name || ''], ...(c.addr ? [['Address', c.addr]] : []), ...(c.contact ? [['Contact', c.contact]] : []), ['Total', `${c.totalQty.toLocaleString('en-US')} pcs${c.totalCtn ? ` · ${c.totalCtn.toLocaleString('en-US')} cartons` : ''}`]];
   const asks = ['Confirm the inspection date and the inspector', 'Send the inspection report (PDF) and your invoice to this email when done'];
   const m = mail({ title: `Inspection request ${i.ref}`, name: c.co?.contact || c.co?.name, intro, rows: c.rows, facts, asks, closing: CLOSING });
   for (const e of ALWAYS_CC) if (!cc.some((x) => x.toLowerCase() === e)) cc.push(e);
@@ -256,7 +260,7 @@ async function handleInspectionEmail({ db, config, from = '', subject = '', text
   const m = String(subject).match(REF_RE) || String(text).match(REF_RE);
   let i = forId ? rows.find((x) => x.id === forId) : m ? rows.find((x) => x.ref.toUpperCase() === `LBI-${m[1].toUpperCase()}`) : null;
   let r = {};
-  if (AI.enabled()) { try { r = await readEmail({ text: `Subject: ${subject}\nFrom: ${from}\n\n${text}`, files: kept, hint: i ? `This is about inspection ${i.ref} for PO ${posOf(i).join(', ')} on ${i.inspection_date || 'date tbc'}.` : '' }); } catch (e) { r = { summary: `Could not read it automatically (${String(e.message).slice(0, 80)}).` }; } }
+  if (AI.enabled()) { try { r = await readEmail({ text: `Subject: ${subject}\nFrom: ${from}\n\n${text}`, files: kept, hint: i ? `This is about inspection ${i.ref} for PO ${posOf(i).join(', ')} on ${i.inspection_date || 'date tbc'}.${['asked', 'review'].includes(i.status) ? ' We asked the supplier for the earliest date when all goods are finished and packed — put the date they give in booked_date.' : ''}` : '' }); } catch (e) { r = { summary: `Could not read it automatically (${String(e.message).slice(0, 80)}).` }; } }
   // no reference: find the inspection by the PO numbers in the report
   if (!i) {
     const pos = (r.pos || []).map((p) => PL.normPo(p)).filter(Boolean);
@@ -298,6 +302,12 @@ async function handleInspectionEmail({ db, config, from = '', subject = '', text
       notes.push(i.confirm_sent_at ? 'Inspector confirmed the date' : `Inspection company booked ${PL.short(d || i.inspection_date)}${r.inspector ? ` · ${r.inspector}` : ''}`);
     } else { patch.supplier_confirm = 'confirmed'; patch.supplier_note = (r.summary || '').slice(0, 300); notes.push('Supplier confirmed the date'); }
   }
+  // supplier first: the supplier's earliest date → your review (24 h), then it goes to the inspection company
+  const sd = PL.isoDay(r.booked_date) || PL.isoDay(r.proposed_date);
+  if (!hasReport && role === 'supplier' && ['asked', 'review'].includes(i.status) && sd) {
+    Object.assign(patch, { supplier_date: sd, status: 'review', review_until: new Date(Date.now() + ASK.review_hours * 3600e3).toISOString() });
+    notes.push(`Supplier's earliest date: ${PL.short(sd)} — your review; it goes to the inspection company automatically in ${ASK.review_hours} h`);
+  } else
   // a quote / proposal is not applied: it waits for your answer (Approve · Other date · Decline · Reply)
   if (!hasReport && r.message_type === 'quote') notes.push(`${role === 'inspector' ? 'Inspection company' : 'Supplier'} proposes${PL.isoDay(r.proposed_date || r.booked_date) ? ` ${PL.short(PL.isoDay(r.proposed_date || r.booked_date))}` : ''}${r.fee_amount != null ? ` · ${usd(r.fee_amount)}` : ''} — waiting for your answer`);
   if (r.their_ref && !i.their_ref) patch.their_ref = String(r.their_ref).slice(0, 60);
@@ -353,6 +363,128 @@ function poGate(rows, sid, po) {
   return { need: true, ok: false, text: STATUS[i.status]?.[0].toLowerCase() || i.status, ref: i.ref, id: i.id };
 }
 
+// ── Supplier first: ask → supplier's date → your review → the inspection company ──
+/** Open POs by "supplier|PO": { ready, qty, lines }. */
+async function readyMap(db) { const m = {}; for (const p of await openPos(db)) m[`${p.supplier_id}|${PL.normPo(p.po)}`] = p; return m; }
+/** The earliest ready date of the POs of an inspection. */
+const readyOf = (i, rm) => posOf(i).map((p) => rm[`${i.supplier_id}|${PL.normPo(p)}`]?.ready).filter(Boolean).map((d) => String(d).slice(0, 10)).sort()[0] || null;
+/** Which inspection company: the one on the inspection, else the supplier's, else the default (or the only active one). */
+function companyFor(i, companies, sup) {
+  const act = companies.filter((c) => c.active !== false);
+  return companies.find((c) => c.id === i.company_id) || act.find((c) => c.id === sup?.inspection_company_id) || act.find((c) => c.is_default) || (act.length === 1 ? act[0] : null);
+}
+/** The email to the supplier: the earliest date all goods of these POs are finished and packed. */
+async function askDraft(db, i, rm, { reminder = false } = {}) {
+  const c = await context(db, i); const P = require('./projects');
+  const to = await P.supplierRecipients(db, c.sup).catch(() => []);
+  const pos = posOf(i); const many = pos.length > 1;
+  const facts = [['Reference', i.ref], ...pos.map((p) => [`PO ${p}`, rm[`${i.supplier_id}|${PL.normPo(p)}`]?.ready ? `ready ${longDay(String(rm[`${i.supplier_id}|${PL.normPo(p)}`].ready).slice(0, 10))}` : 'ready date tbc'])];
+  const intro = `${reminder ? 'We have not received your answer yet. ' : ''}Your order${many ? 's' : ''} below will be ready soon. We will book ${many ? 'one pre-shipment inspection for all of them' : 'a pre-shipment inspection'}.\n\nPlease reply with the earliest date when all goods are 100% finished and packed, so the inspector can come that day.${many ? ' If one PO will be later, tell us — we can inspect it separately.' : ''}`;
+  const m = mail({ title: `${reminder ? 'Reminder: ' : ''}Inspection date — PO ${pos.join(', ')}`, name: c.sup.contact_name || c.sup.name, intro, rows: c.rows, facts, closing: CLOSING });
+  return { to, cc: ALWAYS_CC.filter((e) => !to.includes(e)), subject: `${reminder ? 'Reminder: ' : ''}Inspection date — PO ${pos.join(', ')} [${i.ref}]`, ...m };
+}
+async function askSupplier(db, config, i, rm, { reminder = false, by = null } = {}) {
+  const d = await askDraft(db, i, rm, { reminder });
+  if (!d.to.length) throw new Error('The supplier has no email address');
+  await sendEmail(config, { to: d.to, cc: d.cc, subject: d.subject, text: d.text, html: d.html, replyTo: [inspectAddress()] });
+  const at = now();
+  const patch = reminder ? { asked_reminded_at: at } : { status: 'asked', asked_at: at };
+  Object.assign(patch, { updated_at: at, log: withLog(i, `${reminder ? 'Reminder to the supplier' : 'Supplier asked for the earliest inspection date'} — ${d.to.join(', ')}`, by),
+    messages: [...(i.messages || []), { id: Math.random().toString(36).slice(2, 10), dir: 'out', at, to: d.to.join(', '), cc: d.cc.join(', '), subject: d.subject, text: d.text.slice(0, 6000), action: reminder ? 'ask_reminder' : 'ask', by }].slice(-40) });
+  await db.update('inspections', { id: i.id }, patch);
+  return { ...i, ...patch };
+}
+/** After your review (or 24 h without one): the request goes to the inspection company with the supplier's date. */
+async function sendToCompany(db, config, i, { by = null, auto = false } = {}) {
+  const { companies } = await loadAll(db); const sup = await db.get('suppliers', i.supplier_id).catch(() => null);
+  const co = companyFor(i, companies, sup);
+  if (!co) { await db.update('inspections', { id: i.id }, { hold: true, updated_at: now(), log: withLog(i, 'No inspection company to send it to — choose one (Inspection companies → default)', by) }); throw new Error('Choose an inspection company first (mark one as default under Inspection companies)'); }
+  const j = { ...i, company_id: co.id };
+  if (i.company_id !== co.id) await db.update('inspections', { id: i.id }, { company_id: co.id });
+  const out = await sendRequest(db, config, j, { by });
+  const patch = { status: 'requested', hold: false, review_until: null, updated_at: now(), log: withLog(out, `${auto ? 'No review in 24 h — sent' : 'Approved — sent'} to ${co.name}${i.supplier_date ? ` with the supplier's date ${PL.short(i.supplier_date)}` : ''}`, by) };
+  await db.update('inspections', { id: i.id }, patch);
+  return { ...out, ...patch };
+}
+/** Your review: approve (send now) · date (change the supplier's date) · hold (stop the 24 h send) · split (one PO on its own) · add (another PO). */
+async function review(db, config, i, action, { date = null, po = null, by = null } = {}) {
+  const at = now();
+  if (action === 'approve') return sendToCompany(db, config, i, { by });
+  if (action === 'date') {
+    const d = PL.isoDay(date); if (!d) throw new Error('Choose a date');
+    const patch = { supplier_date: d, status: ['todo', 'asked'].includes(i.status) ? 'review' : i.status, review_until: i.review_until || new Date(Date.now() + ASK.review_hours * 3600e3).toISOString(), updated_at: at, log: withLog(i, `Date set to ${PL.short(d)}`, by) };
+    await db.update('inspections', { id: i.id }, patch); return { ...i, ...patch };
+  }
+  if (action === 'hold') { const patch = { hold: !i.hold, updated_at: at, log: withLog(i, i.hold ? 'Released — goes to the company automatically' : 'On hold — not sent automatically', by) }; await db.update('inspections', { id: i.id }, patch); return { ...i, ...patch }; }
+  if (action === 'split') {
+    const p = posOf(i).find((x) => PL.normPo(x) === PL.normPo(po)); if (!p || posOf(i).length < 2) throw new Error('Choose one of its POs');
+    const rest = posOf(i).filter((x) => x !== p);
+    const n = await db.insert('inspections', { ref: newRef(), supplier_id: i.supplier_id, pos: [p], type: i.type, status: i.status, target_date: i.target_date, supplier_date: i.supplier_date || null, asked_at: i.asked_at || null, review_until: i.review_until || null, hold: true, company_id: i.company_id || null, log: [logEntry(`Split from ${i.ref} — on hold, set its own date`, by)], created_at: at });
+    await db.update('inspections', { id: i.id }, { pos: rest, updated_at: at, log: withLog(i, `PO ${p} split off → ${n.ref}`, by) });
+    return n;
+  }
+  if (action === 'add') {
+    const { rows } = await loadAll(db); const rm = await readyMap(db);
+    const key = `${i.supplier_id}|${PL.normPo(po)}`; if (!rm[key]) throw new Error('Choose an open PO of this supplier');
+    if (posOf(i).some((x) => PL.normPo(x) === PL.normPo(po))) throw new Error('That PO is already in this inspection');
+    const other = rows.find((x) => x.id !== i.id && !['cancelled', 'skipped'].includes(x.status) && covers(x, i.supplier_id, po));
+    if (other && other.status !== 'todo') throw new Error(`PO ${po} already has inspection ${other.ref} (${STATUS[other.status]?.[0] || other.status})`);
+    if (other) await db.remove('inspections', { id: other.id });
+    const patch = { pos: [...posOf(i), rm[key].po], updated_at: at, log: withLog(i, `PO ${rm[key].po} added`, by) };
+    await db.update('inspections', { id: i.id }, patch); return { ...i, ...patch };
+  }
+  throw new Error('Unknown action');
+}
+/** The inspection company sets the day (their login). */
+async function schedule(db, config, i, date, { by = null, note = '' } = {}) {
+  const d = PL.isoDay(date); if (!d) throw new Error('Choose the inspection day');
+  if (d < PL.today()) throw new Error('Choose a day from today on');
+  const patch = { inspection_date: d, status: ['report', 'passed', 'failed'].includes(i.status) ? i.status : i.inspection_date && i.inspection_date !== d ? 'scheduled' : ['confirmed'].includes(i.status) ? i.status : 'scheduled', updated_at: now(),
+    ...(i.inspection_date && i.inspection_date !== d ? { confirm_sent_at: null, inspector_confirm: null, supplier_confirm: null, reminded_at: null } : {}),
+    log: withLog(i, `Inspection day set by the inspection company: ${PL.short(d)}${note ? ` — ${String(note).slice(0, 200)}` : ''}`, by) };
+  await db.update('inspections', { id: i.id }, patch);
+  await tell(db, config, { ...i, ...patch }, `${by || 'The inspection company'} scheduled the inspection on ${PL.short(d)}${note ? ` — ${note}` : ''}.`, { email: true });
+  return { ...i, ...patch };
+}
+/** Hourly: ask suppliers 14 days before ready (joining POs), remind, tell you, send reviewed dates after 24 h. */
+async function runSupplierFirst(db, config, rows) {
+  const today = PL.today(); const rm = await readyMap(db); const out = { asked: 0, joined: 0, reminded: 0, sent: 0 };
+  const sups = Object.fromEntries((await db.list('suppliers').catch(() => [])).map((s) => [s.id, s]));
+  // 1. ask: "to request" rows whose earliest ready date is ≤ 14 days away; same supplier, ready within 7 days → one inspection
+  const todo = rows.filter((x) => x.status === 'todo' && !x.hold && !x.inspection_date && readyOf(x, rm)).map((x) => ({ x, ready: readyOf(x, rm) })).sort((a, b) => a.ready.localeCompare(b.ready));
+  const used = new Set();
+  for (const a of todo) {
+    if (used.has(a.x.id) || a.ready > PL.addDays(today, ASK.before_ready)) continue;
+    if ((a.x.log || []).some((l) => String(l.at).slice(0, 10) === today && /Couldn't ask the supplier/.test(l.text))) continue;
+    const group = todo.filter((b) => !used.has(b.x.id) && b.x.supplier_id === a.x.supplier_id && b.ready <= PL.addDays(a.ready, ASK.join_days));
+    group.forEach((b) => used.add(b.x.id));
+    let i = a.x;
+    if (group.length > 1) {
+      const pos = [...new Set(group.flatMap((b) => posOf(b.x)))];
+      for (const b of group.slice(1)) await db.remove('inspections', { id: b.x.id });
+      const patch = { pos, target_date: PL.addDays(a.ready, -LEAD.before_ready), log: withLog(i, `Joined: PO ${pos.join(', ')} — ready within ${ASK.join_days} days, one inspection`) };
+      await db.update('inspections', { id: i.id }, patch); i = { ...i, ...patch }; out.joined += group.length - 1;
+    }
+    try { await askSupplier(db, config, i, rm); out.asked++; }
+    catch (e) { await db.update('inspections', { id: i.id }, { log: withLog(i, `Couldn't ask the supplier: ${e.message}`), updated_at: now() }).catch(() => null); await tell(db, config, i, `Couldn't ask ${sups[i.supplier_id]?.name || 'the supplier'} for the inspection date: ${e.message}`, { email: false }); }
+  }
+  // 2. no answer: reminder after 2 days, tell you after 4
+  for (const i of rows.filter((x) => x.status === 'asked' && x.asked_at && !x.supplier_date)) {
+    const day = String(i.asked_at).slice(0, 10);
+    if (!i.asked_reminded_at && PL.addDays(day, ASK.remind_after) <= today) { try { await askSupplier(db, config, i, rm, { reminder: true }); out.reminded++; } catch { /* logged on the next run */ } }
+    else if (PL.addDays(day, ASK.tell_after) <= today && !(i.log || []).some((l) => /No answer from the supplier/.test(l.text))) {
+      await db.update('inspections', { id: i.id }, { log: withLog(i, `No answer from the supplier for ${ASK.tell_after} days`), updated_at: now() });
+      await tell(db, config, i, `No answer from ${sups[i.supplier_id]?.name || 'the supplier'} for ${ASK.tell_after} days about the inspection date — call or set the date yourself.`);
+    }
+  }
+  // 3. your review: nothing done in 24 h → to the inspection company
+  for (const i of rows.filter((x) => x.status === 'review' && !x.hold && x.review_until && x.review_until <= now())) {
+    try { await sendToCompany(db, config, i, { auto: true }); out.sent++; }
+    catch (e) { await tell(db, config, i, `Couldn't send it to the inspection company: ${e.message}`); }
+  }
+  return out;
+}
+
 // ── Hourly run ──────────────────────────────────────────────────────────────
 async function runInspections({ db, config }) {
   const { rows, missing } = await loadAll(db);
@@ -365,6 +497,8 @@ async function runInspections({ db, config }) {
     rows.push(i); created++;
     await tell(db, config, i, `New PO ${p.po} (${p.supplier}) — schedule the inspection${p.target ? `: inspect around ${PL.short(p.target)}, book by ${PL.short(p.bookBy)}` : ''}.`, { email: false });
   }
+  // 1b. supplier first (ask, remind, review → company)
+  let sf = {}; try { sf = await runSupplierFirst(db, config, rows); } catch (e) { if (!/column|schema cache|asked_at|supplier_date|review_until|hold/i.test(e.message)) throw e; sf = { missing: true }; }
   // 2. confirmations N days before the inspection day
   for (const i of rows.filter((x) => ['requested', 'scheduled'].includes(x.status) && x.inspection_date && !x.confirm_sent_at)) {
     if (today < PL.addDays(i.inspection_date, -(i.confirm_days ?? 7)) || today > i.inspection_date) continue;
@@ -394,7 +528,7 @@ async function runInspections({ db, config }) {
     }
     await db.update('settings', { id: st.id }, { inspections_digest_on: today }).catch(() => null);
   }
-  return { created, confirms, reminders };
+  return { created, confirms, reminders, ...sf };
 }
 
 // ── Your answer to a message (Approve · Other date · Decline · Reply) ─────────
@@ -457,4 +591,4 @@ async function reply(db, config, i, msgId, { action, to = [], cc = [], subject, 
   return { ...i, ...patch, label };
 }
 
-module.exports = { ACTIONS, replyDraft, reply, REQ_KIND, reqSet, ALWAYS_CC, TYPES, SHORT, AQLS, STATUS, OPEN, LEAD, REF_RE, inspectAddress, newRef, timing, loadAll, openPos, needs, forPo, filesOf, reqVersions, storeFile, requestDraft, sendRequest, sendConfirmations, afterConfirm, readEmail, handleInspectionEmail, decide, poGate, runInspections, withLog, posOf, covers, usd, num, isMissing, longDay, attachmentsFor };
+module.exports = { context, ASK, readyMap, readyOf, companyFor, askDraft, askSupplier, sendToCompany, review, schedule, runSupplierFirst, ACTIONS, replyDraft, reply, REQ_KIND, reqSet, ALWAYS_CC, TYPES, SHORT, AQLS, STATUS, OPEN, LEAD, REF_RE, inspectAddress, newRef, timing, loadAll, openPos, needs, forPo, filesOf, reqVersions, storeFile, requestDraft, sendRequest, sendConfirmations, afterConfirm, readEmail, handleInspectionEmail, decide, poGate, runInspections, withLog, posOf, covers, usd, num, isMissing, longDay, attachmentsFor };

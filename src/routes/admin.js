@@ -284,6 +284,7 @@ function guard(config, fn) {
     if (staff.role === 'development' && (path === '/admin' || path === '/admin/')) return res.redirect('/admin/projects');
     if (staff.role === 'warehouse' && (path === '/admin' || path === '/admin/')) return res.redirect('/admin/wh');
     if (staff.role === 'whmanager' && (path === '/admin' || path === '/admin/')) return res.redirect('/admin/warehouse');
+    if (staff.role === 'inspector' && (path === '/admin' || path === '/admin/')) return res.redirect('/admin/inspect');
     const why = ST.deny(staff.role, req.method, path);
     if (why && staff.role === 'development' && req.method === 'GET') {
       // a friendly page in their own layout, with the way back to their work

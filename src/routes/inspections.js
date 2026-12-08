@@ -1,6 +1,8 @@
 'use strict';
 // Orders → Inspections: request, confirmations, report, Pass / Fail, invoice. Inspection companies list.
 //   GET  /admin/orders/inspections?tab=                 list (To request · Upcoming · Your decision · Failed · To pay · All)
+//   GET  /admin/orders/inspections/calendar             calendar: PO ready dates + inspections by stage (?m=YYYY-MM&supplier=&po=&company=&status=&sel=)
+//   POST /admin/orders/inspections/:id/review           approve · date · hold · split · add (supplier first)
 //   GET  /admin/orders/inspections/new?supplier=&po=    request page (or ?id= for a "to request" row)
 //   POST /admin/orders/inspections/new                  save + send the request (or save only)
 //   GET  /admin/orders/inspections/:id                  one inspection
@@ -25,8 +27,8 @@ const tagOf = (i) => { const s = IN.STATUS[i.status] || [i.status, '']; return h
 const poUrl = (sid, po) => `/admin/orders/view?supplier=${encodeURIComponent(sid)}&po=${encodeURIComponent(po)}`;
 const fileUrl = (f) => `/admin/logistics/planning/files/${f.id}`;
 const fileA = (f, label) => html`<a href="${fileUrl(f)}?inline=1" ${/pdf|image/.test(f.content_type || '') ? raw(`data-preview="${fileUrl(f)}?inline=1" data-type="${/image/.test(f.content_type || '') ? 'image' : 'doc'}" data-dl="${fileUrl(f)}"`) : raw('download')}>${label || f.name}</a>`;
-const TABS = [['todo', 'To request'], ['upcoming', 'Upcoming'], ['decision', 'Your decision'], ['failed', 'Failed'], ['pay', 'Invoices to pay'], ['all', 'All']];
-const inTab = (tab, i) => ({ todo: i.status === 'todo', upcoming: ['requested', 'scheduled', 'confirmed'].includes(i.status), decision: i.status === 'report', failed: i.status === 'failed', pay: i.invoice_amount && !i.paid_at, all: true }[tab]);
+const TABS = [['review', 'Your review'], ['todo', 'To request'], ['upcoming', 'Upcoming'], ['decision', 'Your decision'], ['failed', 'Failed'], ['pay', 'Invoices to pay'], ['all', 'All']];
+const inTab = (tab, i) => ({ review: i.status === 'review', todo: i.status === 'todo', upcoming: ['asked', 'requested', 'scheduled', 'confirmed'].includes(i.status), decision: i.status === 'report', failed: i.status === 'failed', pay: i.invoice_amount && !i.paid_at, all: true }[tab]);
 const STEPS = [['requested', 'Requested'], ['scheduled', 'Scheduled'], ['confirmed', 'Confirmed'], ['report', 'Report'], ['decided', 'Pass / Fail'], ['paid', 'Paid']];
 function stepAt(i) {
   if (i.paid_at) return 6; if (['passed', 'failed'].includes(i.status)) return i.invoice_amount ? 5 : 4;
@@ -64,7 +66,7 @@ module.exports = function inspectionRoutes(router, { db, config }) {
       body: html`<div class="cp-head"><div><h2 class="sl-title">Inspections</h2><p class="muted">Quality inspection before shipping — every new PO gets one. Request it about a month ahead; the inspector and the supplier confirm ${IN.LEAD.book_ahead > 0 ? 'a week before' : ''}; reports and invoices sent to <b>${IN.inspectAddress()}</b> are read automatically.</p></div>
         <div class="cp-acts"><a class="btn ghost" href="${BASE}/companies">Inspection companies</a><a class="btn" href="${BASE}/new">+ Inspection</a></div></div>
         ${companies.length ? '' : html`<p class="flash warn">Add your inspection companies first — <a href="${BASE}/companies">Inspection companies</a>.</p>`}
-        <nav class="cp-views" aria-label="Inspections">${TABS.map(([k, l]) => html`<a href="${`${BASE}?tab=${k}`}" class="${tab === k ? 'on' : ''}" ${tab === k ? raw('aria-current="page"') : ''}>${l} <span class="or-n">${count(k)}</span></a>`)}</nav>
+        <nav class="cp-views" aria-label="Inspections"><a href="${`${BASE}/calendar`}">📅 Calendar</a>${TABS.map(([k, l]) => html`<a href="${`${BASE}?tab=${k}`}" class="${tab === k ? 'on' : ''}" ${tab === k ? raw('aria-current="page"') : ''}>${l} <span class="or-n">${count(k)}</span></a>`)}</nav>
         <section class="card flush"><div class="table-wrap"><table class="list in-table"><thead><tr><th>Ref</th><th>PO · supplier</th><th>Type</th><th>Company</th><th>Date</th><th>Status</th><th class="r">Fee / invoice</th><th></th></tr></thead><tbody>
         ${list.map((i) => html`<tr><td><a href="${`${BASE}/${i.id}`}"><b>${i.ref}</b></a></td>
           <td>${IN.posOf(i).map((p, n) => html`${n ? ', ' : ''}<a href="${poUrl(i.supplier_id, p)}">${p}</a>`)}<div class="sub">${S[i.supplier_id]?.name || ''}</div></td>
@@ -238,10 +240,10 @@ module.exports = function inspectionRoutes(router, { db, config }) {
     const stat = (id) => { const xs = rows.filter((i) => i.company_id === id); return { n: xs.filter((i) => !['todo', 'skipped', 'cancelled'].includes(i.status)).length, pass: xs.filter((i) => i.status === 'passed').length, fail: xs.filter((i) => i.status === 'failed').length, spent: xs.reduce((a, i) => a + (Number(i.invoice_amount) || 0), 0) }; };
     res.html(page({
       title: 'Inspection companies', nav: adminNav('inspections'), req, flash: takeFlash(req, res), wide: true,
-      body: html`<p class="crumbs"><a href="${BASE}">Inspections</a></p><div class="cp-head"><div><h2 class="sl-title">Inspection companies</h2><p class="muted">Who you book inspections with. Requests go to the booking email; their replies, reports and invoices come back to ${IN.inspectAddress()}.</p></div></div>
+      body: html`<p class="crumbs"><a href="${BASE}">Inspections</a></p><div class="cp-head"><div><h2 class="sl-title">Inspection companies</h2><p class="muted">Who you book inspections with. The default company gets the supplier's date after your review. Requests go to the booking email; their replies, reports and invoices come back to ${IN.inspectAddress()}.</p></div></div>
         <section class="card"><h2 class="sec">Add a company</h2><form method="post" action="${`${BASE}/companies`}">${form()}<button class="btn">Add company</button></form></section>
         <section class="card flush"><div class="table-wrap"><table class="list"><thead><tr><th>Company</th><th>Contact</th><th>Email</th><th class="r">Price</th><th class="r">Inspections</th><th class="r">Passed / failed</th><th class="r">Invoiced</th><th></th></tr></thead><tbody>
-          ${companies.map((c) => { const s = stat(c.id); return html`<tr class="${c.active === false ? 'done' : ''}"><td><b>${c.name}</b>${c.notes ? html`<div class="sub">${c.notes}</div>` : ''}</td><td>${c.contact || '—'}${c.phone ? html`<div class="sub">${c.phone}</div>` : ''}</td><td>${c.email || '—'}${c.cc ? html`<div class="sub">cc ${c.cc}</div>` : ''}</td><td class="r">${c.man_day_usd ? IN.usd(c.man_day_usd) : '—'}</td><td class="r">${s.n || '—'}</td><td class="r">${s.pass} / ${s.fail}</td><td class="r">${s.spent ? IN.usd(s.spent) : '—'}</td>
+          ${companies.map((c) => { const s = stat(c.id); return html`<tr class="${c.active === false ? 'done' : ''}"><td><b>${c.name}</b> ${c.is_default ? html`<span class="cp-tag ok">Default</span>` : c.active !== false ? html`<form method="post" action="${`${BASE}/companies/${c.id}/default`}" class="inline"><button class="link small">Make default</button></form>` : ''}${c.notes ? html`<div class="sub">${c.notes}</div>` : ''}</td><td>${c.contact || '—'}${c.phone ? html`<div class="sub">${c.phone}</div>` : ''}</td><td>${c.email || '—'}${c.cc ? html`<div class="sub">cc ${c.cc}</div>` : ''}</td><td class="r">${c.man_day_usd ? IN.usd(c.man_day_usd) : '—'}</td><td class="r">${s.n || '—'}</td><td class="r">${s.pass} / ${s.fail}</td><td class="r">${s.spent ? IN.usd(s.spent) : '—'}</td>
             <td class="fw-acts" data-armbox><details><summary class="link small">Edit</summary><form method="post" action="${`${BASE}/companies/${c.id}`}">${form(c)}<label class="cp-chk"><input type="checkbox" name="active" value="1" ${c.active !== false ? raw('checked') : ''}> Active</label><button class="btn small">Save</button></form></details>
               ${canDel(req) ? html`<button type="button" class="bd-del" data-arm>Delete</button><button type="submit" class="bd-yes" form="${`co-del-${c.id}`}">✓ Delete</button><form id="${`co-del-${c.id}`}" method="post" action="${`${BASE}/companies/${c.id}/delete`}" class="inline"></form>` : ''}</td></tr>`; })}
         </tbody></table></div>${companies.length ? '' : html`<p class="muted or-empty">No companies yet.</p>`}</section>`,
@@ -257,12 +259,127 @@ module.exports = function inspectionRoutes(router, { db, config }) {
     try { await db.update('inspection_companies', { id: req.params.cid }, { ...coFrom(f), active: !!f.active }); flash(res, 'ok', 'Saved'); } catch (e) { flash(res, 'warn', e.message); }
     res.redirect(`${BASE}/companies`);
   }));
+  // the default company gets the supplier's date automatically after your 24 h review (a supplier can have its own)
+  router.post(`${BASE}/companies/:cid/default`, G(async (req, res) => {
+    try { const { companies } = await IN.loadAll(db);
+      for (const c of companies) if (!!c.is_default !== (c.id === req.params.cid)) await db.update('inspection_companies', { id: c.id }, { is_default: c.id === req.params.cid });
+      flash(res, 'ok', `${companies.find((c) => c.id === req.params.cid)?.name || 'Company'} is the default — reviewed dates go there`); }
+    catch (e) { flash(res, 'warn', /is_default/.test(e.message) ? 'Run supabase/inspection-calendar.sql in Supabase first' : e.message); }
+    res.redirect(`${BASE}/companies`);
+  }));
   router.post(`${BASE}/companies/:cid/delete`, G(async (req, res) => {
     if (!canDel(req)) throw new HttpError(403, 'Only an Admin can delete');
     await db.remove('inspection_companies', { id: req.params.cid }); flash(res, 'ok', 'Company deleted — its past inspections are kept'); res.redirect(`${BASE}/companies`);
   }));
 
   // ── One inspection ──────────────────────────────────────────────────────
+  // ── Calendar: PO ready dates + the inspection of each, by stage; filters; the side panel for one inspection ──
+  const CLS = { todo: 'ask', asked: 'ask', review: 'rev', requested: 'sup', scheduled: 'conf', confirmed: 'conf', report: 'rep', passed: 'pass', failed: 'fail' };
+  const dayOf = (i) => i.inspection_date || (['review', 'requested'].includes(i.status) ? i.supplier_date : null) || (i.status === 'asked' ? String(i.asked_at || '').slice(0, 10) || null : null);
+  const evLabel = (i, sup, co, rm) => {
+    const n = IN.posOf(i).length; const pos = `PO ${IN.posOf(i)[0]}${n > 1 ? ` +${n - 1}` : ''}`;
+    if (i.status === 'todo') return ['Ask the supplier', `${pos} · ${sup}`];
+    if (i.status === 'asked') return ['Supplier asked', `${pos} · ${sup}`];
+    if (i.status === 'review') return [`★ Supplier's date · review`, `${i.ref} · ${pos} · ${sup}`];
+    if (i.status === 'requested') return [`Supplier's date ${PL.short(i.supplier_date || i.inspection_date)}`, `${i.ref} · ${pos} · sent to ${co || 'company'}`];
+    if (i.status === 'report') return [`${i.ref} · report in`, `${pos} · your decision`];
+    if (i.status === 'passed') return [`✓ ${i.ref} · passed`, `${pos} · ${co || ''}`];
+    if (i.status === 'failed') return [`✗ ${i.ref} · failed`, `${pos} · ${co || ''}`];
+    return [`${i.ref} · ${IN.SHORT[i.type] || 'PSI'}`, `${pos} · ${co || ''}${i.status === 'confirmed' ? ' · ✓ confirmed' : ' · scheduled'}`];
+  };
+  router.get(`${BASE}/calendar`, G(async (req, res) => {
+    const { rows, companies, missing } = await IN.loadAll(db); if (missing) return noSql(req, res, 'Inspections');
+    const S = await sups(); const co = Object.fromEntries(companies.map((c) => [c.id, c])); const rm = await IN.readyMap(db); const today = PL.today();
+    const q = req.query || {}; const m = /^\d{4}-\d{2}$/.test(q.m || '') ? q.m : today.slice(0, 7);
+    const f = { supplier: String(q.supplier || ''), po: String(q.po || ''), company: String(q.company || ''), status: q.status === 'all' ? 'all' : 'open' };
+    const qs = (o = {}) => { const x = { m, ...f, ...o }; const p = Object.entries(x).filter(([k, v]) => v && !(k === 'status' && v === 'open')).map(([k, v]) => `${k}=${encodeURIComponent(v)}`); return `${BASE}/calendar${p.length ? `?${p.join('&')}` : ''}`; };
+    const okI = (i) => i.status !== 'cancelled' && i.status !== 'skipped' && (f.status === 'all' || IN.OPEN.includes(i.status) || (i.inspection_date && i.inspection_date >= PL.addDays(today, -45)))
+      && (!f.supplier || i.supplier_id === f.supplier) && (!f.company || i.company_id === f.company) && (!f.po || IN.posOf(i).some((p) => PL.normPo(p) === PL.normPo(f.po)));
+    const list = rows.filter(okI);
+    const pos = Object.values(rm).filter((p) => (!f.supplier || p.supplier_id === f.supplier) && (!f.po || PL.normPo(p.po) === PL.normPo(f.po)) && !f.company);
+    // month grid, Monday first
+    const first = `${m}-01`; const dow = (new Date(`${first}T12:00:00Z`).getUTCDay() + 6) % 7; const start = PL.addDays(first, -dow);
+    const nextM = PL.addDays(`${m}-28`, 7).slice(0, 7); const prevM = PL.addDays(first, -1).slice(0, 7);
+    const days = []; for (let d = start; days.length < 42 && (days.length < 35 || d.slice(0, 7) === m); d = PL.addDays(d, 1)) days.push(d);
+    while (days.length % 7) days.push(PL.addDays(days[days.length - 1], 1));
+    const ev = {}; const add = (d, x) => { if (d) (ev[d] = ev[d] || []).push(x); };
+    for (const p of pos) if (p.ready) add(String(p.ready).slice(0, 10), { k: 'ready', t: `PO ${p.po} ready`, s: S[p.supplier_id]?.name || '' , href: poUrl(p.supplier_id, p.po) });
+    for (const i of list) {
+      let d = dayOf(i); const [t, sub] = evLabel(i, S[i.supplier_id]?.name || '', co[i.company_id]?.name, rm);
+      if (!d && i.status === 'todo') { const r = IN.readyOf(i, rm); if (r) d = PL.addDays(r, -IN.ASK.before_ready); }
+      if (d) add(d < today && i.status === 'todo' ? today : d, { k: CLS[i.status] || 'conf', t, s: sub, href: qs({ sel: i.id }), n: IN.posOf(i).length, on: q.sel === i.id });
+    }
+    const sel = q.sel ? rows.find((i) => i.id === q.sel) : null;
+    const rev = rows.filter((i) => i.status === 'review'); const asked = rows.filter((i) => i.status === 'asked');
+    const nextAsk = rows.filter((i) => i.status === 'todo' && IN.readyOf(i, rm)).map((i) => ({ i, ready: IN.readyOf(i, rm) })).filter((x) => x.ready <= PL.addDays(today, 45)).sort((a, b) => a.ready.localeCompare(b.ready));
+    const joinedWith = (x) => nextAsk.filter((y) => y.i.id !== x.i.id && y.i.supplier_id === x.i.supplier_id && y.ready >= x.ready && y.ready <= PL.addDays(x.ready, IN.ASK.join_days));
+    const shownAsk = []; const seen = new Set();
+    for (const x of nextAsk) { if (seen.has(x.i.id)) continue; const j = joinedWith(x); j.forEach((y) => seen.add(y.i.id)); shownAsk.push({ ...x, j }); }
+    const inMonth = list.filter((i) => (dayOf(i) || '').startsWith(m)).length; const readyN = pos.filter((p) => String(p.ready || '').startsWith(m)).length;
+    const supOpts = [['', 'All suppliers'], ...[...new Set([...rows.map((i) => i.supplier_id), ...Object.values(rm).map((p) => p.supplier_id)])].filter((id) => S[id]).sort((a, b) => S[a].name.localeCompare(S[b].name)).map((id) => [id, S[id].name])];
+    const poOpts = [['', 'All orders'], ...Object.values(rm).filter((p) => !f.supplier || p.supplier_id === f.supplier).map((p) => [p.po, `PO ${p.po}${S[p.supplier_id] ? ` · ${S[p.supplier_id].name}` : ''}`])];
+    const left = (iso) => { const h = Math.max(0, Math.round((Date.parse(iso) - Date.now()) / 3600e3)); return h >= 1 ? `${h} h` : 'less than an hour'; };
+    const panel = sel ? await calPanel(sel, { S, co, rm, companies, qs, left }) : '';
+    res.html(page({
+      title: 'Inspection calendar', nav: adminNav('inspections'), flash: takeFlash(req, res), wide: true, req,
+      body: html`<div class="cp-head"><div><h2 class="sl-title">Inspections</h2><p class="muted">The supplier picks the earliest date ${IN.ASK.before_ready} days before the goods are ready, you review it, then the inspection company schedules the day.</p></div>
+        <div class="cp-acts"><a class="btn ghost" href="${BASE}/companies">Inspection companies</a><a class="btn" href="${BASE}/new">+ Inspection</a></div></div>
+        <nav class="cp-views" aria-label="Inspections"><a href="${`${BASE}/calendar`}" class="on" aria-current="page">📅 Calendar</a>${TABS.map(([k, l]) => html`<a href="${`${BASE}?tab=${k}`}">${l} <span class="or-n">${rows.filter((i) => inTab(k, i)).length}</span></a>`)}</nav>
+        <div class="ic-flow"><div><span>ready − ${IN.ASK.before_ready} days</span><b>1 · Ask the supplier</b>earliest date all goods are finished &amp; packed — POs ready within ${IN.ASK.join_days} days together</div><div><span>supplier replies</span><b>2 · Supplier's date ★</b>in the calendar, you get a notice</div><div><span>you · ${IN.ASK.review_hours} h</span><b>3 · Your review</b>approve, change the date, hold, split or join POs</div><div><span>no action → automatic</span><b>4 · To the inspection company</b>with the supplier's date</div><div><span>company replies / their login</span><b>5 · Inspection day</b>scheduled in the calendar</div></div>
+        <form method="get" action="${`${BASE}/calendar`}" class="ic-bar"><input type="hidden" name="m" value="${m}">
+          <label>Supplier ${ddSel('supplier', f.supplier, supOpts)}</label><label>PO ${ddSel('po', f.po, poOpts)}</label>
+          <label>Company ${ddSel('company', f.company, [['', 'All companies'], ...companies.map((c) => [c.id, c.name])])}</label><label>Status ${ddSel('status', f.status, [['open', 'Open'], ['all', 'All']])}</label>
+          <button class="btn ghost small">Show</button>${f.supplier || f.po || f.company || f.status === 'all' ? html`<a class="small" href="${`${BASE}/calendar?m=${m}`}">Clear</a>` : ''}</form>
+        <div class="ic-lay"><div>
+          <div class="ic-hd"><div class="ic-nav"><a href="${qs({ m: prevM })}" aria-label="Previous month">‹</a><a href="${qs({ m: today.slice(0, 7) })}">Today</a><a href="${qs({ m: nextM })}" aria-label="Next month">›</a></div>
+            <h2>${new Date(`${first}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</h2><span class="sub">${inMonth} inspection${inMonth === 1 ? '' : 's'} · ${readyN} ready date${readyN === 1 ? '' : 's'}</span></div>
+          <div class="ic-cal" role="grid"><div class="ic-dow">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => html`<span>${x}</span>`)}</div>
+            <div class="ic-grid">${days.map((d) => html`<div class="${`ic-c ${d.slice(0, 7) !== m ? 'out' : ''} ${d === today ? 'today' : ''}`}"><div class="ic-n"><b>${Number(d.slice(8))}</b></div>
+              ${(ev[d] || []).slice(0, 4).map((e) => html`<a class="${`ic-ev ${e.k} ${e.on ? 'on' : ''}`}" href="${e.href}"><b>${e.t}</b><small>${e.s}</small></a>`)}${(ev[d] || []).length > 4 ? html`<span class="ic-more">+${ev[d].length - 4} more</span>` : ''}</div>`)}</div></div>
+          <div class="ic-leg"><span><i class="ready"></i>PO ready</span><span><i class="ask"></i>Ask / supplier asked</span><span><i class="rev"></i>Your review</span><span><i class="sup"></i>Supplier's date — with the company</span><span><i class="conf"></i>Inspection day</span><span><i class="rep"></i>Report in</span><span><i class="pass"></i>Passed</span><span><i class="fail"></i>Failed</span></div></div>
+        <aside class="ic-side">
+          <div class="card"><h3>Your review ${rev.length ? html`<span class="cp-tag warn">${rev.length}</span>` : ''}</h3>${rev.length ? rev.map((i) => html`<a class="ic-li" href="${qs({ sel: i.id })}"><span><b>${i.ref} · ${S[i.supplier_id]?.name || ''}${IN.posOf(i).length > 1 ? ` · ${IN.posOf(i).length} POs` : ''}</b><span class="sub">supplier's date ${PL.short(i.supplier_date)} · ${i.hold ? 'on hold' : `goes to the company in ${left(i.review_until)}`}</span></span></a>`) : html`<p class="sub">Nothing to review.</p>`}</div>
+          <div class="card"><h3>Waiting for the supplier</h3>${asked.length ? asked.map((i) => html`<a class="ic-li" href="${qs({ sel: i.id })}"><span><b>PO ${IN.posOf(i).join(', ')} · ${S[i.supplier_id]?.name || ''}</b><span class="sub">asked ${PL.short(String(i.asked_at || '').slice(0, 10))}${i.asked_reminded_at ? ` · reminder ${PL.short(String(i.asked_reminded_at).slice(0, 10))}` : ''}</span></span></a>`) : html`<p class="sub">No open questions.</p>`}</div>
+          <div class="card"><h3>Next to ask</h3>${shownAsk.length ? shownAsk.slice(0, 8).map((x) => html`<a class="ic-li" href="${qs({ sel: x.i.id })}"><span><b>${PL.short(PL.addDays(x.ready, -IN.ASK.before_ready) < today ? today : PL.addDays(x.ready, -IN.ASK.before_ready))} · PO ${[...IN.posOf(x.i), ...x.j.flatMap((y) => IN.posOf(y.i))].join(' + ')} · ${S[x.i.supplier_id]?.name || ''}</b><span class="sub">ready ${[x.ready, ...x.j.map((y) => y.ready)].map((d) => PL.short(d)).join(' and ')}${x.j.length ? ' → one inspection' : ''}</span></span>${x.j.length ? html`<span class="cp-tag done">joined</span>` : ''}</a>`) : html`<p class="sub">Nothing in the next weeks.</p>`}</div>
+        </aside></div>${panel}`,
+    }));
+  }));
+  async function calPanel(i, { S, co, rm, companies, qs, left }) {
+    const sup = S[i.supplier_id] || {}; const c = co[i.company_id] || IN.companyFor(i, companies, sup); const close = qs({ sel: '' });
+    const pos = IN.posOf(i).map((p) => ({ p, x: rm[`${i.supplier_id}|${PL.normPo(p)}`] }));
+    const others = Object.values(rm).filter((p) => p.supplier_id === i.supplier_id && !IN.posOf(i).some((x) => PL.normPo(x) === PL.normPo(p.po)));
+    const reviewable = ['todo', 'asked', 'review'].includes(i.status); const ready = IN.readyOf(i, rm);
+    const st = (cls, t, sub) => html`<li class="${cls}"><i></i><div><b>${t}</b>${sub ? html`<div class="sub">${sub}</div>` : ''}</div></li>`;
+    const msgs = (i.messages || []).slice(-8);
+    return html`<a class="ic-dim" href="${close}" aria-label="Close"></a><aside class="ic-dr" aria-label="${`Inspection ${i.ref}`}">
+      <div class="ic-drh"><div>${tagOf(i)}${i.hold ? html` <span class="cp-tag done">On hold</span>` : ''}<h2>${i.ref} · ${IN.SHORT[i.type] || 'PSI'} · ${sup.name || ''}</h2><div class="sub">${[IN.posOf(i).length > 1 ? `one inspection for ${IN.posOf(i).length} POs` : `PO ${IN.posOf(i)[0]}`, c?.name, i.aql || 'AQL II 2.5/4.0'].filter(Boolean).join(' · ')}</div></div><a class="ic-x" href="${close}" aria-label="Close">×</a></div>
+      <div class="ic-pos ${pos.length > 1 ? 'many' : ''}">${pos.length > 1 ? html`<b>Joined: ${pos.length} POs ready within ${IN.ASK.join_days} days</b>` : ''}
+        ${pos.map(({ p, x }) => html`<div><a href="${poUrl(i.supplier_id, p)}">PO ${p}</a> · ${x?.ready ? `ready ${PL.short(String(x.ready).slice(0, 10))}` : 'ready tbc'}${x?.qty ? ` · ${x.qty.toLocaleString('en-US')} pcs` : ''}
+          ${reviewable && pos.length > 1 ? html`<form method="post" action="${`${BASE}/${i.id}/review`}" class="inline"><input type="hidden" name="action" value="split"><input type="hidden" name="po" value="${p}"><input type="hidden" name="back" value="${qs({ sel: i.id })}"><button class="linkbtn">Split</button></form>` : ''}</div>`)}
+        ${reviewable && others.length ? html`<form method="post" action="${`${BASE}/${i.id}/review`}" class="ic-addpo"><input type="hidden" name="action" value="add"><input type="hidden" name="back" value="${qs({ sel: i.id })}">${ddSel('po', '', [['', 'Add a PO…'], ...others.map((x) => [x.po, `PO ${x.po}${x.ready ? ` · ready ${PL.short(String(x.ready).slice(0, 10))}` : ''}`])])}<button class="btn ghost small">Add</button></form>` : ''}</div>
+      <h3>Dates</h3><ol class="ic-tl">
+        ${st('grey', ready ? `${PL.short(ready)} · goods ready` : 'Ready date tbc', 'from the PO')}
+        ${st(i.asked_at ? 'grey' : 'off', i.asked_at ? `${PL.short(String(i.asked_at).slice(0, 10))} · supplier asked` : `Ask the supplier${ready ? ` ${PL.short(PL.addDays(ready, -IN.ASK.before_ready))}` : ''}`, i.asked_at ? `${IN.ASK.before_ready} days before the ready date${i.asked_reminded_at ? ` · reminder ${PL.short(String(i.asked_reminded_at).slice(0, 10))}` : ''}` : 'automatic')}
+        ${st(i.supplier_date ? 'sup' : 'off', i.supplier_date ? `${PL.short(i.supplier_date)} · supplier's earliest date ★` : "Supplier's date", i.supplier_date ? '' : 'waiting for the answer')}
+        ${st(i.status === 'review' ? 'rev' : ['requested', 'scheduled', 'confirmed', 'report', 'passed', 'failed'].includes(i.status) ? 'grey' : 'off', 'Your review', i.status === 'review' ? (i.hold ? 'on hold — not sent automatically' : `goes to ${c?.name || 'the company'} automatically in ${left(i.review_until)}`) : '')}
+        ${st(i.request_sent_at ? 'grey' : 'off', `To ${c?.name || 'the inspection company'}`, i.request_sent_at ? `sent ${PL.short(String(i.request_sent_at).slice(0, 10))}` : '')}
+        ${st(i.inspection_date ? 'conf' : 'off', i.inspection_date ? `${PL.short(i.inspection_date)} · inspection day` : 'Inspection day', i.inspection_date ? (i.status === 'confirmed' ? 'confirmed by both' : '') : `${c?.name || 'the company'} schedules it`)}</ol>
+      ${reviewable ? html`<div class="ic-acts">
+        ${i.status === 'review' && !i.hold ? html`<p class="ic-cd">⏱ Goes to ${c?.name || 'the inspection company'} automatically in <b>${left(i.review_until)}</b>${i.supplier_date ? ` with ${PL.short(i.supplier_date)}` : ''}.</p>` : ''}
+        <form method="post" action="${`${BASE}/${i.id}/review`}" class="inline" data-confirm="${`Send the inspection request to ${c?.name || 'the inspection company'} now${i.supplier_date ? ` with ${PL.short(i.supplier_date)}` : ''}?`}"><input type="hidden" name="action" value="approve"><input type="hidden" name="back" value="${qs({ sel: i.id })}"><button class="btn">✓ Approve — send to ${c?.name || 'the company'} now</button></form>
+        <form method="post" action="${`${BASE}/${i.id}/review`}" class="ic-date"><input type="hidden" name="action" value="date"><input type="hidden" name="back" value="${qs({ sel: i.id })}"><input type="date" name="date" value="${i.supplier_date || ''}" required aria-label="Date"><button class="btn ghost small">${i.supplier_date ? 'Change the date' : 'Set the date'}</button>${i.status === 'review' ? html`<button class="btn ghost small" form="${`ic-hold-${i.id}`}">${i.hold ? 'Release — send automatically' : 'Hold'}</button>` : ''}</form>
+        ${i.status === 'review' ? html`<form id="${`ic-hold-${i.id}`}" hidden method="post" action="${`${BASE}/${i.id}/review`}" class="inline"><input type="hidden" name="action" value="hold"><input type="hidden" name="back" value="${qs({ sel: i.id })}"></form>` : ''}</div>` : ''}
+      <h3>Emails</h3>${msgs.length ? html`<div class="ic-ml">${msgs.map((x) => html`<div><span>${x.dir === 'out' ? '↗' : '↙'}</span><span><b>${x.dir === 'out' ? `To ${String(x.to || '').split(',')[0]}` : `${x.role === 'supplier' ? sup.name || 'Supplier' : c?.name || 'Company'}`}:</b> ${String(x.subject || '').replace(IN.REF_RE, '').replace(/\[\s*\]/g, '').trim()}${x.ai?.summary ? html`<br><span class="sub">AI: ${x.ai.summary}</span>` : ''}</span><span class="sub">${PL.short(String(x.at).slice(0, 10))}</span></div>`)}</div>` : html`<p class="sub">No emails yet.</p>`}
+      <p><a class="btn ghost" href="${`${BASE}/${i.id}`}">Open the inspection →</a></p></aside>`;
+  }
+  router.post(`${BASE}/:id/review`, G(async (req, res) => {
+    const i = await get(req.params.id); const { fields: f } = await parseForm(req);
+    try { const r = await IN.review(db, config, i, String(f.action || ''), { date: f.date, po: f.po, by: by(req) });
+      flash(res, 'ok', { approve: `Sent to the inspection company`, date: 'Date saved', hold: i.hold ? 'Released — goes automatically' : 'On hold — not sent automatically', split: `PO ${f.po} split off → ${r.ref}`, add: `PO ${f.po} added` }[f.action] || 'Saved'); }
+    catch (e) { flash(res, 'warn', e.message); }
+    back(res, f, `${BASE}/calendar?sel=${i.id}`);
+  }));
+
   router.get(`${BASE}/:id`, G(async (req, res) => {
     const i = await get(req.params.id);
     const sup = await db.get('suppliers', i.supplier_id).catch(() => null) || {};

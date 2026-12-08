@@ -36,9 +36,12 @@ module.exports = function staffRoutes(router, { db, config }) {
       : `Email is not set up here. Send this link to the user yourself (valid ${INVITE_DAYS} days): ${link}`);
 
   // ── Users (Admin only; enforced by the permission check in guard)
+  const coList = () => db.list('inspection_companies', { order: 'name.asc' }).catch(() => []);
+  /** Inspection company for the "Inspection company" role (shown only when that role is chosen). */
+  const coSel = (v, cos) => (cos.length ? html`<label data-us-co><span class="lbl">Inspection company <i class="sub">for the Inspection company role</i></span>${require('./logistics-costs').ddSel('inspection_company', v, [['', '—'], ...cos.map((c) => [c.id, c.name])])}</label>` : '');
   const rolePill = (r) => html`<span class="role-pill r-${r}">${ST.ROLES[r] || r}</span>`;
   router.get('/admin/users', G(async (req, res) => {
-    const users = await all();
+    const users = await all(); const cos = await coList();
     res.html(page({
       title: 'Users', nav: adminNav(''), flash: takeFlash(req, res), wide: true,
       body: html`<div class="head-row"><div><h1>Users &amp; roles</h1><p class="muted">Everyone who can sign in to the admin. The owner password (set in Railway) always works as a backup.</p></div></div>
@@ -54,6 +57,7 @@ module.exports = function staffRoutes(router, { db, config }) {
           <label><span class="lbl">Full name</span><input name="name" required></label>
           <label><span class="lbl">Username</span><input name="username" required autocapitalize="off" pattern="[A-Za-z0-9._\\-]{3,30}" title="3-30 letters, numbers, . _ -"></label>
           <label><span class="lbl">Role</span>${require('./logistics-costs').ddSel('role', 'manager', Object.entries(ST.ROLES))}</label>
+          ${coSel('', cos)}
           <label data-us-email><span class="lbl">Email <i class="sub" data-us-opt hidden>optional for Warehouse</i></span><input type="email" name="email" required data-us-noemail="${NO_EMAIL_ROLES.join(',')}"></label>
           <div class="span2 us-pw"><label><span class="lbl">Temporary password <i class="sub" data-us-pwnote>optional — leave empty to email an invitation link</i></span><span class="us-pwrow"><input type="text" name="password" autocomplete="off" spellcheck="false" placeholder="At least 10 characters"><button type="button" class="btn ghost small" data-us-gen>Generate</button></span></label>
             <small class="muted">The user must change it at first login. Without an email, only an Admin can reset it — write it down for them.</small></div>
@@ -64,6 +68,7 @@ module.exports = function staffRoutes(router, { db, config }) {
         <li>${rolePill('director')} everything except users, settings and deleting; can read the audit log</li>
         <li>${rolePill('manager')} day-to-day work; pricing and logistics are view-only; no deleting (archive instead)</li>
         <li>${rolePill('whmanager')} the Warehouse page (every shipment heading to the warehouse, delivery plans, LFD), Receiving, and each shipment's dates, cargo and documents without prices; adds documents, can't delete them</li>
+        <li>${rolePill('inspector')} one inspection company: its inspections only — dates, factory, POs, items and quantities, requirement files; schedules the day and uploads the report and invoice. No prices, customers or other companies</li>
         <li>${rolePill('warehouse')} Receiving only, on a phone or tablet: deliveries, arrival photos, pallet counts, submit the count. Can't see or change orders, prices or payments. Can sign in without an email; signed out after 12 hours</li></ul>
       </section>`,
     }));
@@ -85,7 +90,8 @@ module.exports = function staffRoutes(router, { db, config }) {
     if (noEmail && !temp) return back('error', 'Without an email, set a temporary password (use Generate)');
     if (users.some((u) => u.username === username || (email && String(u.email || '').toLowerCase() === email))) return back('error', 'That username or email is already used');
     if (temp) { const bad = A.passwordProblem(temp); if (bad) return back('error', String(bad).replace(/⟪(.*?)⟫⟦.*?⟧/, '$1')); }
-    const row = { name, username, email: email || null, role, status: temp ? 'active' : 'invited', must_change: !!temp, password_hash: temp ? await A.hashPassword(temp) : null, created_by: req.staff.name };
+    if (role === 'inspector' && !fields.inspection_company) return back('error', 'Choose the inspection company for this account');
+    const row = { ...(role === 'inspector' ? { inspection_company_id: String(fields.inspection_company) } : {}), name, username, email: email || null, role, status: temp ? 'active' : 'invited', must_change: !!temp, password_hash: temp ? await A.hashPassword(temp) : null, created_by: req.staff.name };
     const u = await db.insert('staff_users', row);
     await ST.audit(config, 'Added user', `${username} (${ST.ROLES[role]})`);
     if (temp) return back('ok', `${name} added. Sign-in: username ${username} with the temporary password you set — they choose their own at first login.${noEmail ? ' No email on this account: reset it from their page if it is forgotten.' : ''}`);
@@ -96,6 +102,7 @@ module.exports = function staffRoutes(router, { db, config }) {
   router.get('/admin/users/:id', G(async (req, res) => {
     const u = await db.get('staff_users', req.params.id);
     if (!u) throw new HttpError(404, 'User not found');
+    const cos = await coList();
     res.html(page({
       title: u.name, nav: adminNav(''), flash: takeFlash(req, res), wide: true,
       body: html`<p><a href="/admin/users">← Users</a></p><h1>${u.name} ${rolePill(u.role)}</h1>
@@ -105,6 +112,7 @@ module.exports = function staffRoutes(router, { db, config }) {
           <label><span class="lbl">Username</span><input name="username" value="${u.username}" required autocapitalize="off"></label>
           <label><span class="lbl">Email${NO_EMAIL_ROLES.includes(u.role) ? html` <i class="sub">optional for Warehouse</i>` : ''}</span><input type="email" name="email" value="${u.email || ''}" ${NO_EMAIL_ROLES.includes(u.role) ? '' : raw('required')}></label>
           <label><span class="lbl">Role</span><select name="role">${roleOptions(u.role)}</select></label>
+          ${coSel(u.inspection_company_id || '', cos)}
           <div class="span2"><button class="btn small">Save</button></div></form></section>
       <section class="card"><h2>Access</h2>
         <p class="muted">Status: <b>${u.status === 'active' ? 'Active' : u.status === 'invited' ? 'Invited (has not set a password yet)' : 'Deactivated'}</b>${u.last_login ? ` · last login ${fmt.date(u.last_login)}` : ''}</p>
@@ -132,7 +140,8 @@ module.exports = function staffRoutes(router, { db, config }) {
     if (users.some((x) => x.id !== u.id && (x.username === username || (email && String(x.email || '').toLowerCase() === email)))) return back('error', 'That username or email is already used');
     if (u.role === 'admin' && role !== 'admin' && u.status === 'active' && activeAdmins(users).length < 2) return back('error', 'This is the last active Admin. Make someone else an Admin first.');
     const roleChanged = role !== u.role;
-    await db.update('staff_users', { id: u.id }, { name, username, email: email || null, role, session_version: roleChanged ? (u.session_version || 1) + 1 : u.session_version });
+    if (role === 'inspector' && !fields.inspection_company) return back('error', 'Choose the inspection company for this account');
+    await db.update('staff_users', { id: u.id }, { ...(role === 'inspector' || u.inspection_company_id ? { inspection_company_id: role === 'inspector' ? String(fields.inspection_company) : null } : {}), name, username, email: email || null, role, session_version: roleChanged ? (u.session_version || 1) + 1 : u.session_version });
     await ST.audit(config, roleChanged ? 'Changed role' : 'Edited user', `${username}${roleChanged ? `: ${ST.ROLES[u.role]} → ${ST.ROLES[role]}` : ''}`);
     return back('ok', 'Saved');
   }));

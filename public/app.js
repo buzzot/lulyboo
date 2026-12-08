@@ -3541,6 +3541,15 @@
   form.addEventListener('change', sync); em.addEventListener('input', sync); sync();
 })();
 
+// Users: the inspection company field only for the "Inspection company" role (add and edit forms)
+(function () {
+  document.querySelectorAll('[data-us-co]').forEach(function (co) {
+    var form = co.closest('form'); if (!form) return;
+    function sync() { var r = form.querySelector('input[name=role], select[name=role]'); co.hidden = !r || r.value !== 'inspector'; }
+    form.addEventListener('change', sync); sync();
+  });
+})();
+
 // Receiving: add arrival photos after unloading started — tap (camera / choose), drop, or paste onto the "+" tile; uploads at once
 (function () {
   var last = null;

@@ -7374,3 +7374,100 @@ test('shipping: scan a BOL — AI reads POs + handwritten pallets, check screen,
   r = await send('/admin/whs/bol', {}, { bol: 'b.jpg' }, owner); const sid2 = r.location.split('/').pop();
   r = await send(`/admin/whs/bol/${sid2}`, { load_no: 'L2', ln_po: '385509377', ln_ctns: '10', ln_plt: '1', ln_lb: '' }, {}, owner); assert.equal(r.location, '/admin/outbound/truck/L2'); assert.equal(get(X).load_no, 'L2'); assert.equal(get(X).plan_plt ?? null, null, 'the plan is never changed by a BOL'); assert.equal(get(X).bol_plan.plt, 1);
 });
+
+test('Inspection calendar: supplier asked 14 days before ready (POs within 7 days joined) → supplier date → review → company after 24 h → inspector schedules; inspector sees inspection info only', async (t) => {
+  const IN = require('../src/inspections');
+  const PL = require('../src/planning');
+  const db = seedDb();
+  const { server, base } = await startServer(db);
+  process.env.RESEND_API_KEY = 're_test'; process.env.ANTHROPIC_API_KEY = 'sk-test';
+  const realFetch = global.fetch; const sent = []; let ai = {};
+  global.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('api.resend.com')) { sent.push(JSON.parse(opts.body)); return new Response(JSON.stringify({ id: `em_${sent.length}` }), { status: 200 }); }
+    if (u.includes('api.anthropic.com')) return new Response(JSON.stringify({ model: 'm', content: [{ type: 'tool_use', name: 'read_inspection_email', input: ai }] }), { status: 200 });
+    if (u.includes('api.telegram.org')) return new Response('{"ok":true}', { status: 200 });
+    return realFetch(url, opts);
+  };
+  t.after(() => { global.fetch = realFetch; delete process.env.RESEND_API_KEY; delete process.env.ANTHROPIC_API_KEY; server.close(); });
+  const ck = (r) => r.cookies.map((c) => c.split(';')[0]).join('; ');
+  const cookie = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const config = { publicUrl: 'http://t' };
+  const today = PL.today(); const D = (n) => PL.addDays(today, n);
+  const k = await db.insert('suppliers', { name: 'Shenzhen Kean', email: 'sales@kean.cn', address: 'Bao An, Shenzhen', contact_name: 'Vivi', phone: '+86 138' });
+  await db.insert('plan_orders', { supplier_id: k.id, po: '900030', product: 'Toothbrush', qty: 5000, units_per_carton: 100, ready_date: D(10), port: 'CNYTN', unit_price: 1.25 });
+  await db.insert('plan_orders', { supplier_id: k.id, po: '900031', product: 'Rattle', qty: 2000, ready_date: D(14), port: 'CNYTN' });
+  await db.insert('plan_orders', { supplier_id: k.id, po: '900032', product: 'Bib', qty: 800, ready_date: D(40), port: 'CNYTN' });
+  const other = await db.insert('inspection_companies', { name: 'SGS', email: 'book@sgs.com', active: true });
+  const co = await db.insert('inspection_companies', { name: 'QIMA', email: 'booking@qima.com', active: true });
+  await req(base, 'POST', `/admin/orders/inspections/companies/${co.id}/default`, { cookie });
+  assert.equal(db.tables.inspection_companies.find((c) => c.id === co.id).is_default, true);
+
+  // 1. hourly run: one "to request" row per PO, then the two POs ready within 7 days → one inspection, one email to the supplier
+  const r1 = await IN.runInspections({ db, config });
+  assert.equal(r1.created, 3); assert.equal(r1.asked, 1);
+  const open = db.tables.inspections.filter((i) => i.status !== 'cancelled');
+  const i0 = open.find((i) => i.status === 'asked');
+  assert.deepEqual(i0.pos.slice().sort(), ['900030', '900031']);
+  assert.equal(open.find((i) => i.pos.includes('900032')).status, 'todo');
+  assert.equal(open.filter((i) => i.pos.includes('900031')).length, 1, 'joined, not duplicated');
+  const ask = sent.at(-1); assert.deepEqual(ask.to, ['sales@kean.cn']); assert.match(ask.subject, /Inspection date — PO 900030, 900031/); assert.match(ask.html, /finished/);
+  assert.equal((await IN.runInspections({ db, config })).asked || 0, 0, 'asked once');
+
+  // 2. office calendar: ready dates, the question to the supplier, filters, side panel
+  const cal = (await req(base, 'GET', `/admin/orders/inspections/calendar?sel=${i0.id}`, { cookie })).text;
+  assert.match(cal, /PO 900030 ready/); assert.match(cal, /Waiting for the supplier/); assert.match(cal, /Joined: 2 POs/); assert.match(cal, /Next to ask/);
+  assert.equal((await req(base, 'GET', `/admin/orders/inspections/calendar?supplier=${k.id}&po=900032&status=all`, { cookie })).status, 200);
+  assert.match((await req(base, 'GET', '/admin/orders/inspections', { cookie })).text, /📅 Calendar/);
+
+  // 3. the supplier answers with a date → review, auto-send in 24 h
+  ai = { sender_role: 'supplier', booked_date: D(12), summary: 'Ready on that day' };
+  await IN.handleInspectionEmail({ db, config, from: 'Vivi <sales@kean.cn>', subject: `Re: ${ask.subject}`, text: 'All packed by then' });
+  let i = db.tables.inspections.find((x) => x.id === i0.id);
+  assert.equal(i.status, 'review'); assert.equal(i.supplier_date, D(12)); assert.ok(Date.parse(i.review_until) > Date.now() + 23 * 3600e3);
+  assert.match((await req(base, 'GET', `/admin/orders/inspections/calendar?sel=${i.id}`, { cookie })).text, /★ Supplier&#39;s date|★ Supplier's date/);
+
+  // review actions: hold stops the automatic send; split one PO off and add it back
+  await req(base, 'POST', `/admin/orders/inspections/${i.id}/review`, { cookie, form: { action: 'hold' } });
+  await db.update('inspections', { id: i.id }, { review_until: new Date(Date.now() - 1000).toISOString() });
+  const n0 = sent.length; await IN.runInspections({ db, config });
+  assert.equal(db.tables.inspections.find((x) => x.id === i.id).status, 'review', 'on hold: not sent'); assert.equal(sent.filter((m) => m.to.includes('booking@qima.com')).length, 0);
+  await req(base, 'POST', `/admin/orders/inspections/${i.id}/review`, { cookie, form: { action: 'split', po: '900031' } });
+  assert.deepEqual(db.tables.inspections.find((x) => x.id === i.id).pos, ['900030']);
+  const sp = db.tables.inspections.find((x) => x.id !== i.id && x.pos.includes('900031') && x.status !== 'cancelled');
+  assert.ok(sp);
+  await db.remove('inspections', { id: sp.id }); await db.insert('inspections', { ...sp, id: undefined, status: 'todo', pos: ['900031'] });
+  await req(base, 'POST', `/admin/orders/inspections/${i.id}/review`, { cookie, form: { action: 'add', po: '900031' } });
+  assert.deepEqual(db.tables.inspections.find((x) => x.id === i.id).pos.slice().sort(), ['900030', '900031']);
+  await req(base, 'POST', `/admin/orders/inspections/${i.id}/review`, { cookie, form: { action: 'hold' } });   // release
+  await db.update('inspections', { id: i.id }, { review_until: new Date(Date.now() - 1000).toISOString() });
+
+  // 4. no review in 24 h → the default company gets the supplier's date
+  await IN.runInspections({ db, config });
+  i = db.tables.inspections.find((x) => x.id === i0.id);
+  assert.equal(i.status, 'requested'); assert.equal(i.company_id, co.id);
+  const toCo = sent.filter((m) => m.to.includes('booking@qima.com')).at(-1); assert.ok(toCo); assert.match(toCo.html, /factory ready/);
+  assert.equal(sent.filter((m) => m.to.includes('book@sgs.com')).length, 0);
+
+  // 5. inspector account for QIMA: sees its inspection, schedules the day; nothing else of the business
+  await req(base, 'POST', '/admin/users', { cookie, form: { name: 'Ann QIMA', username: 'annq', email: 'ann@qima.com', role: 'inspector', inspection_company: co.id, password: 'temp-pass-1234' } });
+  assert.equal(db.tables.staff_users.find((u) => u.username === 'annq').inspection_company_id, co.id);
+  const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'annq', password: 'temp-pass-1234' } }));
+  const ann = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'ann-pass-5678x', confirm: 'ann-pass-5678x' } }));
+  assert.equal((await req(base, 'GET', '/admin', { cookie: ann })).location, '/admin/inspect');
+  const home = (await req(base, 'GET', '/admin/inspect', { cookie: ann })).text;
+  assert.match(home, new RegExp(i.ref)); assert.match(home, /To schedule/);
+  const det = await req(base, 'GET', `/admin/inspect/${i.id}`, { cookie: ann });
+  assert.equal(det.status, 200); assert.match(det.text, /Bao An, Shenzhen/); assert.match(det.text, /Toothbrush/); assert.match(det.text, /5,000/);
+  assert.doesNotMatch(det.text, /1\.25|sales@kean\.cn|SGS|marsel@/, 'no prices, supplier emails or other companies');
+  for (const u of ['/admin/orders/inspections', '/admin/orders/inspections/calendar', `/admin/orders/inspections/${i.id}`, '/admin/orders', '/admin/suppliers', '/admin/finance']) assert.notEqual((await req(base, 'GET', u, { cookie: ann })).status, 200, u);
+  // another company's inspection is not theirs
+  const sg = await db.insert('inspections', { ref: 'LBI-ZZZZ', supplier_id: k.id, pos: ['900032'], status: 'requested', company_id: other.id, type: 'psi' });
+  assert.equal((await req(base, 'GET', `/admin/inspect/${sg.id}`, { cookie: ann })).status, 404);
+  assert.doesNotMatch((await req(base, 'GET', '/admin/inspect', { cookie: ann })).text, /LBI-ZZZZ/);
+  await req(base, 'POST', `/admin/inspect/${i.id}/schedule`, { cookie: ann, form: { date: D(13), note: 'Inspector Li' } });
+  i = db.tables.inspections.find((x) => x.id === i0.id);
+  assert.equal(i.inspection_date, D(13)); assert.equal(i.status, 'scheduled'); assert.match(i.log.at(-1).text, /Inspector Li/);
+  assert.match((await req(base, 'GET', `/admin/orders/inspections/calendar?m=${D(13).slice(0, 7)}`, { cookie })).text, new RegExp(`${i.ref} · PSI`));
+  assert.equal((await req(base, 'POST', `/admin/inspect/${sg.id}/schedule`, { cookie: ann, form: { date: D(20) } })).status, 404);
+});

@@ -14,7 +14,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { sign, unsign } = require('./lib/http');
 
-const ROLES = { admin: 'Admin', director: 'Director', manager: 'Manager', accountant: 'Accountant', development: 'Development', warehouse: 'Warehouse', whmanager: 'Warehouse manager' };
+const ROLES = { admin: 'Admin', director: 'Director', manager: 'Manager', accountant: 'Accountant', development: 'Development', warehouse: 'Warehouse', whmanager: 'Warehouse manager', inspector: 'Inspection company' };
 const SESSION_DAYS = 14;
 const als = new AsyncLocalStorage();
 const current = () => als.getStore()?.staff || null;
@@ -29,10 +29,11 @@ const CAN = {
   development: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
   warehouse: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
   whmanager: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
+  inspector: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
 };
 const can = (role, what) => !!(CAN[role] && CAN[role][what]);
 /** Landed cost, margins, wholesale: everyone on the admin side except Development (they see the factory price only). */
-const seesLanded = (role) => !['development', 'warehouse', 'whmanager'].includes(role);
+const seesLanded = (role) => !['development', 'warehouse', 'whmanager', 'inspector'].includes(role);
 
 /** Returns a reason string when this role may not make this request, else null. */
 function deny(role, method, path) {
@@ -51,6 +52,10 @@ function deny(role, method, path) {
     if (/\/(delete|remove)(\/|$)/.test(path)) return 'The Warehouse manager can add documents but not delete them.';
     if (/^\/admin\/warehouse(\/|\.|$)/.test(path)) return null;
     return 'The Warehouse manager account can open the Warehouse, Receiving and shipment documents only.';
+  }
+  if (role === 'inspector') {
+    if (/^\/admin\/(inspect|profile|logout)(\/|\.|$)/.test(path)) return null;
+    return 'The inspection company account can open its inspections only.';
   }
   if (role === 'warehouse') {
     if (/^\/admin\/(wh|whs|profile|logout)(\/|\.|$)/.test(path)) return null;
