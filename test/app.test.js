@@ -7414,9 +7414,15 @@ test('Inspection calendar: supplier asked 14 days before ready (POs within 7 day
   const ask = sent.at(-1); assert.deepEqual(ask.to, ['sales@kean.cn']); assert.match(ask.subject, /Inspection date — PO 900030, 900031/); assert.match(ask.html, /finished/);
   assert.equal((await IN.runInspections({ db, config })).asked || 0, 0, 'asked once');
 
+  // a PO whose ready date has passed gets no email
+  { const late = await db.insert('plan_orders', { supplier_id: k.id, po: '900039', product: 'Cup', qty: 100, ready_date: D(-3), port: 'CNYTN' });
+    const n0 = sent.length; await IN.runInspections({ db, config });
+    const lr = db.tables.inspections.find((x) => x.pos.includes('900039')); assert.equal(lr.status, 'todo'); assert.equal(sent.length, n0, 'no email for a past ready date');
+    await db.remove('inspections', { id: lr.id }); await db.remove('plan_orders', { id: late.id }); }
+
   // 2. office calendar: ready dates, the question to the supplier, filters, side panel
   const cal = (await req(base, 'GET', `/admin/orders/inspections/calendar?sel=${i0.id}`, { cookie })).text;
-  assert.match(cal, /PO 900030 ready/); assert.match(cal, /Waiting for the supplier/); assert.match(cal, /Joined: 2 POs/); assert.match(cal, /Next to ask/);
+  assert.match(cal, /<b>PO 900030<\/b><small>Shenzhen Kean<\/small>/); assert.match(cal, /&quot;sku&quot;/); assert.match(cal, /&quot;company&quot;:&quot;QIMA&quot;/); assert.match(cal, /Waiting for the supplier/); assert.match(cal, /Joined: 2 POs/); assert.match(cal, /Next to ask/);
   assert.equal((await req(base, 'GET', `/admin/orders/inspections/calendar?supplier=${k.id}&po=900032&status=all`, { cookie })).status, 200);
   assert.match((await req(base, 'GET', '/admin/orders/inspections', { cookie })).text, /📅 Calendar/);
 
@@ -7441,6 +7447,14 @@ test('Inspection calendar: supplier asked 14 days before ready (POs within 7 day
   assert.deepEqual(db.tables.inspections.find((x) => x.id === i.id).pos.slice().sort(), ['900030', '900031']);
   await req(base, 'POST', `/admin/orders/inspections/${i.id}/review`, { cookie, form: { action: 'hold' } });   // release
   await db.update('inspections', { id: i.id }, { review_until: new Date(Date.now() - 1000).toISOString() });
+
+  // a date that passed while waiting for the review is held, not emailed; a past date can't be set
+  { const keep = i.supplier_date; await db.update('inspections', { id: i.id }, { supplier_date: D(-1) });
+    const n0 = sent.length; await IN.runInspections({ db, config });
+    const h = db.tables.inspections.find((x) => x.id === i.id); assert.equal(h.status, 'review'); assert.equal(h.hold, true); assert.equal(sent.slice(n0).filter((m) => m.to.includes('booking@qima.com')).length, 0, 'not sent to the company'); assert.match(h.log.at(-1).text, /has passed/);
+    await req(base, 'POST', `/admin/orders/inspections/${i.id}/review`, { cookie, form: { action: 'date', date: D(-2) } });
+    assert.equal(db.tables.inspections.find((x) => x.id === i.id).supplier_date, D(-1), 'past date refused');
+    await db.update('inspections', { id: i.id }, { supplier_date: keep, hold: false, review_until: new Date(Date.now() - 1000).toISOString() }); }
 
   // 4. no review in 24 h → the default company gets the supplier's date
   await IN.runInspections({ db, config });

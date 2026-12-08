@@ -276,17 +276,17 @@ module.exports = function inspectionRoutes(router, { db, config }) {
   // ── Calendar: PO ready dates + the inspection of each, by stage; filters; the side panel for one inspection ──
   const CLS = { todo: 'ask', asked: 'ask', review: 'rev', requested: 'sup', scheduled: 'conf', confirmed: 'conf', report: 'rep', passed: 'pass', failed: 'fail' };
   const dayOf = (i) => i.inspection_date || (['review', 'requested'].includes(i.status) ? i.supplier_date : null) || (i.status === 'asked' ? String(i.asked_at || '').slice(0, 10) || null : null);
-  const evLabel = (i, sup, co, rm) => {
-    const n = IN.posOf(i).length; const pos = `PO ${IN.posOf(i)[0]}${n > 1 ? ` +${n - 1}` : ''}`;
-    if (i.status === 'todo') return ['Ask the supplier', `${pos} · ${sup}`];
-    if (i.status === 'asked') return ['Supplier asked', `${pos} · ${sup}`];
-    if (i.status === 'review') return [`★ Supplier's date · review`, `${i.ref} · ${pos} · ${sup}`];
-    if (i.status === 'requested') return [`Supplier's date ${PL.short(i.supplier_date || i.inspection_date)}`, `${i.ref} · ${pos} · sent to ${co || 'company'}`];
-    if (i.status === 'report') return [`${i.ref} · report in`, `${pos} · your decision`];
-    if (i.status === 'passed') return [`✓ ${i.ref} · passed`, `${pos} · ${co || ''}`];
-    if (i.status === 'failed') return [`✗ ${i.ref} · failed`, `${pos} · ${co || ''}`];
-    return [`${i.ref} · ${IN.SHORT[i.type] || 'PSI'}`, `${pos} · ${co || ''}${i.status === 'confirmed' ? ' · ✓ confirmed' : ' · scheduled'}`];
+  // calendar card: PO is the header; the hover card shows the details
+  const STAGE = { todo: 'Ask the supplier', asked: 'Supplier asked', review: "★ Supplier's date — your review", requested: "★ Supplier's date — with the company", scheduled: 'Scheduled', confirmed: '✓ Confirmed', report: 'Report in', passed: '✓ Passed', failed: '✗ Failed' };
+  const evLabel = (i) => {
+    const ps = IN.posOf(i); const n = ps.length;
+    const short = { todo: 'ask the supplier', asked: 'supplier asked', review: '★ your review', requested: "★ supplier's date" }[i.status];
+    return [`PO ${ps[0] || '—'}${n > 1 ? ` +${n - 1}` : ''}`, `${i.ref}${short ? ` · ${short}` : ` · ${IN.SHORT[i.type] || 'PSI'}`}`];
   };
+  const inspTip = (i, sup, co, rm) => ({ po: `PO ${IN.posOf(i).join(', ')}`, supplier: `${i.ref} · ${IN.SHORT[i.type] || 'PSI'} · ${sup}`, status: STAGE[i.status] || i.status, tag: (IN.STATUS[i.status] || [])[1] || '',
+    company: co || 'Not chosen yet', date: i.inspection_date ? `${PL.short(i.inspection_date)} · inspection day` : i.supplier_date ? `${PL.short(i.supplier_date)} · supplier's date` : '', ready: IN.readyOf(i, rm) ? PL.short(IN.readyOf(i, rm)) : '', foot: 'Click to open' });
+  const poTip = (p, sup) => ({ po: `PO ${p.po}`, supplier: sup, ready: p.ready ? PL.short(String(p.ready).slice(0, 10)) : '', qty: p.qty || null,
+    items: (p.lines || []).map((l) => ({ sku: l.sku || '', name: l.product || '', qty: Number(l.qty) || 0 })), foot: 'Click to open the PO' });
   router.get(`${BASE}/calendar`, G(async (req, res) => {
     const { rows, companies, missing } = await IN.loadAll(db); if (missing) return noSql(req, res, 'Inspections');
     const S = await sups(); const co = Object.fromEntries(companies.map((c) => [c.id, c])); const rm = await IN.readyMap(db); const today = PL.today();
@@ -303,15 +303,15 @@ module.exports = function inspectionRoutes(router, { db, config }) {
     const days = []; for (let d = start; days.length < 42 && (days.length < 35 || d.slice(0, 7) === m); d = PL.addDays(d, 1)) days.push(d);
     while (days.length % 7) days.push(PL.addDays(days[days.length - 1], 1));
     const ev = {}; const add = (d, x) => { if (d) (ev[d] = ev[d] || []).push(x); };
-    for (const p of pos) if (p.ready) add(String(p.ready).slice(0, 10), { k: 'ready', t: `PO ${p.po} ready`, s: S[p.supplier_id]?.name || '' , href: poUrl(p.supplier_id, p.po) });
+    for (const p of pos) if (p.ready) add(String(p.ready).slice(0, 10), { k: 'ready', t: `PO ${p.po}`, s: S[p.supplier_id]?.name || '', href: poUrl(p.supplier_id, p.po), tip: poTip(p, S[p.supplier_id]?.name || '') });
     for (const i of list) {
-      let d = dayOf(i); const [t, sub] = evLabel(i, S[i.supplier_id]?.name || '', co[i.company_id]?.name, rm);
-      if (!d && i.status === 'todo') { const r = IN.readyOf(i, rm); if (r) d = PL.addDays(r, -IN.ASK.before_ready); }
-      if (d) add(d < today && i.status === 'todo' ? today : d, { k: CLS[i.status] || 'conf', t, s: sub, href: qs({ sel: i.id }), n: IN.posOf(i).length, on: q.sel === i.id });
+      let d = dayOf(i); const [t, sub] = evLabel(i); const tip = inspTip(i, S[i.supplier_id]?.name || '', (co[i.company_id] || IN.companyFor(i, companies, S[i.supplier_id] || {}))?.name, rm);
+      if (!d && i.status === 'todo') { const r = IN.readyOf(i, rm); if (r && r >= today) d = PL.addDays(r, -IN.ASK.before_ready); }
+      if (d) add(d < today && i.status === 'todo' ? today : d, { k: CLS[i.status] || 'conf', t, s: sub, tip, href: qs({ sel: i.id }), n: IN.posOf(i).length, on: q.sel === i.id });
     }
     const sel = q.sel ? rows.find((i) => i.id === q.sel) : null;
     const rev = rows.filter((i) => i.status === 'review'); const asked = rows.filter((i) => i.status === 'asked');
-    const nextAsk = rows.filter((i) => i.status === 'todo' && IN.readyOf(i, rm)).map((i) => ({ i, ready: IN.readyOf(i, rm) })).filter((x) => x.ready <= PL.addDays(today, 45)).sort((a, b) => a.ready.localeCompare(b.ready));
+    const nextAsk = rows.filter((i) => i.status === 'todo' && IN.readyOf(i, rm) && IN.readyOf(i, rm) >= today).map((i) => ({ i, ready: IN.readyOf(i, rm) })).filter((x) => x.ready <= PL.addDays(today, 45)).sort((a, b) => a.ready.localeCompare(b.ready));
     const joinedWith = (x) => nextAsk.filter((y) => y.i.id !== x.i.id && y.i.supplier_id === x.i.supplier_id && y.ready >= x.ready && y.ready <= PL.addDays(x.ready, IN.ASK.join_days));
     const shownAsk = []; const seen = new Set();
     for (const x of nextAsk) { if (seen.has(x.i.id)) continue; const j = joinedWith(x); j.forEach((y) => seen.add(y.i.id)); shownAsk.push({ ...x, j }); }
@@ -335,7 +335,7 @@ module.exports = function inspectionRoutes(router, { db, config }) {
             <h2>${new Date(`${first}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</h2><span class="sub">${inMonth} inspection${inMonth === 1 ? '' : 's'} · ${readyN} ready date${readyN === 1 ? '' : 's'}</span></div>
           <div class="ic-cal" role="grid"><div class="ic-dow">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => html`<span>${x}</span>`)}</div>
             <div class="ic-grid">${days.map((d) => html`<div class="${`ic-c ${d.slice(0, 7) !== m ? 'out' : ''} ${d === today ? 'today' : ''}`}"><div class="ic-n"><b>${Number(d.slice(8))}</b></div>
-              ${(ev[d] || []).slice(0, 4).map((e) => html`<a class="${`ic-ev ${e.k} ${e.on ? 'on' : ''}`}" href="${e.href}"><b>${e.t}</b><small>${e.s}</small></a>`)}${(ev[d] || []).length > 4 ? html`<span class="ic-more">+${ev[d].length - 4} more</span>` : ''}</div>`)}</div></div>
+              ${(ev[d] || []).slice(0, 4).map((e) => html`<a class="${`ic-ev ${e.k} ${e.on ? 'on' : ''}`}" href="${e.href}" data-po-tip="${JSON.stringify(e.tip)}"><b>${e.t}</b><small>${e.s}</small></a>`)}${(ev[d] || []).length > 4 ? html`<span class="ic-more">+${ev[d].length - 4} more</span>` : ''}</div>`)}</div></div>
           <div class="ic-leg"><span><i class="ready"></i>PO ready</span><span><i class="ask"></i>Ask / supplier asked</span><span><i class="rev"></i>Your review</span><span><i class="sup"></i>Supplier's date — with the company</span><span><i class="conf"></i>Inspection day</span><span><i class="rep"></i>Report in</span><span><i class="pass"></i>Passed</span><span><i class="fail"></i>Failed</span></div></div>
         <aside class="ic-side">
           <div class="card"><h3>Your review ${rev.length ? html`<span class="cp-tag warn">${rev.length}</span>` : ''}</h3>${rev.length ? rev.map((i) => html`<a class="ic-li" href="${qs({ sel: i.id })}"><span><b>${i.ref} · ${S[i.supplier_id]?.name || ''}${IN.posOf(i).length > 1 ? ` · ${IN.posOf(i).length} POs` : ''}</b><span class="sub">supplier's date ${PL.short(i.supplier_date)} · ${i.hold ? 'on hold' : `goes to the company in ${left(i.review_until)}`}</span></span></a>`) : html`<p class="sub">Nothing to review.</p>`}</div>
@@ -367,7 +367,7 @@ module.exports = function inspectionRoutes(router, { db, config }) {
       ${reviewable ? html`<div class="ic-acts">
         ${i.status === 'review' && !i.hold ? html`<p class="ic-cd">⏱ Goes to ${c?.name || 'the inspection company'} automatically in <b>${left(i.review_until)}</b>${i.supplier_date ? ` with ${PL.short(i.supplier_date)}` : ''}.</p>` : ''}
         <form method="post" action="${`${BASE}/${i.id}/review`}" class="inline" data-confirm="${`Send the inspection request to ${c?.name || 'the inspection company'} now${i.supplier_date ? ` with ${PL.short(i.supplier_date)}` : ''}?`}"><input type="hidden" name="action" value="approve"><input type="hidden" name="back" value="${qs({ sel: i.id })}"><button class="btn">✓ Approve — send to ${c?.name || 'the company'} now</button></form>
-        <form method="post" action="${`${BASE}/${i.id}/review`}" class="ic-date"><input type="hidden" name="action" value="date"><input type="hidden" name="back" value="${qs({ sel: i.id })}"><input type="date" name="date" value="${i.supplier_date || ''}" required aria-label="Date"><button class="btn ghost small">${i.supplier_date ? 'Change the date' : 'Set the date'}</button>${i.status === 'review' ? html`<button class="btn ghost small" form="${`ic-hold-${i.id}`}">${i.hold ? 'Release — send automatically' : 'Hold'}</button>` : ''}</form>
+        <form method="post" action="${`${BASE}/${i.id}/review`}" class="ic-date"><input type="hidden" name="action" value="date"><input type="hidden" name="back" value="${qs({ sel: i.id })}"><input type="date" name="date" value="${i.supplier_date || ''}" min="${PL.today()}" required aria-label="Date"><button class="btn ghost small">${i.supplier_date ? 'Change the date' : 'Set the date'}</button>${i.status === 'review' ? html`<button class="btn ghost small" form="${`ic-hold-${i.id}`}">${i.hold ? 'Release — send automatically' : 'Hold'}</button>` : ''}</form>
         ${i.status === 'review' ? html`<form id="${`ic-hold-${i.id}`}" hidden method="post" action="${`${BASE}/${i.id}/review`}" class="inline"><input type="hidden" name="action" value="hold"><input type="hidden" name="back" value="${qs({ sel: i.id })}"></form>` : ''}</div>` : ''}
       <h3>Emails</h3>${msgs.length ? html`<div class="ic-ml">${msgs.map((x) => html`<div><span>${x.dir === 'out' ? '↗' : '↙'}</span><span><b>${x.dir === 'out' ? `To ${String(x.to || '').split(',')[0]}` : `${x.role === 'supplier' ? sup.name || 'Supplier' : c?.name || 'Company'}`}:</b> ${String(x.subject || '').replace(IN.REF_RE, '').replace(/\[\s*\]/g, '').trim()}${x.ai?.summary ? html`<br><span class="sub">AI: ${x.ai.summary}</span>` : ''}</span><span class="sub">${PL.short(String(x.at).slice(0, 10))}</span></div>`)}</div>` : html`<p class="sub">No emails yet.</p>`}
       <p><a class="btn ghost" href="${`${BASE}/${i.id}`}">Open the inspection →</a></p></aside>`;

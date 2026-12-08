@@ -305,8 +305,9 @@ async function handleInspectionEmail({ db, config, from = '', subject = '', text
   // supplier first: the supplier's earliest date → your review (24 h), then it goes to the inspection company
   const sd = PL.isoDay(r.booked_date) || PL.isoDay(r.proposed_date);
   if (!hasReport && role === 'supplier' && ['asked', 'review'].includes(i.status) && sd) {
-    Object.assign(patch, { supplier_date: sd, status: 'review', review_until: new Date(Date.now() + ASK.review_hours * 3600e3).toISOString() });
-    notes.push(`Supplier's earliest date: ${PL.short(sd)} — your review; it goes to the inspection company automatically in ${ASK.review_hours} h`);
+    const past = sd < PL.today();
+    Object.assign(patch, { supplier_date: sd, status: 'review', review_until: new Date(Date.now() + ASK.review_hours * 3600e3).toISOString(), ...(past ? { hold: true } : {}) });
+    notes.push(past ? `Supplier's date ${PL.short(sd)} has already passed — on hold, not sent; set a new date` : `Supplier's earliest date: ${PL.short(sd)} — your review; it goes to the inspection company automatically in ${ASK.review_hours} h`);
   } else
   // a quote / proposal is not applied: it waits for your answer (Approve · Other date · Decline · Reply)
   if (!hasReport && r.message_type === 'quote') notes.push(`${role === 'inspector' ? 'Inspection company' : 'Supplier'} proposes${PL.isoDay(r.proposed_date || r.booked_date) ? ` ${PL.short(PL.isoDay(r.proposed_date || r.booked_date))}` : ''}${r.fee_amount != null ? ` · ${usd(r.fee_amount)}` : ''} — waiting for your answer`);
@@ -396,6 +397,8 @@ async function askSupplier(db, config, i, rm, { reminder = false, by = null } = 
 }
 /** After your review (or 24 h without one): the request goes to the inspection company with the supplier's date. */
 async function sendToCompany(db, config, i, { by = null, auto = false } = {}) {
+  if (!i.inspection_date && i.supplier_date && i.supplier_date < PL.today()) throw new Error(`The supplier's date ${PL.short(i.supplier_date)} has passed — set a new date first`);
+  if (i.inspection_date && i.inspection_date < PL.today()) throw new Error(`The inspection date ${PL.short(i.inspection_date)} has passed — set a new date first`);
   const { companies } = await loadAll(db); const sup = await db.get('suppliers', i.supplier_id).catch(() => null);
   const co = companyFor(i, companies, sup);
   if (!co) { await db.update('inspections', { id: i.id }, { hold: true, updated_at: now(), log: withLog(i, 'No inspection company to send it to — choose one (Inspection companies → default)', by) }); throw new Error('Choose an inspection company first (mark one as default under Inspection companies)'); }
@@ -412,6 +415,7 @@ async function review(db, config, i, action, { date = null, po = null, by = null
   if (action === 'approve') return sendToCompany(db, config, i, { by });
   if (action === 'date') {
     const d = PL.isoDay(date); if (!d) throw new Error('Choose a date');
+    if (d < PL.today()) throw new Error('Choose a date from today on');
     const patch = { supplier_date: d, status: ['todo', 'asked'].includes(i.status) ? 'review' : i.status, review_until: i.review_until || new Date(Date.now() + ASK.review_hours * 3600e3).toISOString(), updated_at: at, log: withLog(i, `Date set to ${PL.short(d)}`, by) };
     await db.update('inspections', { id: i.id }, patch); return { ...i, ...patch };
   }
@@ -451,7 +455,8 @@ async function runSupplierFirst(db, config, rows) {
   const today = PL.today(); const rm = await readyMap(db); const out = { asked: 0, joined: 0, reminded: 0, sent: 0 };
   const sups = Object.fromEntries((await db.list('suppliers').catch(() => [])).map((s) => [s.id, s]));
   // 1. ask: "to request" rows whose earliest ready date is ≤ 14 days away; same supplier, ready within 7 days → one inspection
-  const todo = rows.filter((x) => x.status === 'todo' && !x.hold && !x.inspection_date && readyOf(x, rm)).map((x) => ({ x, ready: readyOf(x, rm) })).sort((a, b) => a.ready.localeCompare(b.ready));
+  // ready date already passed → no email (you book those yourself)
+  const todo = rows.filter((x) => x.status === 'todo' && !x.hold && !x.inspection_date && readyOf(x, rm) && readyOf(x, rm) >= today).map((x) => ({ x, ready: readyOf(x, rm) })).sort((a, b) => a.ready.localeCompare(b.ready));
   const used = new Set();
   for (const a of todo) {
     if (used.has(a.x.id) || a.ready > PL.addDays(today, ASK.before_ready)) continue;
@@ -469,7 +474,7 @@ async function runSupplierFirst(db, config, rows) {
     catch (e) { await db.update('inspections', { id: i.id }, { log: withLog(i, `Couldn't ask the supplier: ${e.message}`), updated_at: now() }).catch(() => null); await tell(db, config, i, `Couldn't ask ${sups[i.supplier_id]?.name || 'the supplier'} for the inspection date: ${e.message}`, { email: false }); }
   }
   // 2. no answer: reminder after 2 days, tell you after 4
-  for (const i of rows.filter((x) => x.status === 'asked' && x.asked_at && !x.supplier_date)) {
+  for (const i of rows.filter((x) => x.status === 'asked' && x.asked_at && !x.supplier_date && (readyOf(x, rm) || today) >= today)) {
     const day = String(i.asked_at).slice(0, 10);
     if (!i.asked_reminded_at && PL.addDays(day, ASK.remind_after) <= today) { try { await askSupplier(db, config, i, rm, { reminder: true }); out.reminded++; } catch { /* logged on the next run */ } }
     else if (PL.addDays(day, ASK.tell_after) <= today && !(i.log || []).some((l) => /No answer from the supplier/.test(l.text))) {
@@ -479,6 +484,11 @@ async function runSupplierFirst(db, config, rows) {
   }
   // 3. your review: nothing done in 24 h → to the inspection company
   for (const i of rows.filter((x) => x.status === 'review' && !x.hold && x.review_until && x.review_until <= now())) {
+    if (i.supplier_date && i.supplier_date < today) {   // the date passed while waiting: hold it, don't email a past date
+      await db.update('inspections', { id: i.id }, { hold: true, updated_at: now(), log: withLog(i, `Not sent: the supplier's date ${PL.short(i.supplier_date)} has passed — set a new date`) });
+      await tell(db, config, i, `The supplier's date ${PL.short(i.supplier_date)} for ${i.ref} has passed, so it was not sent to the inspection company — set a new date.`);
+      continue;
+    }
     try { await sendToCompany(db, config, i, { auto: true }); out.sent++; }
     catch (e) { await tell(db, config, i, `Couldn't send it to the inspection company: ${e.message}`); }
   }

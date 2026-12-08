@@ -2164,15 +2164,17 @@
       (d.product ? '<div class="po-tip-p">' + esc(d.product) + (d.sku ? ' <span>' + esc(d.sku) + '</span>' : '') + '</div>' : '') +
       '<dl>' +
         row('Quantity', d.qty != null ? int(d.qty) + ' pcs' : '') +
-        row('Volume', d.cbm != null ? n2(d.cbm) + ' m³' + (d.calc ? ' <i>calc.</i>' : '') : '<span class="po-tip-miss">not known</span>') +
+        row('Company', esc(d.company)) + row('Date', esc(d.date)) +
+        ('cbm' in d ? row('Volume', d.cbm != null ? n2(d.cbm) + ' m³' + (d.calc ? ' <i>calc.</i>' : '') : '<span class="po-tip-miss">not known</span>') : '') +
         row('Cartons', d.cartons != null ? int(d.cartons) + (d.kg ? ' · ' + int(d.kg) + ' kg' : '') : '') +
         row('Packing', esc(d.pack)) +
         row('Ready', esc(d.ready)) + row('Inspection', esc(d.inspection)) + row('Port', esc(d.port)) +
         row('Production', esc(d.production)) + row('Waiting on us', d.waiting ? '<b class="po-tip-wait">' + esc(d.waiting) + '</b>' : '') +
         row('Container', esc(d.container)) + row('Documents', d.docs ? d.docs + ' file' + (d.docs > 1 ? 's' : '') : '') +
       '</dl>' +
+      (d.items && d.items.length ? '<table class="po-tip-it"><tr><th>SKU</th><th>Item</th><th>Qty</th></tr>' + d.items.map(function (x) { return '<tr><td>' + esc(x.sku) + '</td><td>' + esc(x.name) + '</td><td>' + int(x.qty) + '</td></tr>'; }).join('') + (d.items.length > 1 ? '<tr class="t"><td></td><td>Total</td><td>' + int(d.qty) + '</td></tr>' : '') + '</table>' : '') +
       (d.poLines > 1 ? '<div class="po-tip-f">Whole PO: ' + d.poLines + ' lines · ' + int(d.poQty) + ' pcs' + (d.poCbm ? ' · ' + n2(d.poCbm) + ' m³' : '') + '</div>' : '') +
-      '<div class="po-tip-f muted">Click to open the PO</div>';
+      '<div class="po-tip-f muted">' + esc(d.foot || 'Click to open the PO') + '</div>';
     tip.hidden = false; tip.classList.add('on');
     el.setAttribute('aria-describedby', 'po-tip');
     // measure the text itself (not a stretched box), and open just to its right, top-aligned
