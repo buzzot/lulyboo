@@ -3951,6 +3951,13 @@ test('payments: terms → installments, dates follow the shipment, mark paid, re
   assert.ok(db.tables.plan_containers.find((x) => x.id === c.id).broker_docs_sent_at);
   assert.ok(mails.some((x) => x.to.includes('ops@broker.com') && x.attachments?.[0]?.filename === 'CI.pdf'));
   assert.equal(db.tables.settings[0].broker_email, 'ops@broker.com');
+  // download the ticked files as one .zip (a folder per PO) — nothing emailed, To not needed
+  { assert.match((await req(base, 'GET', `/admin/orders/shipments/${c.id}`, { cookie })).text, /data-bd-zip/);
+    const n0 = mails.length; const zr = await fetch(`${base}/admin/orders/shipments/${c.id}/broker`, { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams([['to', ''], ['doc', '0'], ['go', 'zip']]).toString(), redirect: 'manual' });
+    assert.equal(zr.status, 200); assert.equal(zr.headers.get('content-type'), 'application/zip'); assert.match(zr.headers.get('content-disposition'), /customs%20docs\.zip/);
+    const zb = Buffer.from(await zr.arrayBuffer()); assert.equal(zb.slice(0, 2).toString(), 'PK'); assert.ok(zb.includes(Buffer.from('PO 800018/CI.pdf')));
+    assert.equal(mails.length, n0, 'nothing emailed');
+    const none = await req(base, 'POST', `/admin/orders/shipments/${c.id}/broker`, { cookie, form: { go: 'zip' } }); assert.equal(none.status, 303); }
   // several recipients, comma separated, + CC
   r = await req(base, 'POST', `/admin/orders/shipments/${c.id}/broker`, { cookie, form: { to: 'annie.yang@lax.aftyusa.com, op@lax.aftyusa.com; mandy.yu@lax.aftyusa.com', cc: 'marsel@lulyboo.com', subject: 'Docs', body: 'Hi', doc: '0', go: 'send' } });
   assert.equal(r.status, 303);

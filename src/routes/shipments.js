@@ -14,6 +14,7 @@ const SC = require('../schedules');
 const FW = require('../forwarding');
 const SD = require('../shipdocs');
 const AI = require('../ai');
+const ST = require('../staff');
 const { shipName, shipRef } = require('../shipname');
 
 const BASE = '/admin/orders/shipments';
@@ -679,7 +680,7 @@ module.exports = function shipmentRoutes(router, { db, config }) {
                         ${see ? html`<a class="bd-f" href="${u}" data-preview="${u}" data-type="${/image/.test(x.type) ? 'image' : 'doc'}" data-dl="${x.url}" data-gallery="${`bd-${r.id}`}" data-hoverprev="${u}" title="${x.nice !== x.name ? `${x.name} — click to preview` : 'Click to preview'}">${x.nice}</a>` : html`<a class="bd-f" href="${x.url}" title="${`${x.name} — download (no preview for this file type)`}">${x.nice}</a>`}
                         <span class="bd-x"><button type="button" class="bd-del" data-arm aria-label="${`Delete ${x.name}`}" title="Delete this file">×</button><button class="bd-yes" form="${`bd-rm-${i}`}" title="${`Delete ${x.name} from the portal`}">✓ Delete</button></span></div>`; }) : html`<span class="sub">No CI / PL / B/L files yet.</span>`}</div>
                     <label>Message <textarea name="body" rows="7" data-greet="bd-to">${body}</textarea></label>
-                    <div class="shp-brk-a"><button class="btn small" name="go" value="send">Send email</button><button class="link small" name="go" value="mark">Already sent — mark it</button></div></form>
+                    <div class="shp-brk-a"><button class="btn small" name="go" value="send">Send email</button><button class="btn ghost small" name="go" value="zip" formnovalidate data-bd-zip title="One .zip of the ticked files, a folder per PO — nothing is emailed">⬇ Download .zip (<span data-bd-n>0</span>)</button><button class="link small" name="go" value="mark">Already sent — mark it</button></div></form>
                   ${bd.map((x, i) => html`<form id="${`bd-rm-${i}`}" method="post" action="${BASE}/${r.id}/doc/remove" hidden><input type="hidden" name="src" value="${x.src}"><input type="hidden" name="ref" value="${x.ref}"><input type="hidden" name="i" value="${x.i ?? ''}"><input type="hidden" name="back" value="broker"></form>`)}</div></dialog>${pick}`;
     })() : '';
 
@@ -1017,6 +1018,19 @@ module.exports = function shipmentRoutes(router, { db, config }) {
   router.post(`${BASE}/:id/broker`, G(async (req, res) => {
     const { r } = await one(req.params.id); const { fields: f } = await parseForm(req);
     if (!r.c) throw new HttpError(400, 'Only for containers and LCL shipments');
+    if (f.go === 'zip') {   // the ticked files as one archive, a folder per PO — nothing sent, not marked as sent
+      const PM = require('../payments'); const docs = await PM.brokerDocs(db, r.c);
+      const pick = [].concat(f.doc || []).map(Number).filter((i) => docs[i]);
+      if (!pick.length) { flash(res, 'warn', 'Tick the files to download'); return res.redirect(`${BASE}/${r.id}#broker`); }
+      const files = [];
+      for (const i of pick) { try { const buf = await db.docs.download(docs[i].path); if (buf?.length) files.push({ name: `${docs[i].po ? `PO ${docs[i].po}` : 'All POs'}/${String(docs[i].nice || docs[i].name).replace(/[\\/]+/g, '_')}`, data: buf }); } catch { /* skip a missing file */ } }
+      if (!files.length) { flash(res, 'warn', "The files couldn't be read — try again"); return res.redirect(`${BASE}/${r.id}#broker`); }
+      const buf = require('../lib/zip').zip(files, { paths: true });
+      const label = String(r.title || 'Shipment').split(' · ').slice(0, 2).join(' ').replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim();
+      await ST.audit(config, 'Downloaded customs documents', `${label}: ${files.length} file${files.length === 1 ? '' : 's'}`).catch(() => null);
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': buf.length, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${label} customs docs.zip`)}`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(buf);
+    }
     if (f.go === 'mark') { await db.update('plan_containers', { id: r.c.id }, { broker_docs_sent_at: now() }); flash(res, 'ok', 'Marked as sent to the broker'); return res.redirect(`${BASE}/${r.id}#docs`); }
     const toL = [...new Set(String(f.to || '').toLowerCase().match(EM) || [])]; if (!toL.length) throw new HttpError(400, 'Enter who it goes to — the broker or the forwarder');
     const ccL = [...new Set(String(f.cc || '').toLowerCase().match(EM) || [])].filter((e) => !toL.includes(e)); const to = toL.join(', ');

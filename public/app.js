@@ -3852,3 +3852,12 @@
   document.addEventListener('change', function (e) { if (e.target.classList && e.target.classList.contains('ob-cb')) upd(); });
   upd();
 })();
+
+// Customs documents: "Download .zip" shows how many files are ticked and is off when none are
+(function () {
+  document.querySelectorAll('[data-bd-zip]').forEach(function (b) {
+    var form = b.form, n = b.querySelector('[data-bd-n]'); if (!form) return;
+    function sync() { var k = form.querySelectorAll('input[name=doc]:checked').length; if (n) n.textContent = k; b.disabled = !k; }
+    form.addEventListener('change', sync); sync();
+  });
+})();
