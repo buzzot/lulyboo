@@ -97,6 +97,10 @@ const ES = {
 // plurals: [one, many]
 const PLURAL = {
   item: { en: ['item', 'items'], es: ['artículo', 'artículos'] },
+  // what's inside
+  "What's inside": 'Qué trae', 'Coming — delivery not booked yet': 'En camino — entrega sin programar', 'Arrived': 'Llegó', 'Delivery not booked yet': 'Entrega sin programar',
+  'Start receiving': 'Empezar a recibir', 'cartons': 'cajas', 'pieces': 'piezas', 'Items — biggest first': 'Artículos — de mayor a menor', '{n} pcs/ctn': '{n} pzs/caja', '{n} pcs': '{n} pzs',
+  'Total': 'Total', 'Papers': 'Papeles', 'Print the list': 'Imprimir la lista', "Looking doesn't start anything.": 'Ver esto no inicia nada.',
   pallet: { en: ['pallet', 'pallets'], es: ['tarima', 'tarimas'] },
   photo: { en: ['photo', 'photos'], es: ['foto', 'fotos'] },
   carton: { en: ['carton', 'cartons'], es: ['caja', 'cajas'] },

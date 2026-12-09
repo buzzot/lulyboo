@@ -6056,6 +6056,19 @@ test('warehouse receiving: warehouse role only sees Receiving; arrival photos �
   const b = await db.insert('plan_orders', { supplier_id: s.id, po: '600014', sku: 'LB-SB-02', product: 'Silicone bib blush', qty: 4400, cartons: 220, cbm: 18, container_id: c.id, shipped: true });
   let pg = (await req(base, 'GET', '/admin/wh', { cookie: jess })).text;
   assert.match(pg, /TCLU9707538/); assert.match(pg, /Receive</); assert.doesNotMatch(pg, /qk-btn/); assert.doesNotMatch(pg, /Ningbo Coooko/, 'no supplier names for the warehouse');
+  // what's inside — read-only, nothing starts; containers on the way without a delivery day are listed too
+  { assert.match(pg, new RegExp(`/admin/wh/${c.id}/inside`)); assert.match(pg, /What&#39;s inside|What's inside/);
+    const c2 = await db.insert('plan_containers', { name: 'NB0026', port: 'CNNGB', box: '20GP', status: 'shipped', container_no: 'MSKU1234565', fwd: { atd: PL.addDays(T, -10), eta: PL.addDays(T, 6) } });
+    await db.insert('plan_orders', { supplier_id: s.id, po: '600015', sku: 'LB-SB-01', product: 'Silicone bib', qty: 960, cartons: 48, cbm: 4, unit_price: 1.87, container_id: c2.id, shipped: true });
+    await db.insert('plan_orders', { supplier_id: s.id, po: '600016', sku: 'LB-SB-01', product: 'Silicone bib', qty: 480, cartons: 24, cbm: 2, container_id: c2.id, shipped: true });
+    const home = (await req(base, 'GET', '/admin/wh', { cookie: jess })).text;
+    assert.match(home, /Coming — delivery not booked yet/); assert.match(home, /MSKU1234565/);
+    const ins = await req(base, 'GET', `/admin/wh/${c2.id}/inside`, { cookie: jess });
+    assert.equal(ins.status, 200); assert.match(ins.text, /LB-SB-01/); assert.match(ins.text, /<b>72<\/b>/, 'same SKU on two POs → one row'); assert.match(ins.text, /PO 600015 · 600016/); assert.match(ins.text, /20 pcs\/ctn/);
+    assert.match(ins.text, /Delivery not booked yet/); assert.doesNotMatch(ins.text, /Ningbo Coooko|1\.87/, 'no supplier or price');
+    const ins1 = (await req(base, 'GET', `/admin/wh/${c.id}/inside`, { cookie: jess })).text; assert.match(ins1, /Start receiving/); assert.match(ins1, /Silicone bib blush/);
+    assert.equal((db.tables.wh_receipts || []).length, 0, 'looking starts nothing');
+    await db.remove('plan_orders', { container_id: c2.id }).catch(() => null); for (const o of db.tables.plan_orders.filter((y) => y.container_id === c2.id)) await db.remove('plan_orders', { id: o.id }); await db.remove('plan_containers', { id: c2.id }); }
   // 1) arrival: both photo sets are required
   const send = async (path, parts) => { const fd = new FormData(); for (const [k, v, n] of parts) { if (n) fd.append(k, new Blob([v], { type: 'image/jpeg' }), n); else fd.append(k, v); } const r = await fetch(base + path, { method: 'POST', headers: { cookie: jess }, body: fd, redirect: 'manual' }); return r.status; };
   assert.equal(await send(`/admin/wh/${c.id}/start`, [['container', 'img', 'door.jpg'], ['seal', 'YM1']]), 303);

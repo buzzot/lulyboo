@@ -2,6 +2,8 @@
 // Warehouse receiving — phone / tablet screens for the warehouse team (role "warehouse"), and the admin review.
 //   GET  /admin/wh                               deliveries: today, coming up, being unloaded
 //   GET  /admin/wh/:cid                          one container: Arrival photos → Unload (items) → Check & submit
+//   GET  /admin/wh/:cid/inside                   what's inside — items, cartons, pieces, papers — without starting to receive
+//   GET  /admin/wh/:cid/doc/:i                   a delivery paper of this container (DO, POD, receipt)
 //   POST /admin/wh/:cid/start                    arrival photos (container, driver's papers), seal no.
 //   GET  /admin/wh/:cid/item/:line               one packing-list line: pallets + "+ Pallet"
 //   POST /admin/wh/:cid/item/:line/pallet        add a pallet (cartons, optional photo) or loose cartons
@@ -82,7 +84,10 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const sched = open.filter((x) => !busy.includes(x) && x.d.date && rcOf(x)?.status !== 'submitted').sort((a, b) => `${a.d.date}${a.d.time || ''}`.localeCompare(`${b.d.date}${b.d.time || ''}`));
     // waiting for the office only — once it's marked delivered (reviewed) it leaves the warehouse list
     const sent = rows.filter((x) => !x.r.delivered && rcOf(x)?.status === 'submitted').slice(0, 8);
+    // on the way, no delivery day yet — to look ahead (What's inside only)
+    const later = open.filter((x) => !x.d.date && !rcOf(x)).sort((a, b) => String(a.r.eta || '').localeCompare(String(b.r.eta || '')));
     const card = (x) => { const rc = rcOf(x); const s = rc ? RV.summary(rc) : null; const isToday = x.d.date === today;
+      if (!rc) return prevCard(x, T, today);
       return html`<a class="wr-card ${isToday ? 'today' : ''} ${rc?.status || ''}" href="${`${B}/${x.r.c.id}`}">
         <div class="wr-when"><b>${isToday ? T('Today') : x.d.date === PL.addDays(today, 1) ? T('Tomorrow') : T.wk(x.d.date)}</b>${!isToday && x.d.date !== PL.addDays(today, 1) ? html`<span>${T.day(x.d.date)}</span>` : ''}${x.d.time ? html`<span>${x.d.time}</span>` : ''}</div>
         <div class="wr-main"><div class="wr-ttl"><b>${x.r.c.container_no || x.r.c.name || x.r.title}</b><span class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : ''].filter(Boolean).join(' · ')}</span></div>
@@ -98,7 +103,58 @@ module.exports = function receivingRoutes(router, { db, config }) {
       ${busy.length ? html`<h2 class="wr-sec">${T('Unloading now')}</h2><div class="wr-cards">${busy.map(card)}</div>` : ''}
       <h2 class="wr-sec">${T('Deliveries')}</h2>
       ${sched.length ? html`<div class="wr-cards">${sched.map(card)}</div>` : html`<p class="wr-empty">${T('No deliveries booked yet.')}</p>`}
+      ${later.length ? html`<h2 class="wr-sec">${T('Coming — delivery not booked yet')}</h2><div class="wr-cards">${later.map((x) => prevCard(x, T, today, true))}</div>` : ''}
       ${sent.length ? html`<h2 class="wr-sec">${T('Sent for review')}</h2><div class="wr-cards">${sent.map(card)}</div>` : ''}` });
+  }));
+
+  // a container not started yet: the card opens "What's inside"; Receive starts it
+  function prevCard(x, T, today, later = false) {
+    const isToday = x.d.date === today; const eta = String(x.r.eta || x.r.c.fwd?.eta || '').slice(0, 10);
+    const when = later ? html`<b>${eta ? (eta <= today ? T('Arrived') : 'ETA') : '—'}</b>${eta ? html`<span>${T.day(eta)}</span>` : ''}`
+      : html`<b>${isToday ? T('Today') : x.d.date === PL.addDays(today, 1) ? T('Tomorrow') : T.wk(x.d.date)}</b>${!isToday && x.d.date !== PL.addDays(today, 1) ? html`<span>${T.day(x.d.date)}</span>` : ''}${x.d.time ? html`<span>${x.d.time}</span>` : ''}`;
+    return html`<div class="${`wr-card wr-pv ${isToday ? 'today' : ''} ${later ? 'later' : ''}`}"><a class="wr-cover" href="${`${B}/${x.r.c.id}/inside`}" aria-label="${`${T("What's inside")} ${x.r.c.container_no || x.r.c.name || ''}`}"></a>
+      <div class="wr-when">${when}</div>
+      <div class="wr-main"><div class="wr-ttl"><b>${x.r.c.container_no || x.r.c.name || x.r.title}</b><span class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : ''].filter(Boolean).join(' · ')}</span></div>
+        <div class="wr-meta"><span><b>${fmtN(x.r.cartons)}</b> ${T('ctns')}</span><span>${T.n(itemsOf(x).length, 'item')}</span>${later ? '' : docChips(x, T)}</div></div>
+      <div class="wr-acts"><a class="wr-in" href="${`${B}/${x.r.c.id}/inside`}">👁 ${T("What's inside")}</a>${later ? '' : html`<a class="wr-go" href="${`${B}/${x.r.c.id}`}">${T('Receive')}</a>`}</div></div>`;
+  }
+
+  // ── What's inside: read-only, starts nothing ──
+  // same item on several POs → one row; PO shown only then. No suppliers, no prices.
+  const itemsOf = (x) => { const m = new Map();
+    for (const l of x.r.lines) { const k = String(l.sku || l.product || l.id); const g = m.get(k) || { sku: l.sku || '', name: l.product || '', ctns: 0, pcs: 0, cbm: 0, pos: [] };
+      g.ctns += Number(l.cartons) || 0; g.pcs += Number(l.qty) || 0; g.cbm += Number(l.cbm) || 0; if (l.po && !g.pos.includes(l.po)) g.pos.push(l.po); m.set(k, g); }
+    return [...m.values()].map((g) => ({ ...g, per: g.ctns && g.pcs ? Math.round(g.pcs / g.ctns) : null })).sort((a, b) => b.ctns - a.ctns || a.sku.localeCompare(b.sku)); };
+  router.get(`${B}/:cid/inside`, G(async (req, res) => {
+    const T = Tq(req); const x = await rowOf(req.params.cid); const rc = await RV.forContainer(db, x.r.c.id);
+    const today = WH.laNow().day; const its = itemsOf(x); const pcs = its.reduce((a, g) => a + g.pcs, 0);
+    const cbm = Number(x.r.cbm) || its.reduce((a, g) => a + g.cbm, 0); const pos = new Set(x.r.lines.map((l) => l.po).filter(Boolean));
+    const eta = String(x.r.eta || x.r.c.fwd?.eta || '').slice(0, 10);
+    const when = x.d.date ? `${x.d.date === today ? T('Today') : x.d.date === PL.addDays(today, 1) ? T('Tomorrow') : ''} ${T.wk(x.d.date)} ${T.day(x.d.date)}${x.d.time ? ` · ${x.d.time}` : ''}`.trim()
+      : `${T('Delivery not booked yet')}${eta ? ` · ETA ${T.day(eta)}` : ''}`;
+    const papers = [...WH.DOCS.map(([k]) => k), 'other'].flatMap((k) => (x.docs[k] || []).map((f, i) => ({ k, i, f })));
+    const kp = (n, l) => html`<div><b>${n}</b><span>${l}</span></div>`;
+    const go = rc ? html`<a class="btn wr-big" href="${`${B}/${x.r.c.id}`}">${rc.status === 'unloading' ? T('Continue') : T('View')} →</a>` : html`<a class="btn wr-big" href="${`${B}/${x.r.c.id}`}">${T('Start receiving')} →</a>`;
+    wpage(req, res, { title: "What's inside", back: B, wide: true, body: html`
+      <div class="wr-ins">
+        <div class="wr-ins-h"><div><h1>${x.r.c.container_no || x.r.c.name || x.r.title}</h1><div class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : ''].filter(Boolean).join(' · ')}</div>
+          <span class="${`wr-ins-when ${x.d.date ? '' : 'nb'}`}">🚚 ${when}</span></div><div class="wr-ins-go">${go}</div></div>
+        <div class="wr-ins-k">${kp(fmtN(x.r.cartons || its.reduce((a, g) => a + g.ctns, 0)), T('cartons'))}${kp(its.length, T.n(its.length, 'item').replace(/^[\d,]+ /, ''))}${cbm ? kp(cbm.toFixed(1), 'm³') : ''}${pcs ? kp(fmtN(pcs), T('pieces')) : ''}</div>
+        <h2 class="wr-sec">${T('Items — biggest first')}</h2>
+        <div class="wr-ins-l">${its.map((g) => html`<div class="wr-ins-r"><div class="wr-ins-t"><b>${g.sku || g.name}</b>${g.sku ? html`<span>${g.name}</span>` : ''}${g.pos.length > 1 ? html`<span class="sub">PO ${g.pos.join(' · ')}</span>` : ''}${g.per ? html`<span class="sub">${T('{n} pcs/ctn', { n: fmtN(g.per) })}</span>` : ''}</div>
+          <div class="wr-ins-n"><b>${fmtN(g.ctns)}</b><span>${T('ctns')}</span>${g.pcs ? html`<em>${T('{n} pcs', { n: fmtN(g.pcs) })}</em>` : ''}</div></div>`)}
+          <div class="wr-ins-r tot"><div class="wr-ins-t"><b>${T('Total')}</b></div><div class="wr-ins-n"><b>${fmtN(its.reduce((a, g) => a + g.ctns, 0))}</b><span>${T('ctns')}</span>${pcs ? html`<em>${T('{n} pcs', { n: fmtN(pcs) })}</em>` : ''}</div></div></div>
+        ${papers.length ? html`<h2 class="wr-sec">${T('Papers')}</h2><div class="wr-ins-docs">${papers.map(({ k, i, f }) => html`<a class="wr-ins-doc" href="${`${B}/${x.r.c.id}/doc/${f.i}`}" target="_blank" rel="noopener">📄 ${k === 'other' ? f.name : T(k)}</a>`)}</div>` : ''}
+        <div class="wr-ins-bar"><button type="button" class="btn ghost wr-print" data-print>🖨 ${T('Print the list')}</button><span class="wr-ins-go2">${go}</span><p class="sub">${rc ? '' : T("Looking doesn't start anything.")}</p></div>
+      </div>` });
+  }));
+  // a delivery paper (DO, POD, receipt) of this container
+  router.get(`${B}/:cid/doc/:i`, G(async (req, res) => {
+    const x = await rowOf(req.params.cid); const f = (x.r.c.delivery_files || [])[Number(req.params.i)];
+    if (!f?.path) throw new HttpError(404, 'File not found');
+    const buf = await db.docs.download(f.path); const type = f.type || (/\.pdf$/i.test(f.name || '') ? 'application/pdf' : 'application/octet-stream');
+    const inline = /^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(type);
+    res.writeHead(200, { 'Content-Type': type, 'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(buf);
   }));
 
   // ── one container ─────────────────────────────────────────────────────────
