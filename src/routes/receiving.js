@@ -116,7 +116,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const isToday = x.d.date === today; const eta = String(x.r.eta || x.r.c.fwd?.eta || '').slice(0, 10);
     const when = later ? html`<b>${eta ? (eta <= today ? T('Arrived') : 'ETA') : '—'}</b>${eta ? html`<span>${T.day(eta)}</span>` : ''}`
       : html`<b>${isToday ? T('Today') : x.d.date === PL.addDays(today, 1) ? T('Tomorrow') : T.wk(x.d.date)}</b>${!isToday && x.d.date !== PL.addDays(today, 1) ? html`<span>${T.day(x.d.date)}</span>` : ''}${x.d.time ? html`<span>${x.d.time}</span>` : ''}`;
-    return html`<div class="${`wr-card wr-pv ${isToday ? 'today' : ''} ${later ? 'later' : ''}`}"><a class="wr-cover" href="${`${B}/${x.r.c.id}/inside`}" aria-label="${`${T("What's inside")} ${x.r.c.container_no || x.r.c.name || ''}`}"></a>
+    return html`<div class="${`wr-card wr-pv ${isToday ? 'today' : ''} ${later ? 'later' : ''}`}">
       <div class="wr-when">${when}</div>
       <div class="wr-main"><div class="wr-ttl"><b>${x.r.c.container_no || x.r.c.name || x.r.title}</b><span class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : ''].filter(Boolean).join(' · ')}</span></div>
         <div class="wr-meta"><span><b>${fmtN(x.r.cartons)}</b> ${T('ctns')}</span><span>${T.n(itemsOf(x).length, 'item')}</span>${later ? '' : docChips(x, T)}</div></div>

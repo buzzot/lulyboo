@@ -3861,3 +3861,12 @@
     form.addEventListener('change', sync); sync();
   });
 })();
+
+// Receiving cards: a tapped button stays pressed while the next page loads
+(function () {
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('.wr-acts a'); if (!a || e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    a.classList.add('wr-tap'); setTimeout(function () { a.classList.remove('wr-tap'); }, 4000);
+  });
+  window.addEventListener('pageshow', function () { document.querySelectorAll('.wr-acts a.wr-tap').forEach(function (a) { a.classList.remove('wr-tap'); }); });
+})();
