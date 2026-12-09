@@ -711,7 +711,7 @@ module.exports = function adminRoutes(router, { db, config }) {
         ${archiveButtons()}
       </div>
       <div class="table-wrap"><table class="list">
-        <thead><tr><th><input type="checkbox" data-checkall></th><th></th><th>Product</th><th>Category</th><th class="r">Factory price</th>${ST.seesLanded(ST.current()?.role) ? html`<th class="r">Landed</th><th class="r">Sugg. wholesale</th><th class="r">Margin</th>` : ''}<th class="r">MOQ</th><th class="r">Units/40HQ</th><th>Status</th><th>Score</th></tr></thead>
+        <thead><tr><th><input type="checkbox" data-checkall></th><th></th><th>Product</th><th>Category</th><th class="r">Factory price</th>${ST.seesLanded(ST.current()?.role) ? html`<th class="r">Landed</th><th class="r">Sugg. wholesale</th><th class="r">Margin</th>` : ''}<th class="r">MOQ</th><th class="r">Units/40HQ</th><th class="r" title="Cartons per pallet — actual (from receiving), set by us, or calculated">Ctns/pallet</th><th>Status</th><th>Score</th></tr></thead>
         <tbody>${slice.map(({ product: p, analysis: a }) => html`<tr>
           <td><input type="checkbox" name="ids" value="${p.id}" ${dup.byId.get(p.id)?.extra ? raw('data-dupextra') : ''}></td>
           <td class="thumb-cell">${imgs[p.id]?.[0] ? html`<img src="${urls[imgs[p.id][0].thumb_path] || ''}" alt="" loading="lazy">` : html`<span class="noimg">—</span>`}</td>
@@ -724,6 +724,7 @@ module.exports = function adminRoutes(router, { db, config }) {
           <td class="r ${a.margin_pct !== null && a.margin_pct < a.pricing.target_margin_pct ? 'neg' : ''}">${fmt.pct(a.margin_pct)}</td>` : ''}
           <td class="r">${fmt.num(p.moq)}</td>
           <td class="r">${fmt.num(a.fits['40HQ']?.units)}</td>
+          <td class="r">${(() => { const PA = require('../pallets'); const u = PA.used(p); const c = p.pallet_ctns_calc || PA.calcOf(p)?.ctns; return u ? html`<b>${u.n}</b> <span class="${`pl-tag ${u.src}`}">${u.src === 'calc' ? 'calc' : u.src}</span>${u.src !== 'calc' && c && c !== u.n ? html`<div class="sub">calc ${c}</div>` : ''}` : html`<span class="muted">—</span>`; })()}</td>
           <td>${statusPill(p.status)}</td><td>${p.score ? '★'.repeat(p.score) : ''}</td></tr>`)}</tbody>
       </table></div></form>
       ${filtered.length ? '' : html`<p class="muted">No products match.</p>`}
@@ -864,6 +865,19 @@ module.exports = function adminRoutes(router, { db, config }) {
     await db.update('products', { id: p.id }, { hts_original_code: original, hts_declare_code: code, hts_declare_pct: c.total, hts_verified_code: code, hts_checked_by: ST.current()?.name || null, hts_checked_at: new Date().toISOString(), updated_at: new Date().toISOString() });
     flash(res, 'ok', `${c.hts} saved as the code to declare${original && original !== code ? ` (original ${require('../customs').fmtHts(original)} kept)` : ''}`);
     res.redirect(`/admin/products/${p.id}#tab-customs`);
+  }));
+  // cartons per pallet: calculate from the carton size / set by hand / use calculated / clear
+  router.post('/admin/products/:id/pallet', G(async (req, res) => {
+    const { fields } = await parseForm(req); const PA = require('../pallets');
+    const p = await db.get('products', req.params.id); if (!p) throw new HttpError(404, 'Product not found');
+    const c = PA.calcOf(p); let patch = null; let msg = '';
+    if (fields.action === 'calc') { if (!c) { flash(res, 'error', 'Add the master carton size first'); return res.redirect(`/admin/products/${p.id}#tab-logistics`); } patch = { pallet_ctns_calc: c.ctns }; msg = `Calculated: ${c.ctns} cartons per pallet (${c.perLayer} × ${c.layers} layers)`; }
+    else if (fields.clear) { patch = { pallet_ctns_set: null }; msg = 'Cleared'; }
+    else if (fields.use === 'calc') { if (!c) { flash(res, 'error', 'Add the master carton size first'); return res.redirect(`/admin/products/${p.id}#tab-logistics`); } patch = { pallet_ctns_set: c.ctns, pallet_ctns_calc: c.ctns }; msg = `Set to ${c.ctns} cartons per pallet`; }
+    else { const n = Math.round(Number(fields.n)); if (!(n >= 1 && n <= 999)) { flash(res, 'error', 'Enter cartons per pallet (1–999)'); return res.redirect(`/admin/products/${p.id}#tab-logistics`); } patch = { pallet_ctns_set: n }; msg = `Set to ${n} cartons per pallet`; }
+    try { await db.update('products', { id: p.id }, { ...patch, updated_at: new Date().toISOString() }); flash(res, 'ok', msg); }
+    catch (e) { flash(res, 'error', /pallet_/.test(e.message) ? 'Run supabase/pallets.sql in Supabase first' : e.message); }
+    res.redirect(`/admin/products/${p.id}#tab-logistics`);
   }));
   router.post('/admin/products/:id/hts/keep', G(async (req, res) => {
     const p = await db.get('products', req.params.id); if (!p) throw new HttpError(404, 'Product not found');

@@ -134,6 +134,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const today = WH.laNow().day; const its = itemsOf(x); const pcs = its.reduce((a, g) => a + g.pcs, 0);
     const cbm = Number(x.r.cbm) || its.reduce((a, g) => a + g.cbm, 0); const pos = new Set(x.r.lines.map((l) => l.po).filter(Boolean));
     const eta = String(x.r.eta || x.r.c.fwd?.eta || '').slice(0, 10);
+    const pal = require('../pallets').forLines(x.r.lines, await db.list('products').catch(() => []), x.r.c.box);
     const when = x.d.date ? `${x.d.date === today ? T('Today') : x.d.date === PL.addDays(today, 1) ? T('Tomorrow') : ''} ${T.wk(x.d.date)} ${T.day(x.d.date)}${x.d.time ? ` · ${x.d.time}` : ''}`.trim()
       : `${T('Delivery not booked yet')}${eta ? ` · ETA ${T.day(eta)}` : ''}`;
     const papers = [...WH.DOCS.map(([k]) => k), 'other'].flatMap((k) => (x.docs[k] || []).map((f, i) => ({ k, i, f })));
@@ -143,7 +144,8 @@ module.exports = function receivingRoutes(router, { db, config }) {
       <div class="wr-ins">
         <div class="wr-ins-h"><div><h1>${x.r.c.container_no || x.r.c.name || x.r.title}</h1><div class="sub">${[x.r.c.box, x.r.c.container_no ? x.r.c.name : ''].filter(Boolean).join(' · ')}</div>
           <span class="${`wr-ins-when ${x.d.date ? '' : 'nb'}`}">🚚 ${when}</span></div><div class="wr-ins-go">${go}</div></div>
-        <div class="wr-ins-k">${kp(fmtN(x.r.cartons || its.reduce((a, g) => a + g.ctns, 0)), T('cartons'))}${kp(its.length, T.n(its.length, 'item').replace(/^[\d,]+ /, ''))}${cbm ? kp(cbm.toFixed(1), 'm³') : ''}${pcs ? kp(fmtN(pcs), T('pieces')) : ''}</div>
+        <div class="wr-ins-k">${kp(fmtN(x.r.cartons || its.reduce((a, g) => a + g.ctns, 0)), T('cartons'))}${kp(its.length, T.n(its.length, 'item').replace(/^[\d,]+ /, ''))}${cbm ? kp(cbm.toFixed(1), 'm³') : ''}${pcs ? kp(fmtN(pcs), T('pieces')) : ''}${pal.pallets ? kp(`≈ ${pal.pallets}`, T('pallets')) : ''}</div>
+        ${pal.pallets && (pal.def || pal.missing) ? html`<p class="sub wr-pfx">${pal.def ? T('≈ {n} pallets: usual for a {b} — no carton data yet', { n: pal.pallets, b: x.r.c.box || T('container') }) : T('≈ {n} pallets: {k} items from carton data, {m} estimated', { n: pal.pallets, k: pal.known, m: pal.missing })}</p>` : ''}
         <h2 class="wr-sec">${T('Items — biggest first')}</h2>
         <div class="wr-ins-l">${its.map((g) => html`<div class="wr-ins-r"><div class="wr-ins-t"><b>${g.sku || g.name}</b>${g.sku ? html`<span>${g.name}</span>` : ''}${g.pos.length > 1 ? html`<span class="sub">PO ${g.pos.join(' · ')}</span>` : ''}${g.per ? html`<span class="sub">${T('{n} pcs/ctn', { n: fmtN(g.per) })}</span>` : ''}</div>
           <div class="wr-ins-n"><b>${fmtN(g.ctns)}</b><span>${T('ctns')}</span>${g.pcs ? html`<em>${T('{n} pcs', { n: fmtN(g.pcs) })}</em>` : ''}</div></div>`)}

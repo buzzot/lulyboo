@@ -7537,3 +7537,49 @@ test('Inspection calendar: supplier asked 14 days before ready (POs within 7 day
   assert.match((await req(base, 'GET', `/admin/orders/inspections/calendar?m=${D(13).slice(0, 7)}`, { cookie })).text, new RegExp(`${i.ref} · PSI`));
   assert.equal((await req(base, 'POST', `/admin/inspect/${sg.id}/schedule`, { cookie: ann, form: { date: D(20) } })).status, 404);
 });
+
+test('cartons per pallet: calculated / set / actual from receiving; container pallets; weekly pallet forecast for admin + warehouse manager', async (t) => {
+  const PA = require('../src/pallets'); const PL = require('../src/planning'); const WH = require('../src/warehouse');
+  // 48×38×15 carton on a 48×40" pallet, 218 cm loaded: 2×2=4 or 2×2… best way round, (218-14.5)/15 = 13 layers
+  const c = PA.calc(48, 38, 15); assert.equal(c.layers, 13); assert.equal(c.perLayer, Math.max(Math.floor(121.9 / 48) * Math.floor(101.6 / 38), Math.floor(121.9 / 38) * Math.floor(101.6 / 48))); assert.equal(c.ctns, c.perLayer * 13);
+  assert.equal(PA.calc(0, 10, 10), null);
+  assert.deepEqual(PA.used({ pallet_ctns_actual: 96, pallet_ctns_set: 90, pallet_ctns_calc: 104 }), { n: 96, src: 'actual' });
+  assert.deepEqual(PA.used({ pallet_ctns_set: 90, pallet_ctns_calc: 104 }), { n: 90, src: 'set' });
+  // container: no data → default; partial → rest estimated from this container's volume per pallet
+  assert.equal(PA.forLines([{ sku: 'X', cartons: 500 }], [], '40HQ').pallets, 40); assert.equal(PA.forLines([{ sku: 'X', cartons: 500 }], [], '40GP').pallets, 30); assert.equal(PA.forLines([{ sku: 'X', cartons: 50 }], [], '20GP').pallets, 20);
+  const fl = PA.forLines([{ sku: 'A-1', cartons: 200, cbm: 10 }, { sku: 'B', cartons: 100, cbm: 5 }], [{ supplier_sku: 'a1', pallet_ctns_set: 50 }], '40HQ');
+  assert.equal(fl.pallets, 4 + 2); assert.equal(fl.known, 1); assert.equal(fl.missing, 1);
+
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const s = await db.insert('suppliers', { name: 'Shenzhen Kean' });
+  const p = await db.insert('products', { supplier_id: s.id, product_name: 'Glass bottle', supplier_sku: 'LB-BTL-260', unit_price: 1, units_per_carton: 48, carton_l_cm: 48, carton_w_cm: 38, carton_h_cm: 15 });
+  await req(base, 'POST', `/admin/products/${p.id}/pallet`, { cookie: owner, form: { action: 'calc' } });
+  assert.equal((await db.get('products', p.id)).pallet_ctns_calc, c.ctns);
+  await req(base, 'POST', `/admin/products/${p.id}/pallet`, { cookie: owner, form: { action: 'set', n: '90' } });
+  assert.equal((await db.get('products', p.id)).pallet_ctns_set, 90);
+  const pg = (await req(base, 'GET', `/admin/products/${p.id}`, { cookie: owner })).text;
+  assert.match(pg, /Cartons per pallet|cartons per pallet/); assert.match(pg, /Used for pallet forecasts: <b>90<\/b>/);
+  assert.match((await req(base, 'GET', '/admin/products', { cookie: owner })).text, /Ctns\/pallet/);
+  // receiving fills the actual: largest single-item pallet (loose cartons don't count)
+  const T = WH.laNow().day;
+  const cont = await db.insert('plan_containers', { name: 'NB0040', box: '40HQ', container_no: 'CSGU6372623', fwd: { atd: PL.addDays(T, -20), eta: PL.addDays(T, -2), ata: PL.addDays(T, -2), arrived: true }, delivery: { date: PL.addDays(T, 2), time: '8:30' } });
+  const o1 = await db.insert('plan_orders', { supplier_id: s.id, po: '600030', sku: 'LB-BTL-260', product: 'Glass bottle', qty: 9600, cartons: 200, cbm: 6, container_id: cont.id, shipped: true });
+  const rc = await db.insert('wh_receipts', { container_id: cont.id, status: 'unloading', title: 'CSGU6372623', lines: [{ id: o1.id, po: '600030', sku: 'LB-BTL-260', name: 'Glass bottle', expected: 200, pallets: [{ n: 1, ctns: 96 }, { n: 2, ctns: 88 }, { n: 0, ctns: 16, loose: true }], note: '', photos: [] }], log: [] });
+  await require('../src/receiving').submit(db, { rc, by: 'Jess' });
+  const pa = await db.get('products', p.id); assert.equal(pa.pallet_ctns_actual, 96); assert.equal(pa.pallet_actual_info.best.cont, 'CSGU6372623');
+  assert.deepEqual(PA.used(pa), { n: 96, src: 'actual' });
+  // forecast: booked container in this week + one estimated from the ETA (no data → 40GP default)
+  const c2 = await db.insert('plan_containers', { name: 'YN0050', box: '40GP', container_no: 'SEGU5928655', fwd: { atd: PL.addDays(T, -10), eta: PL.addDays(T, 10) } });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '200019', sku: 'LB-CUP-1', product: 'Cup', qty: 9720, cartons: 810, container_id: c2.id, shipped: true });
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Mia', username: 'miapf', email: 'miapf@lulyboo.com', role: 'whmanager', password: 'temp-pass-1234' } });
+  const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'miapf', password: 'temp-pass-1234' } }));
+  const mia = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'mia-pass-5678x', confirm: 'mia-pass-5678x' } }));
+  for (const ckv of [owner, mia]) {
+    const f = await req(base, 'GET', '/admin/warehouse/pallets', { cookie: ckv }); assert.equal(f.status, 200);
+    assert.match(f.text, /CSGU 6372623/); assert.match(f.text, /SEGU 5928655/); assert.match(f.text, /<b>30<\/b>/, '40GP default'); assert.match(f.text, /<b>3<\/b>/, '200 ÷ 96 → 3 pallets');
+    assert.match(f.text, /not booked · ETA/); assert.match(f.text, /Week of/); assert.doesNotMatch(f.text, /Shenzhen Kean/);
+  }
+  assert.match((await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text, /Pallet forecast/);
+});

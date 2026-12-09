@@ -97,6 +97,8 @@ const ES = {
 // plurals: [one, many]
 const PLURAL = {
   item: { en: ['item', 'items'], es: ['artículo', 'artículos'] },
+  'pallets': 'tarimas', '≈ {n} pallets: usual for a {b} — no carton data yet': '≈ {n} tarimas: lo normal para un {b} — aún sin datos de cajas', 'container': 'contenedor',
+  '≈ {n} pallets: {k} items from carton data, {m} estimated': '≈ {n} tarimas: {k} artículos con datos de cajas, {m} estimados',
   // history
   'History': 'Historial', 'Waiting review': 'Esperando revisión', '{n} different': '{n} diferentes', 'All match': 'Todo coincide', 'Container, PO or SKU…': 'Contenedor, PO o SKU…',
   'Search': 'Buscar', 'With differences': 'Con diferencias', 'All': 'Todos', 'Nothing found.': 'No se encontró nada.', 'No receivings yet.': 'Todavía no hay recepciones.',

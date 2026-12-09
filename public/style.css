@@ -4873,3 +4873,24 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 .wr-acts .wr-go:active{filter:brightness(.88)}
 .wr-acts a.wr-tap{transform:scale(.95);opacity:.85}
 @media (prefers-reduced-motion:reduce){.wr-acts a:active,.wr-acts a.wr-tap{transform:none}}
+
+/* Cartons per pallet (product → Logistics) */
+.pl-card .sec .sub{font-weight:400;margin-left:4px}
+.pl-row{display:grid;grid-template-columns:150px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.pl-row:first-of-type{border-top:0}
+.pl-k{font-weight:600}.pl-k .sub{display:block;font-weight:400;font-size:12px}.pl-v{font-size:20px}.pl-fx{font-size:12px;color:var(--muted);margin-top:3px}
+.pl-set input{width:80px}.pl-set .btn{vertical-align:middle}
+.pl-used{background:#faf7f2;border:1px dashed #d8cfc3;border-radius:10px;padding:8px 12px;margin-top:8px;font-size:13px}
+.pl-tag{font-size:11px;font-weight:700;border-radius:6px;padding:1px 6px;white-space:nowrap}.pl-tag.actual{background:#e9f5ee;color:#1d5a36}.pl-tag.set{background:#eaf1fb;color:#24508a}.pl-tag.calc{background:#f1eee9;color:#6b645c}.pl-tag.def{background:#fff4e0;color:#7a4a00}
+@media (max-width:700px){.pl-row{grid-template-columns:1fr}}
+/* Pallet forecast */
+.pf-card{padding:18px 20px}
+.pf-chart{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px;align-items:end;height:220px}
+.pf-col{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}
+.pf-col b{font-size:15px;margin-bottom:4px;min-height:20px}.pf-col span{font-size:12px;color:var(--muted);margin-top:6px;white-space:nowrap}
+.pf-bar{width:100%;max-width:90px;display:flex;flex-direction:column-reverse;border-radius:8px 8px 3px 3px;overflow:hidden;min-height:2px}
+.pf-bar i,.pf-leg i{display:block}.pf-bar i.bk,.pf-leg i.bk{background:#c94f45}.pf-bar i.es,.pf-leg i.es{background:repeating-linear-gradient(45deg,#e7a49d,#e7a49d 6px,#f1c4bf 6px,#f1c4bf 12px)}
+.pf-leg i{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin:0 4px 0 8px}.pf-leg i:first-child{margin-left:0}
+.pf-t tr.pf-wk th{background:#faf8f5;text-align:left;font-size:13px;text-transform:none;letter-spacing:0;color:var(--ink)}.pf-t tr.pf-wk th.r{text-align:right}
+.wr-pfx{margin:-6px 0 10px}
+.lg-grid > .pl-card{grid-column:1/-1}
+.pl-set{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.pl-set .pl-fx{flex-basis:100%;margin:0}.pl-set input{width:84px;flex:0 0 auto}

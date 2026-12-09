@@ -210,6 +210,21 @@ function renderWorkspace(c) {
     </details>
   </section>`;
 
+  // ── Pallet: cartons per pallet — calculated / set by us / actual from receiving; planning uses actual → set → calculated
+  function palletCard(p) {
+    const PA = require('../pallets'); const c = PA.calcOf(p); const u = PA.used(p); const info = p.pallet_actual_info || {};
+    const tag = (src) => html`<span class="${`pl-tag ${src}`}">${{ actual: 'Actual', set: 'Set', calc: 'Calculated' }[src]}</span>`;
+    const act = `/admin/products/${p.id}/pallet`;
+    return html`<section class="card pl-card" id="pallet"><h2 class="sec">Pallet <span class="sub">cartons per pallet</span></h2>
+      <div class="pl-row"><span class="pl-k">Calculated</span><div>${p.pallet_ctns_calc ? html`<b class="pl-v">${p.pallet_ctns_calc}</b> <span class="sub">ctns</span>` : html`<span class="muted">${c ? 'not saved yet' : 'needs the carton size'}</span>`}
+        ${c ? html`<div class="pl-fx">${c.perLayer} per layer × ${c.layers} layers · carton ${c.carton.join(' × ')} cm on a 48 × 40″ pallet, max ${PA.PALLET.maxH} cm loaded</div>` : ''}</div>
+        ${c ? html`<form method="post" action="${act}"><input type="hidden" name="action" value="calc"><button class="btn ghost small">↻ Calculate</button></form>` : html`<span></span>`}</div>
+      <div class="pl-row"><span class="pl-k">Set by us</span><form method="post" action="${act}" class="pl-set"><input type="hidden" name="action" value="set"><input name="n" type="number" min="1" max="999" value="${p.pallet_ctns_set || ''}" placeholder="—" aria-label="Cartons per pallet, set by us"> <span class="sub">ctns</span> <button class="btn ghost small">Save</button>${c ? html` <button class="btn ghost small" name="use" value="calc">Use calculated</button>` : ''}${p.pallet_ctns_set ? html` <button class="link small" name="clear" value="1">Clear</button>` : ''}<div class="pl-fx">Optional — e.g. what the warehouse likes to build</div></form><span></span></div>
+      <div class="pl-row"><span class="pl-k">Actual <span class="sub">from receiving</span></span><div>${p.pallet_ctns_actual ? html`<b class="pl-v">${p.pallet_ctns_actual}</b> <span class="sub">ctns</span>
+        <div class="pl-fx">Largest single-item pallet${info.best ? ` · ${info.best.cont || 'container'}, ${info.best.at || ''}` : ''}${(info.seen || []).length > 1 ? ` · last ${info.seen.length} receivings: ${info.seen.map((x) => x.max).join(', ')}` : ''}</div>` : html`<span class="muted">filled in when a container with this SKU is received</span>`}</div><span></span></div>
+      <div class="pl-used">${u ? html`Used for pallet forecasts: <b>${u.n}</b> ${tag(u.src)}` : html`No number yet — forecasts use the container default`} <span class="sub">· order: Actual → Set → Calculated</span></div></section>`;
+  }
+
   // ── Logistics ─────────────────────────────────────────────
   const dims = [p.carton_l_cm, p.carton_w_cm, p.carton_h_cm];
   const carton = dims.every(has) ? `${dims.join(' × ')} cm` : null;
@@ -223,6 +238,7 @@ function renderWorkspace(c) {
           ${spec('Carton volume', a.carton_cbm ? `${a.carton_cbm} CBM` : none)}${spec('Volume per unit', a.unit_cbm ? `${a.unit_cbm} CBM` : none)}
           ${spec('MOQ in cartons', a.moq_cartons ? `${a.moq_cartons} cartons · ${a.moq_cbm ?? '—'} CBM` : none)}
         </dl></section>
+      ${palletCard(p)}
       <section class="card"><h2 class="sec">Container capacity</h2>
         <div class="table-wrap"><table class="list compact cap">
           <thead><tr><th>Container</th><th class="r">Calculated</th><th class="r">Supplier says</th><th class="r">Fill</th><th>Check</th></tr></thead>

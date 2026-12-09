@@ -171,6 +171,8 @@ async function submit(db, { rc, notes = {}, photos = {}, note = '', by = '', con
   // the receiving report is our warehouse receipt — made again on every submit, replacing the earlier one
   await fileReport(db, await db.get('wh_receipts', rc.id).catch(() => ({ ...done, report, status: 'submitted' })), by);
   await announce(db, config, { ...done, status: 'submitted', report, submitted_at: now(), submitted_by: by }, 'done').catch((e) => console.error('Receiving done notice failed:', e.message));
+  // the largest single-item pallet per SKU → the product's actual cartons per pallet
+  await require('./pallets').recordActual(db, { ...done, lines, submitted_at: now() }).catch((e) => console.error('Pallet actuals failed:', e.message));
   return { ...done, status: 'submitted', report };
 }
 // the receiving report(s) this receipt filed on the container (not a receipt the trucker / warehouse sent)
