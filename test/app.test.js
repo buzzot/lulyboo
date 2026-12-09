@@ -6111,6 +6111,18 @@ test('warehouse receiving: warehouse role only sees Receiving; arrival photos �
   assert.equal((await db.get('plan_orders', b.id)).received_qty, 216); assert.equal((await db.get('plan_orders', a.id)).received_qty, 240);
   assert.ok((await db.get('plan_containers', c.id)).delivered_at);
   assert.ok(db.tables.supplier_activities.some((x) => /Shortage/.test(x.summary)));
+  // 5) History: the warehouse finds it again — by container, by SKU (with that item's count), filters; read-only detail
+  { const h = (await req(base, 'GET', '/admin/wh/history', { cookie: jess })).text;
+    assert.match(h, /TCLU9707538/); assert.match(h, /1 different/); assert.match(h, /456 \/ 460/); assert.doesNotMatch(h, /Ningbo Coooko/);
+    const hs = (await req(base, 'GET', '/admin/wh/history?q=lb-sb-02', { cookie: jess })).text; assert.match(hs, /wr-hit">LB-SB-02 · 216/);
+    assert.doesNotMatch((await req(base, 'GET', '/admin/wh/history?q=ZZZZ', { cookie: jess })).text, /TCLU9707538/);
+    assert.match((await req(base, 'GET', '/admin/wh/history?f=diff', { cookie: jess })).text, /TCLU9707538/);
+    assert.doesNotMatch((await req(base, 'GET', '/admin/wh/history?f=wait', { cookie: jess })).text, /TCLU9707538/);
+    const d = await req(base, 'GET', `/admin/wh/history/${rc.id}`, { cookie: jess });
+    assert.equal(d.status, 200); assert.match(d.text, /4 cartons missing/); assert.match(d.text, /Receiving report/); assert.doesNotMatch(d.text, /ap-add|ap-x|Ningbo Coooko/, 'read-only, no supplier');
+    const i = (await db.get('plan_containers', c.id)).delivery_files.findIndex((f) => f.kind === 'Warehouse receipt');
+    assert.equal((await req(base, 'GET', `/admin/wh/history/${rc.id}/doc/${i}`, { cookie: jess })).status, 200);
+    assert.match((await req(base, 'GET', '/admin/wh', { cookie: jess })).text, /href="\/admin\/wh\/history"/); }
 });
 
 test('warehouse receiving: seal number different from the shipping documents → flagged + notified; report PDF', async () => {

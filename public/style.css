@@ -4845,3 +4845,20 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 @media print{.wr-ins-bar,.wr-ins-go,.wr-top,.wr-lang{display:none!important}.wr-ins-r{break-inside:avoid}}
 @media (min-width:601px){.wr-ins-go2{display:none}}
 @media (max-width:600px){.wr-ins-go2{flex:1;display:flex}.wr-ins-go2 .btn{flex:1}}
+
+/* Receiving: Deliveries | History */
+.wr-tabs{display:flex;background:#ebe7e1;border-radius:12px;padding:3px;margin:4px 0 14px;max-width:420px}
+.wr-tabs a{flex:1;text-align:center;padding:9px;border-radius:9px;font-weight:700;font-size:14.5px;color:#6b645c;text-decoration:none}
+.wr-tabs a.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.wr-hs{display:flex;gap:8px;margin-bottom:8px;max-width:640px}.wr-hs input{flex:1;min-width:0;font-size:16px}
+.wr-hf{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}.wr-hf a{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;color:var(--ink);text-decoration:none}
+.wr-hf a.on{background:var(--ink);color:#fff;border-color:var(--ink)}.wr-hf a.clr{color:var(--muted)}
+.wr-hl{max-width:900px}
+.wr-hc{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:12px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:14px;padding:11px 14px;margin-bottom:7px;color:var(--ink);text-decoration:none}
+.wr-hd b{display:block;font-size:19px}.wr-hd span{font-size:12px;color:var(--muted)}
+.wr-hm b{display:block;font-family:ui-monospace,Menlo,monospace;font-size:15.5px;letter-spacing:.02em}.wr-hm .sub{display:block;font-size:12.5px}
+.wr-hit{display:inline-block;margin:4px 4px 0 0;font-size:12px;color:#4b3290;background:#f3eefb;border-radius:6px;padding:1px 7px}
+.wr-hr{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px}.wr-hby{font-size:12px}
+.wr-st{font-size:12px;font-weight:700;border-radius:7px;padding:2px 8px;white-space:nowrap}.wr-st.ok{background:#e9f5ee;color:#1d5a36}.wr-st.diff{background:#fdf0e8;color:#8a4214}.wr-st.wait{background:#fff4e0;color:#7a4a00}
+.wr-hnote{background:#fdf0e8;border:1px solid #f1cfb3;border-radius:10px;padding:8px 12px;font-size:13.5px;color:#7a3e10;margin:6px 0;max-width:900px}
+@media (max-width:600px){.wr-hby{display:none}.wr-hc{gap:10px;padding:10px 12px}}

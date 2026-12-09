@@ -97,6 +97,10 @@ const ES = {
 // plurals: [one, many]
 const PLURAL = {
   item: { en: ['item', 'items'], es: ['artículo', 'artículos'] },
+  // history
+  'History': 'Historial', 'Waiting review': 'Esperando revisión', '{n} different': '{n} diferentes', 'All match': 'Todo coincide', 'Container, PO or SKU…': 'Contenedor, PO o SKU…',
+  'Search': 'Buscar', 'With differences': 'Con diferencias', 'All': 'Todos', 'Nothing found.': 'No se encontró nada.', 'No receivings yet.': 'Todavía no hay recepciones.',
+  'received': 'recibido', 'of {n} ctns': 'de {n} cajas', 'different': 'diferentes', 'Items': 'Artículos', 'Receiving report': 'Reporte de recepción',
   // what's inside
   "What's inside": 'Qué trae', 'Coming — delivery not booked yet': 'En camino — entrega sin programar', 'Arrived': 'Llegó', 'Delivery not booked yet': 'Entrega sin programar',
   'Start receiving': 'Empezar a recibir', 'cartons': 'cajas', 'pieces': 'piezas', 'Items — biggest first': 'Artículos — de mayor a menor', '{n} pcs/ctn': '{n} pzs/caja', '{n} pcs': '{n} pzs',

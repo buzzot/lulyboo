@@ -2,6 +2,9 @@
 // Warehouse receiving — phone / tablet screens for the warehouse team (role "warehouse"), and the admin review.
 //   GET  /admin/wh                               deliveries: today, coming up, being unloaded
 //   GET  /admin/wh/:cid                          one container: Arrival photos → Unload (items) → Check & submit
+//   GET  /admin/wh/history?q=&f=diff|wait        past receivings — search by container, PO or SKU
+//   GET  /admin/wh/history/:rid                  one past receiving, read-only (counts, pallets, notes, photos, papers)
+//   GET  /admin/wh/history/:rid/doc/:i           a paper of that container (POD, receiving report, DO)
 //   GET  /admin/wh/:cid/inside                   what's inside — items, cartons, pieces, papers — without starting to receive
 //   GET  /admin/wh/:cid/doc/:i                   a delivery paper of this container (DO, POD, receipt)
 //   POST /admin/wh/:cid/start                    arrival photos (container, driver's papers), seal no.
@@ -99,6 +102,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const tdy = sched.filter((x) => x.d.date === today); const tmr = sched.filter((x) => x.d.date === PL.addDays(today, 1));
     wpage(req, res, { title: 'Receiving', wide: true, body: html`
       <div class="wr-head"><h1>${T('Receiving')}</h1><span class="sub">${T.wk(today)} ${T.day(today)}</span></div>
+      ${tabs(T, 'now')}
       <div class="wr-kpis">${kpi(busy.length, T('Unloading now'), busy.length ? T('{n} ctns counted', { n: fmtN(busy.reduce((a, x) => a + RV.summary(rcOf(x)).got, 0)) }) : '', busy.length ? 'amb' : '')}${kpi(tdy.length, T('Today'), tdy.map((x) => x.d.time).filter(Boolean).join(' · ') || (tdy.length ? '' : T('no delivery')), tdy.length ? 'red' : '')}${kpi(tmr.length, T('Tomorrow'), tmr.map((x) => x.d.time).filter(Boolean).join(' · '))}${kpi(inWk.length, T('Next 7 days'), T('{n} cartons', { n: fmtN(inWk.reduce((a, x) => a + x.r.cartons, 0)) }))}</div>
       ${busy.length ? html`<h2 class="wr-sec">${T('Unloading now')}</h2><div class="wr-cards">${busy.map(card)}</div>` : ''}
       <h2 class="wr-sec">${T('Deliveries')}</h2>
@@ -152,6 +156,62 @@ module.exports = function receivingRoutes(router, { db, config }) {
   router.get(`${B}/:cid/doc/:i`, G(async (req, res) => {
     const x = await rowOf(req.params.cid); const f = (x.r.c.delivery_files || [])[Number(req.params.i)];
     if (!f?.path) throw new HttpError(404, 'File not found');
+    const buf = await db.docs.download(f.path); const type = f.type || (/\.pdf$/i.test(f.name || '') ? 'application/pdf' : 'application/octet-stream');
+    const inline = /^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(type);
+    res.writeHead(200, { 'Content-Type': type, 'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(buf);
+  }));
+
+  // ── History: past receivings (submitted / reviewed), read-only ──
+  const tabs = (T, on) => html`<nav class="wr-tabs" aria-label="${T('Receiving')}"><a href="${B}" class="${on === 'now' ? 'on' : ''}">${T('Deliveries')}</a><a href="${`${B}/history`}" class="${on === 'hist' ? 'on' : ''}">${T('History')}</a></nav>`;
+  const contOf = (c, rc) => ({ no: c?.container_no || c?.fwd?.container_no || rc.title || c?.name || '—', box: c?.box || '', name: c?.container_no || c?.fwd?.container_no ? c?.name || '' : '' });
+  const whoOf = (rc) => [...new Set([rc.started_by, ...(rc.lines || []).flatMap((l) => (l.pallets || []).map((p) => p.by)), rc.submitted_by].filter(Boolean))];
+  const resTag = (rc, s, T) => (rc.status === 'submitted' ? html`<span class="wr-st wait">${T('Waiting review')}</span>` : s.diffs.length ? html`<span class="wr-st diff">${T('{n} different', { n: s.diffs.length })}</span>` : html`<span class="wr-st ok">✓ ${T('All match')}</span>`);
+  const pastOf = async () => { const rcs = (await RV.all(db)).filter((r) => ['submitted', 'reviewed'].includes(r.status));
+    const cs = Object.fromEntries((await db.list('plan_containers').catch(() => [])).map((c) => [c.id, c]));
+    return rcs.map((rc) => ({ rc, c: cs[rc.container_id] || null, s: RV.summary(rc), at: String(rc.submitted_at || rc.started_at || rc.created_at || '').slice(0, 10) })).sort((a, b) => b.at.localeCompare(a.at)); };
+  const laDay = (v) => (v ? new Date(v).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }) : '');
+  router.get(`${B}/history`, G(async (req, res) => {
+    const T = Tq(req); const q = String(req.query.q || '').trim(); const f = ['diff', 'wait'].includes(req.query.f) ? req.query.f : '';
+    const Q = q.toUpperCase().replace(/\s+/g, '');
+    let list = (await pastOf()).map((x) => ({ ...x, day: laDay(x.rc.submitted_at || x.rc.started_at) || x.at }));
+    if (f === 'diff') list = list.filter((x) => x.s.diffs.length); if (f === 'wait') list = list.filter((x) => x.rc.status === 'submitted');
+    if (Q) list = list.map((x) => { const k = contOf(x.c, x.rc); const inCont = [k.no, k.name, x.c?.name].filter(Boolean).join(' ').toUpperCase().replace(/\s+/g, '').includes(Q);
+      const hits = x.s.lines.filter((l) => [l.sku, l.name, l.po].filter(Boolean).join(' ').toUpperCase().replace(/\s+/g, '').includes(Q)); return inCont || hits.length ? { ...x, hits: inCont ? [] : hits } : null; }).filter(Boolean);
+    const link = (o) => { const u = new URLSearchParams(Object.entries({ q, f, ...o }).filter(([, v]) => v)).toString(); return `${B}/history${u ? `?${u}` : ''}`; };
+    const months = []; for (const x of list) { const m = x.day.slice(0, 7); let g = months.find((y) => y.m === m); if (!g) months.push(g = { m, xs: [] }); g.xs.push(x); }
+    const mName = (m) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString(T.lang === 'es' ? 'es-MX' : 'en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const row = (x) => { const k = contOf(x.c, x.rc); const pal = (l) => (l.pallets || []).filter((p) => !p.loose).length;
+      return html`<a class="wr-hc" href="${`${B}/history/${x.rc.id}`}"><div class="wr-hd"><b>${Number(x.day.slice(8))}</b><span>${T.wk(x.day)}</span></div>
+        <div class="wr-hm"><b>${k.no}</b><span class="sub">${[k.box, `${fmtN(x.s.got)} / ${fmtN(x.s.expected)} ${T('ctns')}`, T.n(x.s.pallets, 'pallet')].filter(Boolean).join(' · ')}</span>
+          ${(x.hits || []).map((l) => html`<span class="wr-hit">${l.sku || l.name} · ${fmtN(l.got)} ${T('ctns')} · ${T.n(pal(l), 'pallet')}${l.diff ? ` · ${l.diff > 0 ? '+' : ''}${l.diff}` : ''}</span>`)}</div>
+        <div class="wr-hr">${resTag(x.rc, x.s, T)}<span class="sub wr-hby">${whoOf(x.rc).join(', ')}</span></div></a>`; };
+    wpage(req, res, { title: 'History', wide: true, body: html`
+      <div class="wr-head"><h1>${T('Receiving')}</h1></div>${tabs(T, 'hist')}
+      <form method="get" action="${`${B}/history`}" class="wr-hs"><input type="search" name="q" value="${q}" placeholder="${T('Container, PO or SKU…')}" aria-label="${T('Search')}">${f ? html`<input type="hidden" name="f" value="${f}">` : ''}<button class="btn ghost">${T('Search')}</button></form>
+      <div class="wr-hf">${[['', 'All'], ['diff', 'With differences'], ['wait', 'Waiting review']].map(([k, l]) => html`<a href="${link({ f: k })}" class="${f === k ? 'on' : ''}">${T(l)}</a>`)}${q ? html`<a href="${link({ q: '' })}" class="clr">× ${q}</a>` : ''}</div>
+      ${list.length ? months.map((g) => html`<h2 class="wr-sec">${mName(g.m)}</h2><div class="wr-hl">${g.xs.map(row)}</div>`) : html`<p class="wr-empty">${q || f ? T('Nothing found.') : T('No receivings yet.')}</p>`}` });
+  }));
+  router.get(`${B}/history/:rid`, G(async (req, res) => {
+    const T = Tq(req); const rc = await db.get('wh_receipts', req.params.rid).catch(() => null);
+    if (!rc || !['submitted', 'reviewed'].includes(rc.status)) throw new HttpError(404, 'Not found');
+    const c = await db.get('plan_containers', rc.container_id).catch(() => null); const k = contOf(c, rc); const s = RV.summary(rc);
+    const day = laDay(rc.submitted_at || rc.started_at); const who = whoOf(rc);
+    // the receiving report, and the trucker's papers (not the arrival photos filed as POD — those are shown above)
+    const papers = (c?.delivery_files || []).map((f, i) => ({ f, i })).filter(({ f }) => f.kind === 'Warehouse receipt' || (['Proof of delivery', 'Delivery order'].includes(f.kind || 'Proof of delivery') && !/^receiving\//.test(f.path || '')));
+    const kp = (n, l) => html`<div><b>${n}</b><span>${l}</span></div>`;
+    wpage(req, res, { title: 'History', back: `${B}/history`, wide: true, body: html`
+      <div class="wr-chead"><div><h1>${k.no}</h1><div class="sub">${[k.box, k.name, day ? `${T('received')} ${T.wk(day)} ${T.day(day)}${rc.started_at && rc.submitted_at ? `, ${tm(rc.started_at)}–${tm(rc.submitted_at)}` : ''}` : '', who.join(', ')].filter(Boolean).join(' · ')}</div></div>${resTag(rc, s, T)}</div>
+      <div class="wr-ins-k">${kp(fmtN(s.got), T('of {n} ctns', { n: fmtN(s.expected) }))}${kp(s.pallets, T.n(s.pallets, 'pallet').replace(/^[\d,]+ /, ''))}${kp(s.diffs.length, T('different'))}${rc.seal_no ? kp(rc.seal_no, `${T('Seal number')}${rc.seal_off ? ' ⚠' : ''}`) : ''}</div>
+      ${rc.report?.note ? html`<p class="wr-hnote">📝 ${rc.report.note}${rc.submitted_by ? ` — ${rc.submitted_by}` : ''}</p>` : ''}
+      <h2 class="wr-sec">${T('Items')}</h2>${lineList(rc, s, rc.container_id, false, T)}
+      ${s.lines.some((l) => l.note) ? html`<div class="wr-hnotes">${s.lines.filter((l) => l.note).map((l) => html`<p class="wr-hnote"><b>${l.sku || l.name}</b> ${l.got} / ${l.expected} — ${l.note}</p>`)}</div>` : ''}
+      ${ARRK.some(([kk]) => (rc.arrival?.[kk] || []).length) ? html`<h2 class="wr-sec">${T('Arrival photos')}</h2>` : ''}${html`<div class="ap">${ARRK.map(([kk, label]) => { const xs = rc.arrival?.[kk] || []; return xs.length ? html`<div class="ap-k"><div class="ap-h">${T(label)} <span class="ap-n">${xs.length}</span></div><div class="ap-row">${xs.map((f) => html`<span class="ap-ph">${photo(rc.id, f, '', `arr-${kk}`)}</span>`)}</div></div>` : ''; })}</div>`}
+      ${papers.length ? html`<h2 class="wr-sec">${T('Papers')}</h2><div class="wr-ins-docs">${papers.map(({ f, i }) => html`<a class="wr-ins-doc" href="${`${B}/history/${rc.id}/doc/${i}`}" target="_blank" rel="noopener">📄 ${f.kind === 'Warehouse receipt' ? T('Receiving report') : T(f.kind || 'Proof of delivery')}</a>`)}</div>` : ''}` });
+  }));
+  router.get(`${B}/history/:rid/doc/:i`, G(async (req, res) => {
+    const rc = await db.get('wh_receipts', req.params.rid).catch(() => null); if (!rc) throw new HttpError(404, 'Not found');
+    const c = await db.get('plan_containers', rc.container_id).catch(() => null); const f = (c?.delivery_files || [])[Number(req.params.i)];
+    if (!f?.path || !['Proof of delivery', 'Warehouse receipt', 'Delivery order'].includes(f.kind || 'Proof of delivery')) throw new HttpError(404, 'File not found');
     const buf = await db.docs.download(f.path); const type = f.type || (/\.pdf$/i.test(f.name || '') ? 'application/pdf' : 'application/octet-stream');
     const inline = /^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(type);
     res.writeHead(200, { 'Content-Type': type, 'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(buf);
