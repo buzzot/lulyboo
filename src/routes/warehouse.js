@@ -98,7 +98,7 @@ module.exports = function warehouseRoutes(router, { db, config }) {
         ${cno(x) && ref.replace(/\s/g, '') === cno(x) ? '' : html`<div class="wh-cno">${cno(x) ? html`<span class="cu-mono">${fmtC(cno(x))}</span>` : html`<span class="sub">no container no. yet</span>`}</div>`}</div>`; };
     const row = (x) => { const s = STATE[x.state] || STATE.unplanned; const c = x.r.c;
       return html`<tr id="${`c-${c.id}`}" class="${x.risk ? 'risk' : ''}">
-        <td class="wh-when">${x.d.date ? html`<b>${x.d.time || '—'}</b><div class="sub">${wk(x.d.date)} ${sh(x.d.date)}</div>` : html`<span class="sub">—</span>`}</td>
+        <td class="wh-when">${x.d.date ? html`<b>${wk(x.d.date)} ${sh(x.d.date)}</b><div class="sub">${x.d.time || 'time tbc'}</div>` : html`<span class="sub">—</span>`}</td>
         <td>${contCell(x)}</td>
         <td class="r">${x.r.cartons ? html`${x.r.cartons}<span class="sub"> ctns</span>` : '—'}<div class="sub">${x.r.cbm ? `${x.r.cbm.toFixed(1)} m³` : ''}</div></td>
         <td>${lfdTag(x)}<div class="sub">${x.r.arrivedOn ? `arrived ${sh(x.r.arrivedOn)}` : x.r.eta ? `ETA ${sh(x.r.eta)}` : ''}${x.d.port_appt ? ` · port appt ${sh(x.d.port_appt)}` : ''}</div></td>
@@ -117,7 +117,7 @@ module.exports = function warehouseRoutes(router, { db, config }) {
       const count = !rc ? html`<span class="sub">no warehouse count</span>` : rc.status === 'submitted' ? html`<span class="cp-tag warn">To review</span>${sm.diffs.length ? html`<div class="sub">${sm.diffs.length} item${sm.diffs.length > 1 ? 's' : ''} different</div>` : ''}`
         : !sm.diffs.length ? html`<span class="cp-tag ok">✓ All match</span>` : html`${short ? html`<span class="cp-tag bad">${short} ctns short</span> ` : ''}${over ? html`<span class="cp-tag warn">+${over} over</span>` : ''}`;
       return html`<tr id="${`c-${x.r.c.id}`}">
-        <td class="wh-when"><b>${rc?.started_at ? hm(rc.started_at) : '—'}</b><div class="sub">${wk(String(x.r.delivered || "").slice(0, 10))} ${sh(x.r.delivered)}</div></td>
+        <td class="wh-when"><b>${wk(String(x.r.delivered || "").slice(0, 10))} ${sh(x.r.delivered)}</b>${rc?.started_at ? html`<div class="sub">${hm(rc.started_at)}</div>` : ''}</td>
         <td>${contCell(x)}</td>
         <td class="r wh-nw">${sm ? html`${sm.got}<span class="sub"> / ${sm.expected} ctns</span>` : x.r.cartons ? html`${x.r.cartons}<span class="sub"> ctns</span>` : '—'}<div class="sub">${sm ? `${sm.pallets} pallet${sm.pallets === 1 ? '' : 's'}` : x.r.cbm ? `${x.r.cbm.toFixed(1)} m³` : ''}</div></td>
         <td>${rc?.started_at ? html`${hm(rc.started_at)} – ${rc.submitted_at ? hm(rc.submitted_at) : '…'}<div class="sub">${rc.submitted_at ? mins(rc.started_at, rc.submitted_at) : 'unloading'}${rc.seal_off ? ' · seal ≠' : ''}</div>` : html`<span class="sub">—</span>`}</td>
