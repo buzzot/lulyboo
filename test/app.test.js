@@ -7584,7 +7584,7 @@ test('cartons per pallet: calculated / set / actual from receiving; container pa
   assert.match((await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text, /Pallet forecast/);
 });
 
-test('warehouse manager: adds outbound orders like the office — screenshot / file / typed — from Shipping and Outbound; no deleting', async (t) => {
+test('warehouse manager: adds outbound orders like the office — screenshot / file / typed — on Outbound (in their menu); no deleting', async (t) => {
   const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
   const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
   const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
@@ -7592,7 +7592,7 @@ test('warehouse manager: adds outbound orders like the office — screenshot / f
   const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'miaob', password: 'temp-pass-1234' } }));
   const mia = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'mia-pass-5678x', confirm: 'mia-pass-5678x' } }));
   const sh = (await req(base, 'GET', '/admin/whs', { cookie: mia })).text;
-  assert.match(sh, /action="\/admin\/outbound\/import"/); assert.match(sh, /Type an order/);
+  assert.doesNotMatch(sh, /outbound\/import/, 'adding orders lives on Outbound, not on the Shipping floor screen');
   const ob = await req(base, 'GET', '/admin/outbound', { cookie: mia }); assert.equal(ob.status, 200); assert.match(ob.text, /href="\/admin\/outbound"/);
   const n = await req(base, 'POST', '/admin/outbound/new', { cookie: mia, form: {} }); assert.equal(n.status, 303);
   const o = db.tables.outbound_orders?.[0] || Object.values(db.tables).flat().find((x) => x && x.status === 'planned' && Array.isArray(x.pallets)); assert.ok(o, 'order created');
