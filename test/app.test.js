@@ -7628,13 +7628,25 @@ test('outbound: close a whole truck the warehouse never handled with one signed 
   await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jo', username: 'jocb', email: 'jocb@lulyboo.com', role: 'warehouse', password: 'temp-pass-1234' } });
   const l2 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'jocb', password: 'temp-pass-1234' } }));
   const jo = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l2, form: { password: 'jo-pass-5678xx', confirm: 'jo-pass-5678xx' } }));
-  const send = async (cookie, path, parts) => { const fd = new FormData(); for (const [k, v, n] of parts) { if (n) fd.append(k, new Blob([v], { type: 'application/pdf' }), n); else fd.append(k, v); } return (await fetch(base + path, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' })).status; };
+  const post = async (cookie, path, parts) => { const fd = new FormData(); for (const [k, v, n] of parts) { if (n) fd.append(k, new Blob([v], { type: 'application/pdf' }), n); else fd.append(k, v); } return fetch(base + path, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' }); };
+  // step 1 reads the BOL and opens the check popup (nothing shipped); step 2 confirms
+  let lastPop = '';
+  const send = async (cookie, path, parts) => { const r = await post(cookie, path, parts); const loc = r.headers.get('location') || ''; const m = loc.match(/\?close=([a-z0-9]+)$/); if (!m) return r.status;
+    lastPop = (await req(base, 'GET', loc, { cookie })).text; assert.match(lastPop, /Check the signed BOL — nothing is shipped until you confirm/);
+    const d = parts.find((x) => x[0] === 'date'); const nt = parts.find((x) => x[0] === 'note');
+    return (await post(cookie, `/admin/outbound/close-bol/${m[1]}`, [['date', d ? d[1] : ''], ['note', nt ? nt[1] : '']])).status; };
   assert.notEqual(await send(jo, '/admin/outbound/truck/CS0001158524/close-bol', [['bol', '%PDF', 'bol.pdf'], ['date', '2026-12-02']]), 303);
   // no BOL / no date → refused, nothing shipped
   await send(owner, '/admin/outbound/truck/CS0001158524/close-bol', [['date', '2026-12-02']]); assert.equal((await db.get('outbound_orders', a.id)).status, 'planned');
+  // step 1 alone ships nothing
+  const c1 = await post(owner, '/admin/outbound/truck/CS0001158524/close-bol', [['bol', '%PDF-1.4 signed', 'BOL_signed.pdf'], ['date', '2026-12-02']]);
+  assert.match(c1.headers.get('location'), /^\/admin\/outbound\/truck\/CS0001158524\?close=[a-z0-9]+$/); assert.equal((await db.get('outbound_orders', a.id)).status, 'planned');
+  const pop1 = (await req(base, 'GET', c1.headers.get('location'), { cookie: owner })).text;
+  assert.match(pop1, /data-autoopen/); assert.match(pop1, /PO 385509302/); assert.match(pop1, /Cartons: BOL 48, routed 50/); assert.match(pop1, /BOL_signed\.pdf/); assert.match(pop1, /Confirm — mark 2 POs shipped/);
   assert.equal(await send(owner, '/admin/outbound/truck/CS0001158524/close-bol', [['bol', '%PDF-1.4 signed', 'BOL_signed.pdf'], ['date', '2026-12-02'], ['note', 'scanner was down']]), 303);
   const A = await db.get('outbound_orders', a.id); const Bo = await db.get('outbound_orders', b.id);
-  assert.equal(A.status, 'shipped'); assert.equal(Bo.status, 'shipped', 'whole truck'); assert.equal(A.shipped_at.slice(0, 10), '2026-12-02');
+  assert.equal(A.status, 'shipped'); assert.equal(Bo.status, 'shipped', 'whole truck');
+  assert.match(A.bol_file.name, /BOL_signed\.pdf/); assert.equal(Bo.bol_file.path, A.bol_file.path, 'the signed BOL is the attachment of every PO'); assert.equal(A.shipped_at.slice(0, 10), '2026-12-02');
   assert.equal(A.bol_check.real, 0); assert.equal(OB.bolWarn(A), 0); assert.equal(A.result.ctns, 257); assert.ok(A.load.papers.length);
   assert.ok(Bo.bol_check.real >= 1); assert.ok(Bo.bol_check.warnings.some((w) => /Cartons: BOL 48, routed 50/.test(w))); assert.equal(Bo.result.ctns, 48);
   assert.ok(db.tables.notifications.some((n) => /BOL check: PO 385509302/.test(n.title)));

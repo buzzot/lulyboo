@@ -593,16 +593,18 @@ const needsRestore = (o) => (o.log || []).some((x) => /^Routing plan from the BO
  * One BOL can close every open PO of a truck. The AI reads the BOL and compares it with each order (PO on the BOL, cartons,
  * pallets, weight, load #, date, signed). Differences are kept as warnings (bol_check) — the order is shipped either way.
  */
-async function closeWithBol(db, orders, { files = [], date = '', note = '', by = '', config = null, read = readBol }) {
+/** Step 1 of closing with the signed BOL: keep the files (attachments) and let the AI read the BOL — nothing is shipped yet. */
+async function readClose(db, orders, { files = [], read = readBol }) {
   const open = orders.filter((o) => o.status !== 'shipped'); if (!open.length) throw new Error('Already shipped');
   if (!files.length) throw new Error('Attach the signed BOL (PDF or photos)');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error('Enter the actual ship date');
   const papers = await store(db, open[0].id, files, 'bol');
   let scan = null; let readErr = '';
   try { const f = files.find((x) => /pdf/i.test(x.type || '')) || files[0]; scan = await read(f); } catch (e) { readErr = e.message || 'could not read it'; }
-  const at = now(); const shippedAt = `${date}T20:00:00.000Z`;   // about noon in Los Angeles that day
-  const out = [];
-  for (const o of open) {
+  return { papers, scan, readErr, owner: open[0].id };
+}
+/** What closing would record for each order — shown in the check popup before anything changes. */
+const previewClose = (orders, { scan = null, readErr = '', date = '' }) => orders.filter((o) => o.status !== 'shipped').map((o) => { const c = checkOne(o, scan, date, readErr); return { o, ...c, real: c.warn.length - 1 }; });
+function checkOne(o, scan, date, readErr) {
     const s = summary(o); const bl = scan ? (scan.lines || []).find((l) => npo(l.po) && npo(l.po) === npo(o.po_no)) || null : null;
     const rows = []; const warn = [];
     const cmp = (k, label, plan, got, tol = 0) => { const d = plan != null && got != null ? got - plan : null; const ok = d == null ? null : Math.abs(d) <= tol;
@@ -628,11 +630,24 @@ async function closeWithBol(db, orders, { files = [], date = '', note = '', by =
       if (scan.date) { const ok = scan.date === date; rows.push({ k: 'date', label: 'Ship date', plan: date, got: scan.date, ok }); if (!ok) warn.push(`BOL date ${scan.date}, ship date entered ${date}`); }
     } else warn.push(`The BOL couldn't be read (${readErr || 'no AI'}) — check it by hand`);
     warn.push('Closed without warehouse records — no pallet photos or counts');
+    return { rows, warn, bl, s };
+}
+/** Step 2: close every open order with the BOL that was read (or read it now when called in one go). The signed BOL is kept as the order's BOL attachment. */
+async function closeWithBol(db, orders, { files = [], prepared = null, date = '', note = '', by = '', config = null, read = readBol }) {
+  const open = orders.filter((o) => o.status !== 'shipped'); if (!open.length) throw new Error('Already shipped');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error('Enter the actual ship date');
+  if (!prepared && !files.length) throw new Error('Attach the signed BOL (PDF or photos)');
+  const { papers, scan, readErr } = prepared || await readClose(db, open, { files, read });
+  const at = now(); const shippedAt = `${date}T20:00:00.000Z`;   // about noon in Los Angeles that day
+  const out = [];
+  for (const o of open) {
+    const { rows, warn, bl, s } = checkOne(o, scan, date, readErr);
     const check = { at, by, date, note: String(note || '').trim().slice(0, 500), rows, warnings: warn, real: warn.length - 1, bol_no: scan?.bol_no || '', carrier: scan?.carrier || '', checked: false,
       bol_row: bl ? { po: bl.po, ctns: bl.ctns, plt: bl.plt, plt0: bl.plt0, lb: bl.lb, by_hand: bl.by_hand, note: bl.note || '' } : null, read: !!scan };
     const result = { ctns: bl?.ctns ?? s.plan.ctns ?? null, plt: bl?.plt ?? s.plan.plt ?? null, lb: bl?.lb ?? s.plan.lb ?? null, from_bol: true, diffs: warn.slice(0, -1) };
     const patch = { status: 'shipped', shipped_at: shippedAt, shipped_by: by, result, bol_check: check,
-      load: { ...(o.load || {}), papers: [...(o.load?.papers || []), ...papers], note: check.note || o.load?.note || null, trailer: o.load?.trailer || scan?.trailer || o.trailer || '', seal: o.load?.seal || scan?.seal || '' },
+      bol_file: papers[0] || o.bol_file || null,
+      load: { ...(o.load || {}), papers: [...(o.load?.papers || []), ...(o.bol_file && papers[0] && o.bol_file.path !== papers[0].path && !(o.load?.papers || []).some((f) => f.path === o.bol_file.path) ? [{ ...o.bol_file, name: `Office BOL · ${o.bol_file.name || ''}` }] : []), ...papers], note: check.note || o.load?.note || null, trailer: o.load?.trailer || scan?.trailer || o.trailer || '', seal: o.load?.seal || scan?.seal || '' },
       // carrier, BOL # and load # from the BOL fill what the order doesn't have (a different value stays and is a warning)
       ...(scan?.bol_no && !o.bol_no ? { bol_no: scan.bol_no } : {}), ...(scan?.carrier && !o.carrier ? { carrier: scan.carrier } : {}), ...(scan?.load_no && !o.load_no ? { load_no: scan.load_no } : {}),
       ...(scan?.trailer && !o.trailer ? { trailer: scan.trailer } : {}),
@@ -652,4 +667,4 @@ async function bolChecked(db, o, by = '') {
 }
 const bolWarn = (o) => (o.bol_check && !o.bol_check.checked ? o.bol_check.real || 0 : 0);
 
-module.exports = { closeWithBol, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+module.exports = { closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };

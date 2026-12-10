@@ -3879,7 +3879,7 @@
 
 // a scanned BOL opens its check popup on the truck page (closing it = back to the truck, the ?scan= link is dropped)
 (function () {
-  var d = document.querySelector('dialog.ob-scandlg[data-autoopen]'); if (!d || !d.showModal) return;
+  var d = document.querySelector('dialog.ob-scandlg[data-autoopen]'); if (!d || !d.showModal) return; var oc = document.getElementById('ob-closebol'); if (oc && oc.open) oc.close();
   try { d.showModal(); } catch (e) { /* ignore */ }
   d.addEventListener('cancel', function () { location.href = location.pathname; });
 })();

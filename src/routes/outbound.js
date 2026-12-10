@@ -576,7 +576,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
         ${hist.length ? html`<div class="card"><b>History</b><ul class="ob-thist">${hist.map((x) => html`<li><span class="sub">${stamp(x.at)} · ${x.by || ''}</span> ${x.text}</li>`)}</ul></div>` : ''}
         ${admin && os.some((o) => o.status !== 'planned') ? html`<form method="post" action="${`${O}/truck/reset`}" data-confirm="${`Reset this truck? Everything the warehouse did on its ${os.length} POs is cleared (pallets, photos, ticks, truck photo and BOL photo). The orders stay on the truck. This cannot be undone.`}" style="text-align:right"><input type="hidden" name="key" value="${k}"><input type="hidden" name="back" value="truck"><button class="btn ghost">↺ Reset truck</button></form>` : ''}
       </aside></div>
-      ${scanDlg}` });
+      ${scanDlg}${await closeCheckDlg(req, req.query?.close)}` });
   }));
   router.post(`${O}/truck/:key/restore`, G(async (req, res) => {
     const k = String(req.params.key || ''); const os = (await OB.all(db)).filter((o) => OB.truckKey(o) === k && OB.needsRestore(o)); let n = 0;
@@ -631,8 +631,8 @@ module.exports = function outboundRoutes(router, { db, config }) {
       <div class="mdrop small" data-filebox data-max="10"><div class="mdrop-box"><input type="file" name="bol" multiple required accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,application/pdf,image/*" title="" aria-label="Signed BOL"><span class="dz-main" data-main>Drop the signed BOL here, paste it (⌘V) or <u>choose</u></span><span class="dz-hint">PDF or photos · several pages at once</span></div><ul class="dz-list" data-list></ul><p class="dz-note" data-note role="status"></p></div></div>
     <label class="fld">Actual ship date <span class="sub">required</span><input type="date" name="date" required value="${pickup && pickup <= la() ? pickup : la()}" max="${la()}"></label>
     <label class="fld">What happened <span class="sub">optional</span><textarea name="note" rows="2" maxlength="500" placeholder="e.g. loaded by the day shift, scanner was down"></textarea></label>
-    <p class="sub">The AI reads the BOL and compares it with each order. Differences are saved as warnings — the orders are still marked shipped.</p>
-    <div class="ob-tbtns"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn">✓ Mark shipped</button></div></form></dialog>`;
+    <p class="sub">Next: the AI reads the BOL and you see how it compares with each order — nothing is shipped until you confirm.</p>
+    <div class="ob-tbtns"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn">Read the BOL →</button></div></form></dialog>`;
   // BOL check of an order closed with the signed BOL
   function bolCard(o, req) {
     const c = o.bol_check; const n = c.real || 0; const v = (x) => (x == null ? '—' : typeof x === 'number' ? fmtN(x) : x);
@@ -679,7 +679,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
               <div class="ob-prodrow">${ddSel('l_pid', '', pOpts(l), { cls: 'ob-dd need' })}<span class="sub">Pick the product and Save — the next orders with this SKU link by themselves.</span></div></td></tr>` : ''}`; })}
         </tbody><tfoot><tr><td>Total</td><td class="n">${fmtN(rows.reduce((a2, l) => a2 + (Number(l.qty) || 0), 0))}</td><td></td><td class="n"><b>${fmtN(tot.ctns)}</b></td><td></td><td class="n">${tot.cbm ?? '—'}</td><td class="n">${tot.kg ? fmtN(Math.round(tot.kg * 2.20462)) : '—'}</td></tr></tfoot></table>
         <p class="sub">Weights are cartons only (gross); the Calculated line above adds ~45 lb per pallet.</p>`; };
-    opage(req, res, { title: `${o.customer || 'Order'} ${o.po_no || ''}`, body: html`
+    opage(req, res, { title: `${o.customer || 'Order'} ${o.po_no || ''}`, body: html`${await closeCheckDlg(req, req.query?.close)}
       <div class="page-heading"><div><a class="small" href="${O}">← Outbound shipments</a><h1>${o.customer || 'New order'} ${o.po_no ? `· PO ${o.po_no}` : ''}</h1><p class="sub">${[o.so_no, OB.STATUS[o.status], o.pickup_date ? `pick-up ${PL.short(o.pickup_date)}${o.pickup_time ? ` ${o.pickup_time}` : ''}` : ''].filter(Boolean).join(' · ')}</p></div>
         <div class="ob-acts">${o.status === 'shipped' ? html`<a class="btn" href="${`${B}/${o.id}/report.pdf`}" data-preview="${`${B}/${o.id}/report.pdf`}" data-type="pdf" target="_blank" rel="noopener">Review shipment</a>` : ''}<a class="btn ghost" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener">Pallet labels (4×6)</a><a class="btn ghost" href="${`${B}/${o.id}`}">Warehouse view</a></div></div>
       <div class="ob-grid"><form method="post" action="${`${O}/${o.id}`}" class="card ob-form"><button class="sr-only" tabindex="-1" aria-hidden="true">Save</button>
@@ -756,27 +756,68 @@ module.exports = function outboundRoutes(router, { db, config }) {
     await OB.setLabels(db, o, f.on === '1', by(req)); flash(res, 'ok', f.on === '1' ? 'Labels marked printed' : 'Labels: not printed'); res.redirect(`${O}/${o.id}`);
   }));
   // a truck that left without the warehouse steps in the portal: the signed BOL + the actual ship date close it (every open PO of its truck)
+  // a truck that left without the warehouse steps in the portal: the signed BOL + the actual ship date close it (every open PO of its truck)
+  // step 1 — the BOL is kept and read by the AI, then a popup shows the check; step 2 — confirm closes the orders
+  const closePath = (sid) => `outbound/close-${sid}.json`;
+  const loadClose = async (sid) => { if (!/^[a-z0-9]{6,24}$/.test(String(sid))) throw new HttpError(404, 'Not found'); const b = await db.docs.download(closePath(sid)).catch(() => null); if (!b) throw new HttpError(404, 'The BOL check expired — add the BOL again'); return JSON.parse(Buffer.from(b).toString('utf8')); };
+  const startClose = async (req, res, orders, back) => {
+    const { fields: f, files } = await parseForm(req, { limitBytes: 40 * 1024 * 1024 });
+    if (!orders.length) { flash(res, 'warn', 'Every PO on this truck is shipped already'); return res.redirect(back); }
+    try {
+      const r = await OB.readClose(db, orders, { files: flat(files?.bol) });
+      const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+      await db.docs.upload(closePath(sid), Buffer.from(JSON.stringify({ ...r, ids: orders.map((o) => o.id), date: /^\d{4}-\d{2}-\d{2}$/.test(f.date || '') ? f.date : '', note: String(f.note || '').slice(0, 500), back, by: by(req), at: new Date().toISOString() })), 'application/json');
+      return res.redirect(`${back}?close=${sid}`);
+    } catch (e) { flash(res, 'warn', e.message); return res.redirect(back); }
+  };
   router.post(`${O}/:id/close-bol`, G(async (req, res) => {
     if (!canBol(req)) throw new HttpError(403, 'Only an Admin or the Warehouse manager can close an order with the BOL');
-    const o = await load(req.params.id); const { fields: f, files } = await parseForm(req, { limitBytes: 40 * 1024 * 1024 });
-    const orders = OB.truckKey(o) ? OB.truckOf(await OB.all(db), o).filter((x) => x.status !== 'shipped') : [o];
-    try { const done = await OB.closeWithBol(db, orders.length ? orders : [o], { files: flat(files?.bol), date: f.date, note: f.note, by: by(req), config });
-      const w = done.reduce((a, x) => a + (x.bol_check.real || 0), 0);
-      flash(res, w ? 'warn' : 'ok', `Shipped ${f.date ? PL.short(f.date) : ''} — ${done.map((x) => `PO ${x.po_no || x.so_no || ''}`).join(', ')} closed with the signed BOL${w ? ` · ${w} BOL warning${w === 1 ? '' : 's'} to check` : ' · BOL matches'}`); }
-    catch (e) { flash(res, 'warn', /bol_check/.test(e.message) ? 'Run supabase/outbound-bol-check.sql in Supabase first — nothing was closed' : e.message); }
-    res.redirect(`${O}/${o.id}`);
+    const o = await load(req.params.id); const orders = OB.truckKey(o) ? OB.truckOf(await OB.all(db), o).filter((x) => x.status !== 'shipped') : [o];
+    return startClose(req, res, orders.length ? orders : [o].filter((x) => x.status !== 'shipped'), `${O}/${o.id}`);
   }));
   router.post(`${O}/truck/:key/close-bol`, G(async (req, res) => {
     if (!canBol(req)) throw new HttpError(403, 'Only an Admin or the Warehouse manager can close a truck with the BOL');
-    const k = String(req.params.key || '').toUpperCase().replace(/\s+/g, ''); const { fields: f, files } = await parseForm(req, { limitBytes: 40 * 1024 * 1024 });
-    const orders = (await OB.all(db)).filter((o) => k && OB.truckKey(o) === k && o.status !== 'shipped');
-    if (!orders.length) { flash(res, 'warn', 'Every PO on this truck is shipped already'); return res.redirect(`${O}/truck/${encodeURIComponent(k)}`); }
-    try { const done = await OB.closeWithBol(db, orders, { files: flat(files?.bol), date: f.date, note: f.note, by: by(req), config });
-      const w = done.filter((x) => x.bol_check.real);
-      flash(res, w.length ? 'warn' : 'ok', `Truck shipped ${PL.short(f.date)} — ${done.length} PO${done.length === 1 ? '' : 's'} closed with the signed BOL${w.length ? ` · BOL warnings on ${w.map((x) => `PO ${x.po_no || x.so_no}`).join(', ')}` : ' · BOL matches every PO'}`); }
-    catch (e) { flash(res, 'warn', /bol_check/.test(e.message) ? 'Run supabase/outbound-bol-check.sql in Supabase first — nothing was closed' : e.message); }
-    res.redirect(`${O}/truck/${encodeURIComponent(k)}`);
+    const k = String(req.params.key || '').toUpperCase().replace(/\s+/g, '');
+    return startClose(req, res, (await OB.all(db)).filter((o) => k && OB.truckKey(o) === k && o.status !== 'shipped'), `${O}/truck/${encodeURIComponent(k)}`);
   }));
+  router.post(`${O}/close-bol/:sid`, G(async (req, res) => {
+    if (!canBol(req)) throw new HttpError(403, 'Only an Admin or the Warehouse manager can close with the BOL');
+    const pc = await loadClose(req.params.sid); const { fields: f } = await parseForm(req);
+    const all = await OB.all(db); const orders = all.filter((o) => pc.ids.includes(o.id) && o.status !== 'shipped');
+    if (pc.done || !orders.length) { flash(res, 'ok', 'Already closed'); return res.redirect(pc.back); }
+    try { const done = await OB.closeWithBol(db, orders, { prepared: pc, date: f.date, note: f.note, by: by(req), config });
+      await db.docs.upload(closePath(req.params.sid), Buffer.from(JSON.stringify({ ...pc, done: true })), 'application/json').catch(() => null);
+      const w = done.filter((x) => x.bol_check.real);
+      flash(res, w.length ? 'warn' : 'ok', `Shipped ${PL.short(f.date)} — ${done.map((x) => `PO ${x.po_no || x.so_no || ''}`).join(', ')} closed with the signed BOL${w.length ? ` · BOL warnings on ${w.map((x) => `PO ${x.po_no || x.so_no}`).join(', ')}` : ' · BOL matches every PO'}`);
+      return res.redirect(pc.back); }
+    catch (e) { flash(res, 'warn', /bol_check|bol_file/.test(e.message) ? 'Run supabase/outbound-bol-check.sql in Supabase first — nothing was closed' : e.message); return res.redirect(`${pc.back}?close=${req.params.sid}`); }
+  }));
+  // the check popup (step 2)
+  const closeCheckDlg = async (req, sid) => {
+    if (!canBol(req) || !/^[a-z0-9]{6,24}$/.test(String(sid || ''))) return '';
+    const pc = await loadClose(sid).catch(() => null); if (!pc || pc.done) return '';
+    const orders = (await OB.all(db)).filter((o) => pc.ids.includes(o.id)); const pv = OB.previewClose(orders, { scan: pc.scan, readErr: pc.readErr, date: pc.date || la() });
+    if (!pv.length) return '';
+    const f0 = pc.papers[0]; const url = f0 ? `${B}/photo/${pc.owner}?path=${encodeURIComponent(f0.path)}` : ''; const isPdf = f0 && /pdf/i.test(f0.type || f0.path);
+    const sc = pc.scan; const v = (x) => (x == null || x === '' ? '—' : typeof x === 'number' ? fmtN(x) : x); const nW = pv.reduce((a, x) => a + x.real, 0);
+    const cell = (r) => (r.ok === false ? html`<b class="bad">${r.d != null ? `${r.d > 0 ? '+' : ''}${fmtN(r.d)}` : '✕'}</b>` : r.ok ? html`<span class="ok">✓</span>` : r.filled ? html`<span class="ob-fill">will be saved</span>` : '');
+    const back = pc.back;
+    return html`<dialog class="rp-modal ob-scandlg" data-autoopen aria-label="Check the signed BOL"><div class="ob-scanhd"><b>📄 Check the signed BOL — nothing is shipped until you confirm</b><a class="ob-scanx" href="${back}" aria-label="Close">×</a></div>
+      <form method="post" action="${`${O}/close-bol/${sid}`}" class="ob-ccf" data-busy>
+      <div class="bol-grid"><div class="bol-img">${url ? (isPdf ? html`<iframe src="${url}" title="Signed BOL"></iframe>` : html`<img src="${url}" alt="Signed BOL">`) : ''}
+        <div class="ob-ccfiles">${pc.papers.map((f) => html`<a href="${`${B}/photo/${pc.owner}?path=${encodeURIComponent(f.path)}`}" target="_blank" rel="noopener">📎 ${f.name}</a>`)}</div><span class="sub">Saved as the BOL attachment of every PO</span></div>
+      <div class="bol-main">
+        ${sc ? html`<div class="ob-ccid"><div><span>BOL #</span><b>${v(sc.bol_no)}</b></div><div><span>Load #</span><b>${v(sc.load_no)}</b></div><div><span>Carrier</span><b>${v(sc.carrier)}</b></div><div><span>Trailer / seal</span><b>${v([sc.trailer, sc.seal].filter(Boolean).join(' / '))}</b></div><div><span>BOL date</span><b>${sc.date ? PL.short(sc.date) : '—'}</b></div><div><span>Signed</span><b class="${sc.signed === false ? 'bad' : ''}">${sc.signed == null ? '—' : sc.signed ? '✓ yes' : '✕ no'}</b></div></div>`
+          : html`<p class="ob-cbw">⚠ The AI couldn't read this BOL (${pc.readErr || 'no AI'}). You can still close — check the numbers by hand.</p>`}
+        <div class="${`ob-ccsum ${nW ? 'warn' : 'ok'}`}">${nW ? `⚠ ${nW} difference${nW === 1 ? '' : 's'} — the POs are still marked shipped, the differences are kept as warnings` : '✓ The BOL matches every PO'}</div>
+        ${pv.map((x) => html`<div class="${`ob-ccpo ${x.real ? 'warn' : 'ok'}`}"><div class="ob-ccpoh"><b>PO ${x.o.po_no || x.o.so_no || '—'}</b><span class="sub">${x.o.customer || ''}</span><span class="${`ob-st ${x.real ? 'bolw' : 'bolok'}`}">${x.real ? `⚠ ${x.real}` : 'BOL ✓'}</span></div>
+          <table class="ob-bct"><thead><tr><th></th><th class="n">Order</th><th class="n">Signed BOL</th><th></th></tr></thead><tbody>${x.rows.filter((r) => r.k !== 'date').map((r) => html`<tr><td>${r.label}</td><td class="n">${v(r.plan)}</td><td class="n">${v(r.got)}</td><td>${cell(r)}</td></tr>`)}</tbody></table>
+          ${x.real ? html`<ul class="ob-bcw">${x.warn.slice(0, -1).filter((w) => !/^BOL date/.test(w)).map((w) => html`<li>${w}</li>`)}</ul>` : ''}</div>`)}
+        <div class="ob-ccin"><label class="fld">Actual ship date <span class="sub">required</span><input type="date" name="date" required value="${pc.date || sc?.date || la()}" max="${la()}"></label>
+          <label class="fld">What happened <span class="sub">optional</span><textarea name="note" rows="2" maxlength="500">${pc.note || ''}</textarea></label></div>
+        <div class="ob-tbtns"><a class="btn ghost" href="${back}">Cancel</a><button class="btn">✓ Confirm — mark ${pv.length} PO${pv.length === 1 ? '' : 's'} shipped</button></div>
+      </div></div></form></dialog>`;
+  };
   router.post(`${O}/:id/bol-checked`, G(async (req, res) => {
     if (!canBol(req)) throw new HttpError(403, 'Not allowed');
     const o = await load(req.params.id); try { await OB.bolChecked(db, o, by(req)); flash(res, 'ok', 'BOL check marked checked'); } catch (e) { flash(res, 'warn', e.message); }
