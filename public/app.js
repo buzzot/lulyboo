@@ -3870,3 +3870,9 @@
   });
   window.addEventListener('pageshow', function () { document.querySelectorAll('.wr-acts a.wr-tap').forEach(function (a) { a.classList.remove('wr-tap'); }); });
 })();
+
+// "#close" in the address (from an order on a truck) opens the truck's "Close with signed BOL" popup
+(function () {
+  if (location.hash !== '#close') return;
+  var b = document.querySelector('[data-autoopen-hash="close"]'); if (b) setTimeout(function () { b.click(); }, 50);
+})();
