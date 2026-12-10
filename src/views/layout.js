@@ -148,7 +148,7 @@ function adminNav(active) {
     return { home: '/admin/inspect', label: 'Inspections', groups, settings: null, items: groups, admin: true, lite: true };
   }
   if (staff?.role === 'whmanager') {
-    const groups = [{ label: 'Warehouse', href: '/admin/warehouse', active: on('warehouse') }, { label: 'Receiving', href: '/admin/wh', active: on('wh') }, { label: 'Shipping', href: '/admin/whs', active: on('whs') }];
+    const groups = [{ label: 'Warehouse', href: '/admin/warehouse', active: on('warehouse') }, { label: 'Receiving', href: '/admin/wh', active: on('wh') }, { label: 'Shipping', href: '/admin/whs', active: on('whs') }, { label: 'Outbound', href: '/admin/outbound', active: on('outbound') }];
     return { home: '/admin/warehouse', label: 'Warehouse', groups, settings: null, items: groups, admin: true, lite: true };
   }
   if (staff?.role === 'development') {

@@ -8,7 +8,7 @@
 //              shown inside a project or sample (their own pages are closed).
 //              No orders, logistics, pricing, payments, bank details; no deleting.
 //   whmanager  Warehouse manager: the Warehouse page (all shipments heading to the warehouse, delivery plans, documents),
-//              Receiving and a price-free shipment view; adds documents, never deletes; doesn't mark shipments delivered.
+//              Receiving, Shipping and Outbound shipments (adds and edits retail orders) and a price-free shipment view; adds documents, never deletes; doesn't mark shipments delivered.
 //   warehouse  Receiving (/admin/wh) and Shipping (/admin/whs): deliveries, arrival photos, pallet counts; outbound pallets, truck, BOL. Never changes order records.
 // The ADMIN_PASSWORD "owner" login always works as an emergency Admin, even before the staff table exists.
 const { AsyncLocalStorage } = require('node:async_hooks');
@@ -47,7 +47,9 @@ function deny(role, method, path) {
     return 'The accountant account can open the Finance pages only.';
   }
   if (role === 'whmanager') {
-    if (/^\/admin\/(wh|whm|whs|profile|logout)(\/|\.|$)/.test(path)) return null;
+    if (/\/(delete|remove)(\/|$)/.test(path) && /^\/admin\/outbound(\/|$)/.test(path)) return 'Only an Admin can delete an outbound order.';
+    // Outbound shipments: add orders (screenshot / file / typed), edit them, put POs on one truck
+    if (/^\/admin\/(wh|whm|whs|outbound|profile|logout)(\/|\.|$)/.test(path)) return null;
     if (/^\/admin\/warehouse\/receipts\/[^/]+\/delivered$/.test(path)) return 'The office marks a shipment delivered. Send it back for a recount if something is wrong.';
     if (/\/(delete|remove)(\/|$)/.test(path)) return 'The Warehouse manager can add documents but not delete them.';
     if (/^\/admin\/warehouse(\/|\.|$)/.test(path)) return null;

@@ -7583,3 +7583,25 @@ test('cartons per pallet: calculated / set / actual from receiving; container pa
   }
   assert.match((await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text, /Pallet forecast/);
 });
+
+test('warehouse manager: adds outbound orders like the office — screenshot / file / typed — from Shipping and Outbound; no deleting', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Mia', username: 'miaob', email: 'miaob@lulyboo.com', role: 'whmanager', password: 'temp-pass-1234' } });
+  const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'miaob', password: 'temp-pass-1234' } }));
+  const mia = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'mia-pass-5678x', confirm: 'mia-pass-5678x' } }));
+  const sh = (await req(base, 'GET', '/admin/whs', { cookie: mia })).text;
+  assert.match(sh, /action="\/admin\/outbound\/import"/); assert.match(sh, /Type an order/);
+  const ob = await req(base, 'GET', '/admin/outbound', { cookie: mia }); assert.equal(ob.status, 200); assert.match(ob.text, /href="\/admin\/outbound"/);
+  const n = await req(base, 'POST', '/admin/outbound/new', { cookie: mia, form: {} }); assert.equal(n.status, 303);
+  const o = db.tables.outbound_orders?.[0] || Object.values(db.tables).flat().find((x) => x && x.status === 'planned' && Array.isArray(x.pallets)); assert.ok(o, 'order created');
+  assert.equal((await req(base, 'GET', n.location, { cookie: mia })).status, 200);
+  assert.notEqual((await req(base, 'POST', `/admin/outbound/${o.id}/delete`, { cookie: mia, form: {} })).status, 303);
+  // the warehouse worker still can't
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jo', username: 'joob', email: 'joob@lulyboo.com', role: 'warehouse', password: 'temp-pass-1234' } });
+  const l2 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'joob', password: 'temp-pass-1234' } }));
+  const jo = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l2, form: { password: 'jo-pass-5678xx', confirm: 'jo-pass-5678xx' } }));
+  assert.doesNotMatch((await req(base, 'GET', '/admin/whs', { cookie: jo })).text, /outbound\/import/);
+  assert.equal((await req(base, 'GET', '/admin/outbound', { cookie: jo })).status, 403);
+});

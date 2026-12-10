@@ -4894,3 +4894,5 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 .wr-pfx{margin:-6px 0 10px}
 .lg-grid > .pl-card{grid-column:1/-1}
 .pl-set{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.pl-set .pl-fx{flex-basis:100%;margin:0}.pl-set input{width:84px;flex:0 0 auto}
+/* Shipping (warehouse manager): add orders from the order system, or type one */
+.sh-add{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap;margin:10px 0 12px;max-width:640px}.sh-add .fw-drop{flex:1 1 320px;margin:0}.sh-add > form:last-child{display:flex}.sh-add > form:last-child .btn{align-self:stretch;white-space:nowrap}
