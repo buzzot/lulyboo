@@ -4907,3 +4907,9 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 .sh-tclose::after{content:attr(data-tip);position:absolute;top:calc(100% + 7px);right:0;background:#2b2622;color:#fff;font-size:12px;font-weight:500;border-radius:7px;padding:5px 9px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s ease .25s}
 .sh-tclose:hover::after,.sh-tclose:focus-visible::after{opacity:1}
 @media (max-width:600px){.sh-th{display:flex;flex-direction:column}.sh-tclose{position:static;order:9;align-self:center;margin-top:8px}.sh-tclose::after{display:none}}
+/* Close with signed BOL: the load # stands out */
+.ob-cdh{background:#2b2622;color:#fff;border-radius:12px;padding:12px 14px;margin:4px 0 14px}
+.ob-cdl{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.ob-cdl span{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:#d9cfc5;font-weight:700}
+.ob-cdl b{font-family:ui-monospace,Menlo,monospace;font-size:24px;letter-spacing:.04em;color:#fff;background:#c94f45;border-radius:8px;padding:2px 10px}
+.ob-cdc{display:flex;gap:10px;align-items:baseline;margin-top:8px;font-size:13.5px;color:#e8dcd3}.ob-cdc b{color:#fff}
+.ob-cdp{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.ob-cdp span{font-size:12px;font-weight:600;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);border-radius:6px;padding:1px 7px;color:#f3ece6}
