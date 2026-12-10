@@ -7661,5 +7661,15 @@ test('outbound: close a whole truck the warehouse never handled with one signed 
   assert.match(ws, /Carrier on the BOL is Schneider, the order has JB Hunt/); assert.match(ws, /Customer on the BOL is Burlington, the order has Ross/); assert.match(ws, /not look signed/);
   assert.equal(C.bol_check.bol_row, null); assert.match((await req(base, 'GET', `/admin/outbound/${c.id}`, { cookie: owner })).text, /row was not found on the BOL/);
   await req(base, 'POST', `/admin/outbound/${b.id}/bol-checked`, { cookie: owner, form: {} });
+  // the truck card is not shrunk by the checkbox class; dropping a BOL on a truck → AI reads it → check popup on the truck page, nothing applied until confirmed
+  const d = await mk('385509303', 20, 1, 300); await db.update('outbound_orders', { id: d.id }, { load_no: 'CS0001158599' });
+  const tk3 = (await req(base, 'GET', '/admin/outbound/truck/CS0001158599', { cookie: owner })).text;
+  assert.doesNotMatch(tk3, /class="card ob-cb"/); assert.match(tk3, /class="card ob-closec"/); assert.match(tk3, /name="truck" value="CS0001158599"/);
+  const fd = new FormData(); fd.append('truck', 'CS0001158599'); fd.append('bol', new Blob(['%PDF'], { type: 'application/pdf' }), 'bol.pdf');
+  const r1 = await fetch(`${base}/admin/whs/bol`, { method: 'POST', headers: { cookie: owner }, body: fd, redirect: 'manual' });
+  const loc = r1.headers.get('location'); assert.match(loc, /^\/admin\/outbound\/truck\/CS0001158599\?scan=[a-z0-9]+$/);
+  const pop = (await req(base, 'GET', loc, { cookie: owner })).text;
+  assert.match(pop, /<dialog class="rp-modal ob-scandlg" data-autoopen/); assert.match(pop, /Check the BOL against the orders/); assert.match(pop, /class="bol-rv"/); assert.match(pop, /href="\/admin\/outbound\/truck\/CS0001158599">Cancel/);
+  assert.equal((await db.get('outbound_orders', d.id)).load_no, 'CS0001158599', 'nothing changed before confirm');
   assert.equal(OB.bolWarn(await db.get('outbound_orders', b.id)), 0);
 });

@@ -168,37 +168,39 @@ module.exports = function outboundRoutes(router, { db, config }) {
   }));
   router.post(`${B}/bol`, G(async (req, res) => {
     needBol(req); const T = Tq(req);
-    const { files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 }); const file = flat(files?.bol)[0];
-    if (!file) { flash(res, 'warn', T('Take a photo of the BOL first')); return res.redirect(`${B}/bol`); }
+    const { fields: ff, files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 }); const file = flat(files?.bol)[0];
+    const truck = /^[A-Z0-9\-_.]{1,60}$/i.test(String(ff?.truck || '')) ? String(ff.truck) : ''; const home = truck ? `${O}/truck/${encodeURIComponent(truck)}` : `${B}/bol`;
+    if (!file) { flash(res, 'warn', T('Take a photo of the BOL first')); return res.redirect(home); }
     const sid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    let scan; try { scan = await OB.readBol(file); } catch (e) { flash(res, 'warn', `${T("Couldn't read the BOL")}: ${e.message}`); return res.redirect(`${B}/bol`); }
-    if (!scan.lines.length) { flash(res, 'warn', T('No PO numbers found on that — try a sharper photo of the whole page')); return res.redirect(`${B}/bol`); }
+    let scan; try { scan = await OB.readBol(file); } catch (e) { flash(res, 'warn', `${T("Couldn't read the BOL")}: ${e.message}`); return res.redirect(home); }
+    if (!scan.lines.length) { flash(res, 'warn', T('No PO numbers found on that — try a sharper photo of the whole page')); return res.redirect(home); }
     const path = `outbound/scan-${sid}/${Date.now().toString(36)}-bol-${String(file.name || 'bol.jpg').replace(/[^\w.\-]+/g, '_').slice(-60)}`;
     await db.docs.upload(path, file.buffer, file.type || 'image/jpeg');
     const ref = { name: String(file.name || 'BOL').slice(0, 160), path, type: file.type || 'image/jpeg', at: new Date().toISOString() };
-    await db.docs.upload(scanPath(sid), Buffer.from(JSON.stringify({ scan, file: ref, by: by(req), at: ref.at })), 'application/json');
-    res.redirect(`${B}/bol/${sid}`);
+    await db.docs.upload(scanPath(sid), Buffer.from(JSON.stringify({ scan, file: ref, by: by(req), at: ref.at, truck })), 'application/json');
+    res.redirect(truck ? `${home}?scan=${sid}` : `${B}/bol/${sid}`);
   }));
   router.get(`${B}/bol/:sid/file`, G(async (req, res) => {
     needBol(req); const sc = await loadScan(req.params.sid); const buf = await db.docs.download(sc.file.path); if (!buf) throw new HttpError(404, 'File not found');
     res.writeHead(200, { 'content-type': sc.file.type || 'image/jpeg', 'cache-control': 'private, max-age=3600', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'" }); res.end(buf);
   }));
-  router.get(`${B}/bol/:sid`, G(async (req, res) => {
-    needBol(req); const T = Tq(req); const sc = await loadScan(req.params.sid); const b = sc.scan; const list = await OB.all(db);
+  // the check-and-confirm view of a scanned BOL: its own page, or a popup on the truck page (cancel = back to the truck)
+  const scanView = async (req, sid, cancel = '') => {
+    const T = Tq(req); const sc = await loadScan(sid); const b = sc.scan; const list = await OB.all(db);
     const rows = OB.matchBol(list, b); const key = OB.truckKey({ load_no: b.load_no });
     const others = key ? list.filter((o) => OB.truckKey(o) === key && o.status !== 'shipped' && !rows.some((r) => r.order?.id === o.id)) : [];
     const cust = sc.customer || OB.custFromBol(b) || rows.map((r) => r.order?.customer).find(Boolean) || '';
     const tot = rows.reduce((a, r) => ({ c: a.c + (r.ctns || 0), p: a.p + (r.plt || 0), lb: a.lb + (r.lb || 0) }), { c: 0, p: 0, lb: 0 });
-    const missing = rows.filter((r) => !r.order).length; const fileUrl = `${B}/bol/${req.params.sid}/file`; const pdf = /pdf/i.test(sc.file.type || '');
+    const missing = rows.filter((r) => !r.order).length; const fileUrl = `${B}/bol/${sid}/file`; const pdf = /pdf/i.test(sc.file.type || '');
     const day = b.date || rows.map((r) => r.order?.pickup_date).find(Boolean) || '';
     const time = sc.pickup_time ?? (rows.map((r) => r.order?.pickup_time).find(Boolean) || '');
     const stOf = (o) => (o.status === 'shipped' ? html`<span class="chip c-gr">${T('Shipped')}</span>` : o.status === 'ready' ? html`<span class="chip c-ok">✓ ${T('Ready')}${o.spot ? ` · ${o.spot}` : ''}</span>` : o.status === 'loading' ? html`<span class="chip c-ok">${T('Loading')}</span>` : o.status === 'building' ? html`<span class="chip c-amb">${T('Building')} ${(o.pallets || []).length}/${o.plan_plt || '?'}</span>` : html`<span class="chip c-gr">${T('Planned')}</span>`);
     const diff = (r) => { if (!r.order) return '—'; const o = r.order; const d = [[o.plan_ctns, r.ctns, 'ctns'], [o.plan_plt, r.plt, 'plt'], [o.plan_lb, r.lb, 'lb']].filter(([a, c]) => c != null && a != null && Number(a) !== Number(c)).map(([a, c, u]) => html`<span>${T('order')} ${fmtN(a)} · BOL <b>${fmtN(c)}</b> ${u}</span>`);
       return d.length ? html`<span class="bol-dif">${d}</span>` : html`<span class="bol-same">✓ ${T('same')}</span>`; };
     const what = (r) => (!r.order ? T('New order · items later') : r.order.status === 'shipped' ? T('Already shipped — skipped') : OB.truckKey(r.order) && OB.truckKey(r.order) !== key ? T('Moves from load {l}', { l: r.order.load_no }) : T('On the truck'));
-    wpage(req, res, { title: 'Check the BOL', wide: true, back: `${B}/bol`, body: html`<form method="post" action="${`${B}/bol/${req.params.sid}`}" class="bol-rv" data-busy>
+    return html`<form method="post" action="${`${B}/bol/${sid}`}" class="bol-rv" data-busy>
       <div class="bol-hd"><div><span class="sh-cust">${T('BOL read ✓ · check and confirm')}</span><h1>BOL ${b.bol_no || '—'}</h1><div class="sub">${[sc.by, stamp(sc.at), sc.file.name].filter(Boolean).join(' · ')}</div></div>
-        <div class="bol-hda"><a class="btn ghost" href="${`${B}/bol`}">${T('Scan again')}</a><a class="btn ghost" href="${B}">${T('Cancel')}</a></div></div>
+        <div class="bol-hda"><a class="btn ghost" href="${`${B}/bol`}">${T('Scan again')}</a><a class="btn ghost" href="${cancel || B}">${T('Cancel')}</a></div></div>
       ${sc.applied ? html`<div class="bol-done">✓ ${T('Confirmed')} ${stamp(sc.applied.at)}${sc.applied.by ? ` · ${sc.applied.by}` : ''} — ${T('{n} POs on the truck', { n: sc.applied.n })}. ${T('Change a number and confirm again to update them.')}${ST.can(roleOf(req), 'delete') ? html` <a href="${`${O}/truck/${encodeURIComponent(sc.applied.key)}`}">${T('Open the truck')} →</a>` : ''}</div>` : ''}
       <div class="bol-grid"><div class="bol-img">${pdf ? html`<iframe src="${fileUrl}" title="BOL"></iframe>` : html`<a href="${fileUrl}" data-preview="${fileUrl}" data-type="image" data-cap="${`BOL ${b.bol_no || ''}`}"><img src="${fileUrl}" alt="The BOL"></a>`}<a class="sub" href="${fileUrl}" target="_blank" rel="noopener">${T('Open full size')}</a></div>
       <div class="bol-main">
@@ -221,7 +223,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <div class="bol-opts">${missing ? html`<label class="bol-opt"><input type="checkbox" name="add_new" value="1" ${sc.add_new === false ? '' : raw('checked')}><span><b>${T('Add the {n} POs not in the portal', { n: missing })}</b><small>${T('Customer')} <input name="customer" value="${cust}" maxlength="80" class="bol-cust" placeholder="${T('Customer')}">${/[A-Z]{2,4}$/.test(String(b.bol_no || '').toUpperCase()) && OB.custFromBol(b) ? html` (${T('BOL suffix')} “${String(b.bol_no).toUpperCase().match(/[A-Z]{2,4}$/)[0]}”)` : ''}</small></span></label>` : ''}</div>
         ${others.length ? html`<div class="bol-oth">${others.map((o) => html`<label><input type="checkbox" name="off" value="${o.id}" checked> ${T('PO {p} is on load {l} too but not on this BOL — take it off the truck', { p: o.po_no || o.so_no, l: o.load_no })}</label>`)}</div>` : ''}
         <div class="bol-go"><button class="btn wr-big">🚚 ${sc.applied ? T('Save the changes') : T('Put all {n} POs on one truck', { n: rows.filter((r) => r.order?.status !== 'shipped').length })}</button><span class="sub">${T('The BOL is saved with the truck')}</span></div>
-      </div></div></form>` });
+      </div></div></form>`;
+  };
+  router.get(`${B}/bol/:sid`, G(async (req, res) => {
+    needBol(req); wpage(req, res, { title: 'Check the BOL', wide: true, back: `${B}/bol`, body: await scanView(req, req.params.sid) });
   }));
   router.post(`${B}/bol/:sid`, G(async (req, res) => {
     needBol(req); const T = Tq(req); const sc = await loadScan(req.params.sid); const { fields: f } = await parseForm(req);
@@ -238,8 +243,8 @@ module.exports = function outboundRoutes(router, { db, config }) {
       const r = await OB.applyBol(db, { lines, load_no: f.load_no, bol_no: f.bol_no, pickup_date: f.pickup_date, pickup_time: f.pickup_time, carrier: f.carrier, customer: f.customer, addNew: !!f.add_new, file: sc.file, off: arr(f.off), by: by(req) });
       await saveScan({ applied: { at: new Date().toISOString(), by: by(req), key: r.key, n: r.orders.length } });
       flash(res, 'ok', `${T('On one truck: {n} POs — load {l}', { n: r.orders.length, l: String(f.load_no || '').trim() })}${r.made.length ? ` · ${T('added {n}', { n: r.made.length })}` : ''}${r.skipped.length ? ` · ${T('skipped')}: ${r.skipped.join(', ')}` : ''}`);
-      return res.redirect(ST.can(roleOf(req), 'delete') ? `${O}/truck/${encodeURIComponent(r.key)}` : B);
-    } catch (e) { flash(res, 'warn', /bol_no|bol_file|bol_plan|column/i.test(e.message) ? 'Run supabase/outbound-truck.sql and supabase/outbound-bol-plan.sql in Supabase first' : T.err(e.message)); return res.redirect(`${B}/bol/${req.params.sid}`); }
+      return res.redirect(ST.can(roleOf(req), 'delete') || sc.truck ? `${O}/truck/${encodeURIComponent(r.key)}` : B);
+    } catch (e) { flash(res, 'warn', /bol_no|bol_file|bol_plan|column/i.test(e.message) ? 'Run supabase/outbound-truck.sql and supabase/outbound-bol-plan.sql in Supabase first' : T.err(e.message)); return res.redirect(sc.truck ? `${O}/truck/${encodeURIComponent(sc.truck)}?scan=${req.params.sid}` : `${B}/bol/${req.params.sid}`); }
   }));
 
   // ── one truck, several POs: load them all, one truck photo, one signed BOL ──
@@ -532,6 +537,8 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const rdy = os.filter((o) => ['ready', 'loading', 'shipped'].includes(o.status)).length; const admin = ST.can(req.staff?.role || ST.current()?.role, 'delete');
     const free = list.filter((o) => o.status !== 'shipped' && OB.truckKey(o) !== k);
     const hist = os.flatMap((o) => (o.log || []).filter((x) => /truck|BOL/i.test(x.text)).map((x) => ({ ...x, po: o.po_no }))).sort((a, b) => String(b.at).localeCompare(String(a.at))).filter((x, i, a) => a.findIndex((y) => y.text.replace(/PO \S+/g, '') === x.text.replace(/PO \S+/g, '') && String(y.at).slice(0, 16) === String(x.at).slice(0, 16)) === i).slice(0, 10);
+    const sid = canBol(req) && /^[a-z0-9]{6,24}$/.test(String(req.query?.scan || '')) ? String(req.query.scan) : '';
+    const scanDlg = sid ? await scanView(req, sid, `${O}/truck/${encodeURIComponent(k)}`).then((v) => html`<dialog class="rp-modal ob-scandlg" data-autoopen aria-label="Check the BOL"><div class="ob-scanhd"><b>📄 Check the BOL against the orders — nothing changes until you confirm</b><a class="ob-scanx" href="${`${O}/truck/${encodeURIComponent(k)}`}" aria-label="Close">×</a></div>${v}</dialog>`).catch(() => '') : '';
     const bUrl = bol ? purl(bol, bol.bol_file) : ''; const bPdf = bol && /pdf/i.test(bol.bol_file.type || bol.bol_file.path);
     const st = (o, s) => (o.status === 'shipped' ? html`<span class="chip c-ok">Shipped${o.bol_check ? ` ${PL.short(o.bol_check.date)}` : ''}</span>${o.bol_check ? (OB.bolWarn(o) ? html` <a class="ob-st bolw" href="${`${O}/${o.id}`}" title="${o.bol_check.warnings.slice(0, -1).join(' · ')}">⚠ BOL ${OB.bolWarn(o)}</a>` : html` <span class="ob-st bolok">BOL ✓</span>`) : ''}` : o.status === 'ready' ? html`<span class="chip c-ok">Ready${o.spot ? ` · ${o.spot}` : ''}</span>` : o.status === 'loading' ? html`<span class="chip c-ok">Loading · ${s.loaded}/${s.pallets}</span>` : o.status === 'building' ? html`<span class="chip c-amb">Building</span>` : html`<span class="chip c-gr">Planned</span>`);
     opage(req, res, { title: `Truck ${os[0].load_no}`, body: html`
@@ -553,22 +560,23 @@ module.exports = function outboundRoutes(router, { db, config }) {
         ${os.some((o) => !(o.lines || []).some((l) => l.sku || l.product_id)) ? html`<p class="sub">Orders added from the BOL have no items yet — the warehouse counts cartons only. Add the items (paste the order screenshot under Outbound shipments) to get the volume check.</p>` : ''}
         ${free.length ? html`<form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/add`}" class="ob-tadd">${ddSel('id', '', [['', '+ Add a PO to this truck…'], ...free.map((o) => [o.id, `PO ${o.po_no || '—'} · ${o.customer || ''} · ${o.so_no || ''}${o.load_no ? ` · load ${o.load_no}` : ''}`])], { cls: 'ob-dd' })}<button class="btn ghost">Add</button></form>` : ''}
       </div><aside class="ob-side">
-        ${canBol(req) && os.some((o) => o.status !== 'shipped') ? html`<div class="card ob-cb" id="close"><b>Truck left without the warehouse steps?</b>${o0.pickup_date && o0.pickup_date < t && os.some((o) => o.status !== 'shipped' && !(o.pallets || []).length) ? html`<p class="ob-cbw">⚠ The pick-up date has passed and ${os.filter((o) => o.status !== 'shipped' && !(o.pallets || []).length).length} PO${os.filter((o) => o.status !== 'shipped' && !(o.pallets || []).length).length === 1 ? ' was' : 's were'} not built or loaded in the portal.</p>` : ''}
+        ${canBol(req) && os.some((o) => o.status !== 'shipped') ? html`<div class="card ob-closec" id="close"><b>Truck left without the warehouse steps?</b>${o0.pickup_date && o0.pickup_date < t && os.some((o) => o.status !== 'shipped' && !(o.pallets || []).length) ? html`<p class="ob-cbw">⚠ The pick-up date has passed and ${os.filter((o) => o.status !== 'shipped' && !(o.pallets || []).length).length} PO${os.filter((o) => o.status !== 'shipped' && !(o.pallets || []).length).length === 1 ? ' was' : 's were'} not built or loaded in the portal.</p>` : ''}
           <p class="sub">Close all ${os.filter((o) => o.status !== 'shipped').length} open PO${os.filter((o) => o.status !== 'shipped').length === 1 ? '' : 's'} at once with one signed BOL and the actual ship date. The AI checks each PO against the BOL.</p>
           <button type="button" class="btn" data-open-dialog="ob-closebol" data-autoopen-hash="close">✓ Close the truck with signed BOL…</button></div>
           ${closeDlg(`${O}/truck/${encodeURIComponent(k)}/close-bol`, { load: os[0].load_no, customer: [...new Set(os.map((o) => o.customer).filter(Boolean))].join(', '), pos: os.filter((o) => o.status !== 'shipped').map((o) => o.po_no || o.so_no) }, o0.pickup_date)}` : ''}
         <div class="card"><b>📄 BOL</b>${bol ? html`${bPdf ? html`<a class="ob-tbolp" href="${bUrl}" data-preview="${bUrl}" data-type="pdf" target="_blank" rel="noopener">📄 ${bol.bol_file.name || 'BOL.pdf'}</a>` : html`<a href="${bUrl}" data-preview="${bUrl}" data-type="image" data-cap="${`BOL ${bno || ''}`}"><img class="ob-tbolimg" src="${bUrl}" alt="The BOL"></a>`}` : html`<p class="sub">No BOL yet.</p>`}
-          <form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/bol`}" enctype="multipart/form-data" class="fw-drop ob-bdrop" data-fwd-drop data-fwd-busy="Saving" data-busy>
+          ${canBol(req) ? html`<form method="post" action="${`${B}/bol`}" enctype="multipart/form-data" class="fw-drop ob-bdrop" data-fwd-drop data-fwd-busy="AI is reading the BOL" data-busy><input type="hidden" name="truck" value="${k}">` : html`<form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/bol`}" enctype="multipart/form-data" class="fw-drop ob-bdrop" data-fwd-drop data-fwd-busy="Saving" data-busy>`}
             <input type="file" name="bol" hidden data-fwd-file accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,image/*,application/pdf">
             <div class="fw-dz" data-fwd-zone tabindex="0"><span aria-hidden="true">📄</span><span><b>${bol ? 'Replace the BOL' : 'Add the BOL'}</b> — drop the PDF or photo here, paste it (⌘V) or <button type="button" class="link small" data-fwd-choose>choose a file</button></span></div></form>
-          <div class="ob-trc-a"><a class="btn ghost small" href="${`${B}/bol`}">📷 ${bol ? 'Scan again' : 'Scan a BOL'}</a><span class="sub">AI reads the POs and pallets</span></div></div>
+          <div class="ob-trc-a"><a class="btn ghost small" href="${`${B}/bol`}">📷 ${bol ? 'Scan again' : 'Scan a BOL'}</a><span class="sub">AI reads the BOL — you check it before anything changes</span></div></div>
         <div class="card"><b>Truck</b><form method="post" action="${`${O}/truck/${encodeURIComponent(k)}/edit`}" class="ob-tedit">
           <label>Carrier load #<input name="load_no" value="${os[0].load_no}" required maxlength="40"></label><label>BOL #<input name="bol_no" value="${bno || ''}" maxlength="40"></label>
           <label>Carrier<input name="carrier" value="${car}" maxlength="80"></label><div class="ob-g2"><label>Pick-up date<input type="date" name="pickup_date" value="${o0.pickup_date || ''}"></label><label>Time<input name="pickup_time" value="${o0.pickup_time || ''}" maxlength="20"></label></div>
           <button class="btn ghost small">Save for all ${os.length} POs</button></form></div>
         ${hist.length ? html`<div class="card"><b>History</b><ul class="ob-thist">${hist.map((x) => html`<li><span class="sub">${stamp(x.at)} · ${x.by || ''}</span> ${x.text}</li>`)}</ul></div>` : ''}
         ${admin && os.some((o) => o.status !== 'planned') ? html`<form method="post" action="${`${O}/truck/reset`}" data-confirm="${`Reset this truck? Everything the warehouse did on its ${os.length} POs is cleared (pallets, photos, ticks, truck photo and BOL photo). The orders stay on the truck. This cannot be undone.`}" style="text-align:right"><input type="hidden" name="key" value="${k}"><input type="hidden" name="back" value="truck"><button class="btn ghost">↺ Reset truck</button></form>` : ''}
-      </aside></div>` });
+      </aside></div>
+      ${scanDlg}` });
   }));
   router.post(`${O}/truck/:key/restore`, G(async (req, res) => {
     const k = String(req.params.key || ''); const os = (await OB.all(db)).filter((o) => OB.truckKey(o) === k && OB.needsRestore(o)); let n = 0;
@@ -710,10 +718,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
         ${o.ready_at ? html`<div class="card ob-rdyc"><div class="ob-labs ok"><div><b>✓ ${o.status === 'ready' ? 'Ready' : 'Was ready'}${o.spot ? ` · ${o.spot}` : ''}</b><span class="sub">${o.ready_by || ''} · ${stamp(o.ready_at)}</span></div></div>${stagedThumbs(o, L.tr('en'))}</div>` : ''}
         ${o.bol_check ? bolCard(o, req) : ''}
         ${!shipped && canBol(req) && !(o.pallets || []).length ? (mates.filter((x) => x.status !== 'shipped').length > 1
-          ? html`<div class="card ob-cb"><b>Truck left without the warehouse steps?</b>${OB.late(o, la()) ? html`<p class="ob-cbw">⚠ The pick-up date has passed and nothing was built or loaded in the portal.</p>` : ''}
+          ? html`<div class="card ob-closec"><b>Truck left without the warehouse steps?</b>${OB.late(o, la()) ? html`<p class="ob-cbw">⚠ The pick-up date has passed and nothing was built or loaded in the portal.</p>` : ''}
             <p class="sub">This PO is on a truck with ${mates.filter((x) => x.status !== 'shipped').length - 1} other open PO${mates.filter((x) => x.status !== 'shipped').length === 2 ? '' : 's'} — close them all at once with one signed BOL.</p>
             <a class="btn" href="${`${O}/truck/${encodeURIComponent(OB.truckKey(o))}#close`}">🚚 Close the truck with the signed BOL →</a></div>`
-          : html`<div class="card ob-cb"><b>Left without the warehouse steps?</b>${OB.late(o, la()) ? html`<p class="ob-cbw">⚠ The pick-up date has passed and nothing was built or loaded in the portal.</p>` : ''}
+          : html`<div class="card ob-closec"><b>Left without the warehouse steps?</b>${OB.late(o, la()) ? html`<p class="ob-cbw">⚠ The pick-up date has passed and nothing was built or loaded in the portal.</p>` : ''}
             <p class="sub">Close it with the signed BOL and the actual ship date. The AI checks the BOL against the order; differences become warnings.</p>
             <button type="button" class="btn" data-open-dialog="ob-closebol">✓ Close with signed BOL…</button></div>
             ${closeDlg(`${O}/${o.id}/close-bol`, { load: o.load_no || '', customer: o.customer || '', pos: [o.po_no || o.so_no || '—'] }, o.pickup_date)}`) : ''}

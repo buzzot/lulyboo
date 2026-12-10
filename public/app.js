@@ -3876,3 +3876,10 @@
   if (location.hash !== '#close') return;
   var b = document.querySelector('[data-autoopen-hash="close"]'); if (b) setTimeout(function () { b.click(); }, 50);
 })();
+
+// a scanned BOL opens its check popup on the truck page (closing it = back to the truck, the ?scan= link is dropped)
+(function () {
+  var d = document.querySelector('dialog.ob-scandlg[data-autoopen]'); if (!d || !d.showModal) return;
+  try { d.showModal(); } catch (e) { /* ignore */ }
+  d.addEventListener('cancel', function () { location.href = location.pathname; });
+})();
