@@ -584,4 +584,53 @@ async function restorePlan(db, o, by = '') {
 }
 const needsRestore = (o) => (o.log || []).some((x) => /^Routing plan from the BOL/.test(x.text)) && !(o.log || []).some((x) => /^Routing plan restored/.test(x.text));
 
-module.exports = { bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+/**
+ * Close orders the warehouse never handled in the portal (no pallets / photos): the signed BOL + the actual ship date.
+ * One BOL can close every open PO of a truck. The AI reads the BOL and compares it with each order (PO on the BOL, cartons,
+ * pallets, weight, load #, date, signed). Differences are kept as warnings (bol_check) — the order is shipped either way.
+ */
+async function closeWithBol(db, orders, { files = [], date = '', note = '', by = '', config = null, read = readBol }) {
+  const open = orders.filter((o) => o.status !== 'shipped'); if (!open.length) throw new Error('Already shipped');
+  if (!files.length) throw new Error('Attach the signed BOL (PDF or photos)');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error('Enter the actual ship date');
+  const papers = await store(db, open[0].id, files, 'bol');
+  let scan = null; let readErr = '';
+  try { const f = files.find((x) => /pdf/i.test(x.type || '')) || files[0]; scan = await read(f); } catch (e) { readErr = e.message || 'could not read it'; }
+  const at = now(); const shippedAt = `${date}T20:00:00.000Z`;   // about noon in Los Angeles that day
+  const out = [];
+  for (const o of open) {
+    const s = summary(o); const bl = scan ? (scan.lines || []).find((l) => npo(l.po) && npo(l.po) === npo(o.po_no)) || null : null;
+    const rows = []; const warn = [];
+    const cmp = (k, label, plan, got, tol = 0) => { const d = plan != null && got != null ? got - plan : null; const ok = d == null ? null : Math.abs(d) <= tol;
+      rows.push({ k, label, plan, got, ok, d }); if (ok === false) warn.push(`${label}: BOL ${got}, ${k === 'lb' ? 'plan' : 'routed'} ${plan}`); };
+    if (scan) {
+      rows.push({ k: 'po', label: 'PO on BOL', plan: o.po_no || '—', got: bl ? bl.po : null, ok: !!bl }); if (!bl) warn.push(`PO ${o.po_no || '—'} is not on the BOL`);
+      if (bl) { cmp('ctns', 'Cartons', s.plan.ctns || null, bl.ctns); cmp('plt', 'Pallets', s.plan.plt || null, bl.plt);
+        cmp('lb', 'Weight (lb)', s.plan.lb || null, bl.lb, Math.max(25, Math.round((s.plan.lb || 0) * 0.05)));
+        if (bl.unsure) warn.push('Handwriting on this PO\'s BOL row is unclear — check the BOL'); if (bl.note) warn.push(`Handwritten on the BOL: “${bl.note}”`); }
+      const lno = (v) => String(v || '').toUpperCase().replace(/\s+/g, '');
+      if (o.load_no || scan.load_no) { const ok = !o.load_no || !scan.load_no ? null : lno(o.load_no) === lno(scan.load_no); rows.push({ k: 'load', label: 'Load #', plan: o.load_no || '—', got: scan.load_no || null, ok }); if (ok === false) warn.push(`Load # on the BOL is ${scan.load_no}, the order has ${o.load_no}`); }
+      if (scan.date) { const ok = scan.date === date; rows.push({ k: 'date', label: 'Ship date', plan: date, got: scan.date, ok }); if (!ok) warn.push(`BOL date ${scan.date}, ship date entered ${date}`); }
+    } else warn.push(`The BOL couldn't be read (${readErr || 'no AI'}) — check it by hand`);
+    warn.push('Closed without warehouse records — no pallet photos or counts');
+    const check = { at, by, date, note: String(note || '').trim().slice(0, 500), rows, warnings: warn, real: warn.length - 1, bol_no: scan?.bol_no || '', carrier: scan?.carrier || '', checked: false };
+    const result = { ctns: bl?.ctns ?? s.plan.ctns ?? null, plt: bl?.plt ?? s.plan.plt ?? null, lb: bl?.lb ?? s.plan.lb ?? null, from_bol: true, diffs: warn.slice(0, -1) };
+    const patch = { status: 'shipped', shipped_at: shippedAt, shipped_by: by, result, bol_check: check, load: { ...(o.load || {}), papers: [...(o.load?.papers || []), ...papers], note: check.note || o.load?.note || null },
+      ...(scan?.bol_no && !o.bol_no ? { bol_no: scan.bol_no } : {}),
+      log: log(o, by, `Closed without warehouse records — signed BOL, ship date ${date}${check.real ? ` · BOL check: ${check.real} warning${check.real === 1 ? '' : 's'}` : ' · BOL check OK'}${check.note ? ` · ${check.note}` : ''}`), updated_at: at };
+    await db.update(T_, { id: o.id }, patch); out.push({ ...o, ...patch });
+  }
+  const bad = out.filter((o) => o.bol_check.real);
+  if (bad.length) await require('./placement').notify(db, { kind: 'outbound', ref: bad[0].id, link: `/admin/outbound/${bad[0].id}`, icon: '🚚',
+    title: `BOL check: ${bad.map((o) => `PO ${o.po_no || o.so_no || ''}`).join(', ')} — ${bad.reduce((a, o) => a + o.bol_check.real, 0)} warning(s)`, body: bad.flatMap((o) => o.bol_check.warnings.slice(0, -1)).slice(0, 4).join(' · ') }).catch(() => null);
+  else await require('./placement').notify(db, { kind: 'outbound', ref: out[0].id, link: `/admin/outbound/${out[0].id}`, action: false, icon: '🚚',
+    title: `${out.map((o) => `PO ${o.po_no || o.so_no || ''}`).join(', ')} — closed with the signed BOL, ship date ${date}`, body: 'BOL matches the orders.' }).catch(() => null);
+  return out;
+}
+async function bolChecked(db, o, by = '') {
+  if (!o.bol_check) throw new Error('No BOL check');
+  await db.update(T_, { id: o.id }, { bol_check: { ...o.bol_check, checked: true, checked_by: by, checked_at: now() }, log: log(o, by, 'BOL check marked checked'), updated_at: now() });
+}
+const bolWarn = (o) => (o.bol_check && !o.bol_check.checked ? o.bol_check.real || 0 : 0);
+
+module.exports = { closeWithBol, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };

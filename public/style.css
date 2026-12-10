@@ -4894,3 +4894,10 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 .wr-pfx{margin:-6px 0 10px}
 .lg-grid > .pl-card{grid-column:1/-1}
 .pl-set{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.pl-set .pl-fx{flex-basis:100%;margin:0}.pl-set input{width:84px;flex:0 0 auto}
+/* Outbound: closed with the signed BOL */
+.ob-cb{border-color:#e6d6c4}.ob-cb .btn{margin-top:4px}.ob-cbw{background:#fff4e0;border:1px solid #f3d28f;border-radius:10px;padding:8px 11px;color:#7a4a00;font-size:13px;margin:8px 0}
+.ob-bc.warn{border-color:#f1cfb3;background:#fffaf6}.ob-bc.ok{border-color:#cfe8da}
+.ob-bct{width:100%;border-collapse:collapse;font-size:13px;margin:4px 0 8px}.ob-bct th{font-size:11px;text-transform:uppercase;color:var(--muted);text-align:left;padding:4px 6px}.ob-bct td{border-top:1px solid var(--line);padding:6px}.ob-bct .n{text-align:right}.ob-bct td.ok{color:#1d7a46;font-weight:700}.ob-bct td.bad{color:#b23a2e;font-weight:700}
+.ob-bcw{margin:0 0 8px;padding-left:18px;font-size:13px}.ob-bcw li{margin:2px 0}
+.ob-st.bolw{background:#fdf0e8;color:#8a4214;margin-left:4px}.ob-st.bolok{background:#eaf1fb;color:#24508a;margin-left:4px}
+.ob-bolf{margin:-4px 0 10px;font-size:13px}.ob-bolf a{color:#8a4214;font-weight:600}

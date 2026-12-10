@@ -7605,3 +7605,41 @@ test('warehouse manager: adds outbound orders like the office — screenshot / f
   assert.doesNotMatch((await req(base, 'GET', '/admin/whs', { cookie: jo })).text, /outbound\/import/);
   assert.equal((await req(base, 'GET', '/admin/outbound', { cookie: jo })).status, 403);
 });
+
+test('outbound: close an order the warehouse never handled with the signed BOL + ship date — AI compares, warnings kept, still shipped; whole truck; admin + warehouse manager only', async (t) => {
+  const OB = require('../src/outbound');
+  const db = seedDb(); const { server, base } = await startServer(db);
+  process.env.ANTHROPIC_API_KEY = 'sk-test'; const realFetch = global.fetch;
+  const bol = { bol_no: '385509301BUR', date: '2026-12-02', carrier: 'Schneider', load_no: 'CS0001158524', lines: [{ po: '385509301', pkgs: 257, pallets: 13, weight_lb: 3100 }, { po: '385509302', pkgs: 48, pallets: 3, weight_lb: 1092, by_hand: true, note: '48' }] };
+  global.fetch = async (url, opts = {}) => { const u = String(url);
+    if (u.includes('api.anthropic.com')) return new Response(JSON.stringify({ model: 'm', content: [{ type: 'tool_use', name: 'record_bol', input: bol }] }), { status: 200 });
+    if (u.includes('api.telegram.org') || u.includes('api.resend.com')) return new Response('{"ok":true,"id":"x"}', { status: 200 });
+    return realFetch(url, opts); };
+  t.after(() => { global.fetch = realFetch; delete process.env.ANTHROPIC_API_KEY; server.close(); });
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const mk = (po, ctns, plt, lb) => db.insert('outbound_orders', { customer: 'Burlington', po_no: po, so_no: `S-${po}`, status: 'planned', pickup_date: '2026-12-02', load_no: 'CS0001158524', plan_ctns: ctns, plan_plt: plt, plan_lb: lb, lines: [{ id: `l${po}`, sku: 'IBSS 001', qty: ctns * 10, upc: 10 }], pallets: [], load: {}, log: [] });
+  const a = await mk('385509301', 257, 13, 3100); const b = await mk('385509302', 50, 3, 1140);
+  const pg = (await req(base, 'GET', `/admin/outbound/${a.id}`, { cookie: owner })).text;
+  assert.match(pg, /Close with signed BOL/); assert.match(pg, /closes all 2 open POs on this truck/);
+  // the warehouse worker can't
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Jo', username: 'jocb', email: 'jocb@lulyboo.com', role: 'warehouse', password: 'temp-pass-1234' } });
+  const l2 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'jocb', password: 'temp-pass-1234' } }));
+  const jo = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l2, form: { password: 'jo-pass-5678xx', confirm: 'jo-pass-5678xx' } }));
+  const send = async (cookie, path, parts) => { const fd = new FormData(); for (const [k, v, n] of parts) { if (n) fd.append(k, new Blob([v], { type: 'application/pdf' }), n); else fd.append(k, v); } return (await fetch(base + path, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' })).status; };
+  assert.notEqual(await send(jo, `/admin/outbound/${a.id}/close-bol`, [['bol', '%PDF', 'bol.pdf'], ['date', '2026-12-02']]), 303);
+  // no BOL / no date → refused, nothing shipped
+  await send(owner, `/admin/outbound/${a.id}/close-bol`, [['date', '2026-12-02']]); assert.equal((await db.get('outbound_orders', a.id)).status, 'planned');
+  assert.equal(await send(owner, `/admin/outbound/${a.id}/close-bol`, [['bol', '%PDF-1.4 signed', 'BOL_signed.pdf'], ['date', '2026-12-02'], ['note', 'scanner was down']]), 303);
+  const A = await db.get('outbound_orders', a.id); const Bo = await db.get('outbound_orders', b.id);
+  assert.equal(A.status, 'shipped'); assert.equal(Bo.status, 'shipped', 'whole truck'); assert.equal(A.shipped_at.slice(0, 10), '2026-12-02');
+  assert.equal(A.bol_check.real, 0); assert.equal(OB.bolWarn(A), 0); assert.equal(A.result.ctns, 257); assert.ok(A.load.papers.length);
+  assert.ok(Bo.bol_check.real >= 1); assert.ok(Bo.bol_check.warnings.some((w) => /Cartons: BOL 48, routed 50/.test(w))); assert.equal(Bo.result.ctns, 48);
+  assert.ok(db.tables.notifications.some((n) => /BOL check: PO 385509302/.test(n.title)));
+  const list = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text;
+  assert.match(list, /⚠ BOL \d/); assert.match(list, /BOL ✓/); assert.match(list, /from BOL/); assert.match(list, /closed with a BOL warning/);
+  assert.doesNotMatch((await req(base, 'GET', '/admin/outbound?bolw=1', { cookie: owner })).text, /S-385509301/);
+  assert.match((await req(base, 'GET', `/admin/outbound/${b.id}`, { cookie: owner })).text, /BOL check — \d warning/);
+  await req(base, 'POST', `/admin/outbound/${b.id}/bol-checked`, { cookie: owner, form: {} });
+  assert.equal(OB.bolWarn(await db.get('outbound_orders', b.id)), 0);
+});
