@@ -7581,6 +7581,15 @@ test('cartons per pallet: calculated / set / actual from receiving; container pa
     assert.match(f.text, /CSGU 6372623/); assert.match(f.text, /SEGU 5928655/); assert.match(f.text, /<b>30<\/b>/, '40GP default'); assert.match(f.text, /<b>3<\/b>/, '200 ÷ 96 → 3 pallets');
     assert.match(f.text, /not booked · ETA/); assert.match(f.text, /Week of/); assert.doesNotMatch(f.text, /Shenzhen Kean/);
   }
+  // PDF for the next 30 days: week → container → item, pallets per item, no supplier names; ETA + 7 days when not booked
+  const PLc = require('../src/planning');
+  for (const ckv of [owner, mia]) {
+    const r = await fetch(`${base}/admin/warehouse/pallets.pdf`, { headers: { cookie: ckv } }); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /pdf/);
+    const t = Buffer.from(await r.arrayBuffer()).toString('latin1'); assert.match(t, /^%PDF/);
+    assert.match(t, /CSGU 6372623/); assert.match(t, /SEGU 5928655/); assert.match(t, /LB-BTL-260/); assert.match(t, /Glass bottle/); assert.match(t, /SUMMARY BY WEEK/); assert.match(t, /Container total/);
+    assert.match(t, new RegExp(`port ETA \\w+ ${PLc.short(PLc.addDays(T, 10))} \\+ 7 days`)); assert.doesNotMatch(t, /Shenzhen Kean/);
+  }
+  assert.match((await req(base, 'GET', '/admin/warehouse/pallets', { cookie: owner })).text, /pallets\.pdf/);
   assert.match((await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text, /Pallet forecast/);
 });
 

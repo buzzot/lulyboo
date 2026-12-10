@@ -35,35 +35,47 @@ module.exports = function warehouseRoutes(router, { db, config }) {
   const whTabs = (on) => html`<nav class="cp-views" aria-label="Warehouse"><a href="${BASE}" class="${on === 'del' ? 'on' : ''}">Deliveries</a><a href="${`${BASE}/pallets`}" class="${on === 'pal' ? 'on' : ''}">Pallet forecast</a></nav>`;
 
   // ── Pallet forecast: next 50 days, by week (Mon–Sun) ──
-  // day = the booked delivery day, else ETA + 3 days (never before tomorrow); pallets from cartons per pallet (src/pallets.js)
-  router.get(`${BASE}/pallets`, G(async (req, res) => {
-    const PA = require('../pallets'); const today = WH.laNow().day; const end = PL.addDays(today, 49);
+  // day = the booked delivery day, else port ETA + 7 days (never before tomorrow); pallets from cartons per pallet (src/pallets.js)
+  const PLUS = 7;
+  const cnOf = (x) => { const n = String(x.r.c.container_no || '').replace(/\s+/g, '').toUpperCase(); return /^[A-Z]{4}\d{7}$/.test(n) ? `${n.slice(0, 4)} ${n.slice(4)}` : n || x.r.c.name || x.r.title; };
+  const forecast = async (days) => {
+    const PA = require('../pallets'); const today = WH.laNow().day; const end = PL.addDays(today, days - 1);
     const rows = await WH.board(db, today); const map = PA.bySku(await db.list('products').catch(() => []));
     const mon = (d) => PL.addDays(d, -((new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7));
     const items = [];
     for (const x of rows.filter((y) => !y.r.delivered)) {
       const eta = String(x.r.eta || x.r.c.fwd?.ata || x.r.c.fwd?.eta || '').slice(0, 10);
       let day = x.d.date || null; let est = false;
-      if (!day && eta) { day = PL.addDays(eta, 3); if (day <= today) day = PL.addDays(today, 1); est = true; }
+      if (!day && eta) { day = PL.addDays(eta, PLUS); if (day <= today) day = PL.addDays(today, 1); est = true; }
       if (!day || day < today || day > end) continue;
       const pal = PA.forLines(x.r.lines, null, x.r.c.box, map);
-      items.push({ x, day, est, eta, pal, ctns: x.r.cartons || x.r.lines.reduce((a, l) => a + (Number(l.cartons) || 0), 0) });
+      items.push({ x, day, est, eta, pal, time: x.d.time || '', cn: cnOf(x), box: x.r.c.box || (x.r.kind === 'lcl' ? 'LCL' : ''), ctns: x.r.cartons || x.r.lines.reduce((a, l) => a + (Number(l.cartons) || 0), 0) });
     }
     const weeks = []; for (let w = mon(today); w <= end; w = PL.addDays(w, 7)) weeks.push({ w, xs: items.filter((i) => mon(i.day) === w).sort((a, b) => a.day.localeCompare(b.day)) });
     for (const w of weeks) { w.pal = w.xs.reduce((a, i) => a + i.pal.pallets, 0); w.ctns = w.xs.reduce((a, i) => a + i.ctns, 0); w.estPal = w.xs.filter((i) => i.est).reduce((a, i) => a + i.pal.pallets, 0); }
+    return { today, end, items, weeks };
+  };
+  router.get(`${BASE}/pallets.pdf`, G(async (req, res) => {
+    const f = await forecast(30); const st = req.staff || require('../staff').current();
+    const made = new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const buf = require('../pallets').forecastPdf({ from: f.today, to: f.end, weeks: f.weeks, plusDays: PLUS, made, by: st?.name || '' });
+    res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="Pallet-forecast-${f.today}.pdf"`, 'cache-control': 'private, no-store' }); res.end(buf);
+  }));
+  router.get(`${BASE}/pallets`, G(async (req, res) => {
+    const PA = require('../pallets'); const { today, end, items, weeks } = await forecast(50);
     const total = weeks.reduce((a, w) => a + w.pal, 0); const top = weeks.reduce((a, w) => (w.pal > (a?.pal || 0) ? w : a), null); const max = Math.max(1, ...weeks.map((w) => w.pal));
     const defs = items.filter((i) => i.pal.def).length;
     const kpi = (l, v, sub, cls = '') => html`<div class="${`d-kpi wh-k ${v && cls ? cls : ''}`}"><span>${l}</span><b>${v}</b><small>${sub}</small></div>`;
-    const cn = (x) => { const n = String(x.r.c.container_no || '').replace(/\s+/g, '').toUpperCase(); return /^[A-Z]{4}\d{7}$/.test(n) ? `${n.slice(0, 4)} ${n.slice(4)}` : n || x.r.c.name || x.r.title; };
+    const cn = cnOf;
     const basis = (p) => (p.def ? html`<span class="pl-tag def">usual for this box</span> <span class="sub">no carton data</span>` : html`${['actual', 'set', 'calc'].filter((k) => p.src[k]).map((k) => html`<span class="${`pl-tag ${k}`}">${p.src[k]} ${k === 'calc' ? 'calc' : k}</span> `)}${p.missing ? html`<span class="pl-tag def">${p.missing} estimated</span>` : ''}`);
     res.html(page({
       title: 'Pallet forecast', nav: adminNav('warehouse'), flash: takeFlash(req, res), wide: true, req,
-      body: html`<div class="cp-head"><div><h1>Warehouse</h1><p class="muted">Pallets coming in over the next 50 days, week by week (Mon–Sun).</p></div></div>
+      body: html`<div class="cp-head"><div><h1>Warehouse</h1><p class="muted">Pallets coming in over the next 50 days, week by week (Mon–Sun).</p></div><a class="btn ghost" href="${`${BASE}/pallets.pdf`}" target="_blank" rel="noopener">📄 PDF · next 30 days</a></div>
         ${whTabs('pal')}
         <div class="d-kpis wh-kpis">${kpi('Pallets in 50 days', total, `${sh(today)} – ${sh(end)}`, 'accent')}${kpi('Containers', items.length, `${items.filter((i) => !i.est).length} booked · ${items.filter((i) => i.est).length} estimated`)}${kpi('Busiest week', top ? top.pal : 0, top ? `week of ${sh(top.w)}` : 'none')}${kpi('On the default', defs, defs ? 'no carton data yet' : 'all from carton data', defs ? 'warn' : '')}</div>
         <section class="card pf-card"><div class="pf-chart" role="img" aria-label="${`Pallets by week: ${weeks.map((w) => `${sh(w.w)} ${w.pal}`).join(', ')}`}">
           ${weeks.map((w) => html`<div class="pf-col"><b>${w.pal || ''}</b><div class="pf-bar" style="${`height:${Math.round((w.pal / max) * 100)}%`}">${w.pal - w.estPal ? html`<i class="bk" style="${`flex:${w.pal - w.estPal}`}"></i>` : ''}${w.estPal ? html`<i class="es" style="${`flex:${w.estPal}`}"></i>` : ''}</div><span>${sh(w.w)}</span></div>`)}</div>
-          <p class="sub pf-leg"><i class="bk"></i> delivery booked <i class="es"></i> estimated from the ETA (+3 days) · cartons ÷ cartons per pallet (actual → set → calculated)</p></section>
+          <p class="sub pf-leg"><i class="bk"></i> delivery booked <i class="es"></i> estimated: port ETA + 7 days · cartons ÷ cartons per pallet (actual → set → calculated)</p></section>
         <section class="card flush"><div class="table-wrap"><table class="list pf-t"><thead><tr><th>Week / container</th><th>Delivery</th><th class="r">Cartons</th><th class="r">Pallets</th><th>Based on</th></tr></thead>
           ${weeks.map((w) => html`<tbody><tr class="pf-wk"><th colspan="2">Week of ${wk(w.w)} ${sh(w.w)}</th><th class="r">${w.ctns ? w.ctns.toLocaleString('en-US') : ''}</th><th class="r">${w.pal}</th><th></th></tr>
             ${w.xs.length ? w.xs.map((i) => html`<tr><td><a class="cu-mono" href="${shpUrl(i.x)}">${cn(i.x)}</a> <span class="sub">${i.x.r.c.box || ''}</span></td><td>${i.est ? html`≈ ${wk(i.day)} ${sh(i.day)} <span class="sub">· not booked${i.eta ? ` · ETA ${sh(i.eta)}` : ''}</span>` : html`${wk(i.day)} ${sh(i.day)}${i.x.d.time ? ` · ${i.x.d.time}` : ''} <span class="sub">· booked</span>`}</td><td class="r">${i.ctns.toLocaleString('en-US')}</td><td class="r"><b>${i.pal.pallets}</b></td><td>${basis(i.pal)}</td></tr>`) : html`<tr><td colspan="5" class="sub">No containers</td></tr>`}</tbody>`)}</table></div></section>`,
