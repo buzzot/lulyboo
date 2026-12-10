@@ -628,8 +628,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
   // BOL check of an order closed with the signed BOL
   function bolCard(o, req) {
     const c = o.bol_check; const n = c.real || 0; const v = (x) => (x == null ? '—' : typeof x === 'number' ? fmtN(x) : x);
+    const br = c.bol_row;
     return html`<div class="${`card ob-bc ${n && !c.checked ? 'warn' : 'ok'}`}"><h2 class="sec-h">${n ? (c.checked ? `✓ BOL check — ${n} warning${n === 1 ? '' : 's'}, checked` : `⚠ BOL check — ${n} warning${n === 1 ? '' : 's'}`) : '✓ BOL check — matches'}</h2>
-      ${c.rows.length ? html`<table class="ob-bct"><thead><tr><th></th><th class="n">Order / plan</th><th class="n">Signed BOL</th><th></th></tr></thead><tbody>${c.rows.map((r) => html`<tr><td>${r.label}</td><td class="n">${r.k === 'date' ? PL.short(r.plan) : v(r.plan)}</td><td class="n">${r.k === 'date' ? PL.short(r.got) : v(r.got)}</td><td class="${r.ok === false ? 'bad' : r.ok ? 'ok' : ''}">${r.ok === false ? (r.d != null ? `${r.d > 0 ? '+' : ''}${fmtN(r.d)}` : '✕') : r.ok ? '✓' : ''}</td></tr>`)}</tbody></table>` : ''}
+      ${br ? html`<div class="ob-bcrow"><span>On the BOL</span><b>PO ${br.po}</b> · ${br.ctns != null ? `${fmtN(br.ctns)} ctns` : '— ctns'} · ${br.plt != null ? `${br.plt} plt` : '— plt'}${br.plt0 != null && br.plt0 !== br.plt ? html` <s class="sub">${br.plt0}</s>` : ''} · ${br.lb != null ? `${fmtN(br.lb)} lb` : '— lb'}${br.by_hand ? html` <em>handwritten</em>` : ''}${br.note ? html` <span class="sub">“${br.note}”</span>` : ''}</div>` : c.read === false ? '' : html`<div class="ob-bcrow none">This PO's row was not found on the BOL</div>`}
+      ${c.rows.length ? html`<table class="ob-bct"><thead><tr><th></th><th class="n">Order / plan</th><th class="n">Signed BOL</th><th></th></tr></thead><tbody>${c.rows.map((r) => html`<tr><td>${r.label}</td><td class="n">${r.k === 'date' ? PL.short(r.plan) : v(r.plan)}</td><td class="n">${r.k === 'date' ? PL.short(r.got) : v(r.got)}</td><td class="${r.ok === false ? 'bad' : r.ok ? 'ok' : ''}">${r.ok === false ? (r.d != null ? `${r.d > 0 ? '+' : ''}${fmtN(r.d)}` : '✕') : r.ok ? '✓' : r.filled ? html`<span class="ob-fill">saved</span>` : ''}</td></tr>`)}</tbody></table>` : ''}
       <ul class="ob-bcw">${c.warnings.map((w) => html`<li>${w}</li>`)}</ul>
       <p class="sub">Closed by ${c.by || '—'} · ${stamp(c.at)} · ship date ${PL.short(c.date)}${c.bol_no ? ` · BOL ${c.bol_no}` : ''}${c.carrier ? ` · ${c.carrier}` : ''}${c.note ? ` · “${c.note}”` : ''}${c.checked ? ` · checked by ${c.checked_by || ''}` : ''}</p>
       <div class="ob-trc-a">${(o.load?.papers || []).slice(-3).map((f) => html`<a class="btn ghost small" href="${purl(o, f)}" data-preview="${purl(o, f)}" data-type="${/pdf/i.test(f.type || f.path) ? 'pdf' : 'image'}" target="_blank" rel="noopener">📄 Signed BOL</a>`)}
@@ -753,7 +755,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
     try { const done = await OB.closeWithBol(db, orders.length ? orders : [o], { files: flat(files?.bol), date: f.date, note: f.note, by: by(req), config });
       const w = done.reduce((a, x) => a + (x.bol_check.real || 0), 0);
       flash(res, w ? 'warn' : 'ok', `Shipped ${f.date ? PL.short(f.date) : ''} — ${done.map((x) => `PO ${x.po_no || x.so_no || ''}`).join(', ')} closed with the signed BOL${w ? ` · ${w} BOL warning${w === 1 ? '' : 's'} to check` : ' · BOL matches'}`); }
-    catch (e) { flash(res, 'warn', e.message); }
+    catch (e) { flash(res, 'warn', /bol_check/.test(e.message) ? 'Run supabase/outbound-bol-check.sql in Supabase first — nothing was closed' : e.message); }
     res.redirect(`${O}/${o.id}`);
   }));
   router.post(`${O}/truck/:key/close-bol`, G(async (req, res) => {
@@ -764,7 +766,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
     try { const done = await OB.closeWithBol(db, orders, { files: flat(files?.bol), date: f.date, note: f.note, by: by(req), config });
       const w = done.filter((x) => x.bol_check.real);
       flash(res, w.length ? 'warn' : 'ok', `Truck shipped ${PL.short(f.date)} — ${done.length} PO${done.length === 1 ? '' : 's'} closed with the signed BOL${w.length ? ` · BOL warnings on ${w.map((x) => `PO ${x.po_no || x.so_no}`).join(', ')}` : ' · BOL matches every PO'}`); }
-    catch (e) { flash(res, 'warn', e.message); }
+    catch (e) { flash(res, 'warn', /bol_check/.test(e.message) ? 'Run supabase/outbound-bol-check.sql in Supabase first — nothing was closed' : e.message); }
     res.redirect(`${O}/truck/${encodeURIComponent(k)}`);
   }));
   router.post(`${O}/:id/bol-checked`, G(async (req, res) => {

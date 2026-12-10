@@ -518,6 +518,9 @@ async function readBol(file) {
         unsure: { type: 'boolean', description: 'true when the handwriting on this row is unclear and a person should check it' },
         note: { type: 'string', description: 'Only extra handwriting the numbers above do not already cover, a few words exactly as written (e.g. "75 units"). Leave it out for a plain crossed-out-and-replaced number.' } }, required: ['po'] } },
       total_pkgs: int, total_weight_lb: int,
+      trailer_no: { type: 'string', description: 'Trailer number, exactly as written (often handwritten)' },
+      seal_no: { type: 'string', description: 'Seal number(s), exactly as written' },
+      signed: { type: 'boolean', description: 'true when the carrier / driver signature box is signed; false when it is clearly empty; leave out when you cannot tell' },
     }, required: ['lines'] } };
   const data = file.buffer.toString('base64');
   const content = [file.type === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } } : { type: 'image', source: { type: 'base64', media_type: /png/i.test(file.type || '') ? 'image/png' : 'image/jpeg', data } },
@@ -527,7 +530,8 @@ async function readBol(file) {
   return { bol_no: String(result.bol_no || '').trim(), date: /^\d{4}-\d{2}-\d{2}$/.test(result.date || '') ? result.date : '', carrier: String(result.carrier || '').trim(), freight_terms: String(result.freight_terms || '').trim(),
     load_no: String(result.load_no || '').trim(), ship_to: String(result.ship_to || '').trim(), ship_to_city: String(result.ship_to_city || '').trim(), customer: String(result.customer || '').trim(),
     lines: (result.lines || []).filter((l) => String(l.po || '').trim()).map((l) => ({ po: String(l.po).replace(/\s+/g, ''), ctns: n(l.pkgs), plt: n(l.pallets), plt0: n(l.pallets_printed), lb: n(l.weight_lb), by_hand: !!l.by_hand, unsure: !!l.unsure, note: String(l.note || '').trim() })),
-    total_ctns: n(result.total_pkgs), total_lb: n(result.total_weight_lb) };
+    total_ctns: n(result.total_pkgs), total_lb: n(result.total_weight_lb),
+    trailer: String(result.trailer_no || '').trim().slice(0, 30), seal: String(result.seal_no || '').trim().slice(0, 40), signed: typeof result.signed === 'boolean' ? result.signed : null };
 }
 /** BOL suffix → customer (385509301BUR → Burlington). */
 const BOL_CUST = { BUR: 'Burlington', ROS: 'Ross', TJX: 'TJ Maxx', TJM: 'TJ Maxx', MAR: 'Marshalls', HG: 'HomeGoods', HOM: 'HomeGoods', TAR: 'Target', WAL: 'Walmart' };
@@ -608,15 +612,30 @@ async function closeWithBol(db, orders, { files = [], date = '', note = '', by =
       if (bl) { cmp('ctns', 'Cartons', s.plan.ctns || null, bl.ctns); cmp('plt', 'Pallets', s.plan.plt || null, bl.plt);
         cmp('lb', 'Weight (lb)', s.plan.lb || null, bl.lb, Math.max(25, Math.round((s.plan.lb || 0) * 0.05)));
         if (bl.unsure) warn.push('Handwriting on this PO\'s BOL row is unclear — check the BOL'); if (bl.note) warn.push(`Handwritten on the BOL: “${bl.note}”`); }
-      const lno = (v) => String(v || '').toUpperCase().replace(/\s+/g, '');
-      if (o.load_no || scan.load_no) { const ok = !o.load_no || !scan.load_no ? null : lno(o.load_no) === lno(scan.load_no); rows.push({ k: 'load', label: 'Load #', plan: o.load_no || '—', got: scan.load_no || null, ok }); if (ok === false) warn.push(`Load # on the BOL is ${scan.load_no}, the order has ${o.load_no}`); }
+      const lno = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      // IDs: compared when the order has one; filled from the BOL when it doesn't
+      const idRow = (k, label, mine, theirs, eq = (a, b) => lno(a) === lno(b)) => { if (!mine && !theirs) return;
+        const ok = mine && theirs ? eq(mine, theirs) : null; rows.push({ k, label, plan: mine || '—', got: theirs || null, ok, filled: !mine && !!theirs });
+        if (ok === false) warn.push(`${label} on the BOL is ${theirs}, the order has ${mine}`); };
+      idRow('load', 'Load #', o.load_no, scan.load_no); idRow('bol', 'BOL #', o.bol_no, scan.bol_no);
+      const cw = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !['inc', 'llc', 'the', 'stores', 'store', 'corp', 'company', 'co'].includes(w));
+      const sameName = (a, b) => { const x = cw(a), y = cw(b); return !x.length || !y.length || x.some((w) => y.includes(w)); };
+      idRow('carrier', 'Carrier', o.carrier, scan.carrier, sameName);
+      idRow('customer', 'Customer', o.customer, custFromBol(scan), sameName);
+      if (scan.ship_to || scan.ship_to_city) rows.push({ k: 'shipto', label: 'Ship to', plan: '', got: [scan.ship_to, scan.ship_to_city].filter(Boolean).join(' · '), ok: null });
+      if (scan.trailer || scan.seal) rows.push({ k: 'trl', label: 'Trailer / seal', plan: [o.load?.trailer || o.trailer, o.load?.seal].filter(Boolean).join(' / ') || '—', got: [scan.trailer, scan.seal].filter(Boolean).join(' / '), ok: null });
+      if (scan.signed !== null) { rows.push({ k: 'signed', label: 'Signed by the driver', plan: '', got: scan.signed ? 'yes' : 'no', ok: scan.signed }); if (!scan.signed) warn.push('The BOL does not look signed by the driver'); }
       if (scan.date) { const ok = scan.date === date; rows.push({ k: 'date', label: 'Ship date', plan: date, got: scan.date, ok }); if (!ok) warn.push(`BOL date ${scan.date}, ship date entered ${date}`); }
     } else warn.push(`The BOL couldn't be read (${readErr || 'no AI'}) — check it by hand`);
     warn.push('Closed without warehouse records — no pallet photos or counts');
-    const check = { at, by, date, note: String(note || '').trim().slice(0, 500), rows, warnings: warn, real: warn.length - 1, bol_no: scan?.bol_no || '', carrier: scan?.carrier || '', checked: false };
+    const check = { at, by, date, note: String(note || '').trim().slice(0, 500), rows, warnings: warn, real: warn.length - 1, bol_no: scan?.bol_no || '', carrier: scan?.carrier || '', checked: false,
+      bol_row: bl ? { po: bl.po, ctns: bl.ctns, plt: bl.plt, plt0: bl.plt0, lb: bl.lb, by_hand: bl.by_hand, note: bl.note || '' } : null, read: !!scan };
     const result = { ctns: bl?.ctns ?? s.plan.ctns ?? null, plt: bl?.plt ?? s.plan.plt ?? null, lb: bl?.lb ?? s.plan.lb ?? null, from_bol: true, diffs: warn.slice(0, -1) };
-    const patch = { status: 'shipped', shipped_at: shippedAt, shipped_by: by, result, bol_check: check, load: { ...(o.load || {}), papers: [...(o.load?.papers || []), ...papers], note: check.note || o.load?.note || null },
-      ...(scan?.bol_no && !o.bol_no ? { bol_no: scan.bol_no } : {}),
+    const patch = { status: 'shipped', shipped_at: shippedAt, shipped_by: by, result, bol_check: check,
+      load: { ...(o.load || {}), papers: [...(o.load?.papers || []), ...papers], note: check.note || o.load?.note || null, trailer: o.load?.trailer || scan?.trailer || o.trailer || '', seal: o.load?.seal || scan?.seal || '' },
+      // carrier, BOL # and load # from the BOL fill what the order doesn't have (a different value stays and is a warning)
+      ...(scan?.bol_no && !o.bol_no ? { bol_no: scan.bol_no } : {}), ...(scan?.carrier && !o.carrier ? { carrier: scan.carrier } : {}), ...(scan?.load_no && !o.load_no ? { load_no: scan.load_no } : {}),
+      ...(scan?.trailer && !o.trailer ? { trailer: scan.trailer } : {}),
       log: log(o, by, `Closed without warehouse records — signed BOL, ship date ${date}${check.real ? ` · BOL check: ${check.real} warning${check.real === 1 ? '' : 's'}` : ' · BOL check OK'}${check.note ? ` · ${check.note}` : ''}`), updated_at: at };
     await db.update(T_, { id: o.id }, patch); out.push({ ...o, ...patch });
   }

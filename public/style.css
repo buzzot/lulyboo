@@ -4913,3 +4913,5 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 .ob-cdl b{font-family:ui-monospace,Menlo,monospace;font-size:24px;letter-spacing:.04em;color:#fff;background:#c94f45;border-radius:8px;padding:2px 10px}
 .ob-cdc{display:flex;gap:10px;align-items:baseline;margin-top:8px;font-size:13.5px;color:#e8dcd3}.ob-cdc b{color:#fff}
 .ob-cdp{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.ob-cdp span{font-size:12px;font-weight:600;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);border-radius:6px;padding:1px 7px;color:#f3ece6}
+.ob-bcrow{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 11px;margin:4px 0 8px;font-size:13.5px}.ob-bcrow span:first-child{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700}.ob-bcrow em{font-style:normal;font-size:11.5px;font-weight:700;color:#8a4214;background:#fdf0e8;border-radius:5px;padding:0 5px}.ob-bcrow.none{color:#8a4214}
+.ob-fill{font-size:11px;font-weight:700;color:#24508a;background:#eaf1fb;border-radius:5px;padding:0 5px}

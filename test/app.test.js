@@ -7610,7 +7610,7 @@ test('outbound: close a whole truck the warehouse never handled with one signed 
   const OB = require('../src/outbound');
   const db = seedDb(); const { server, base } = await startServer(db);
   process.env.ANTHROPIC_API_KEY = 'sk-test'; const realFetch = global.fetch;
-  const bol = { bol_no: '385509301BUR', date: '2026-12-02', carrier: 'Schneider', load_no: 'CS0001158524', lines: [{ po: '385509301', pkgs: 257, pallets: 13, weight_lb: 3100 }, { po: '385509302', pkgs: 48, pallets: 3, weight_lb: 1092, by_hand: true, note: '48' }] };
+  const bol = { bol_no: '385509301BUR', date: '2026-12-02', carrier: 'Schneider', load_no: 'CS0001158524', trailer_no: 'SNLU 53-4471', seal_no: '0098812', signed: true, lines: [{ po: '385509301', pkgs: 257, pallets: 13, weight_lb: 3100 }, { po: '385509302', pkgs: 48, pallets: 3, weight_lb: 1092, by_hand: true, note: '48' }] };
   global.fetch = async (url, opts = {}) => { const u = String(url);
     if (u.includes('api.anthropic.com')) return new Response(JSON.stringify({ model: 'm', content: [{ type: 'tool_use', name: 'record_bol', input: bol }] }), { status: 200 });
     if (u.includes('api.telegram.org') || u.includes('api.resend.com')) return new Response('{"ok":true,"id":"x"}', { status: 200 });
@@ -7638,6 +7638,13 @@ test('outbound: close a whole truck the warehouse never handled with one signed 
   assert.equal(A.bol_check.real, 0); assert.equal(OB.bolWarn(A), 0); assert.equal(A.result.ctns, 257); assert.ok(A.load.papers.length);
   assert.ok(Bo.bol_check.real >= 1); assert.ok(Bo.bol_check.warnings.some((w) => /Cartons: BOL 48, routed 50/.test(w))); assert.equal(Bo.result.ctns, 48);
   assert.ok(db.tables.notifications.some((n) => /BOL check: PO 385509302/.test(n.title)));
+  // IDs from the BOL: carrier / trailer / seal saved where the order had none; BOL # (suffix BUR) matches the customer
+  assert.equal(A.carrier, 'Schneider'); assert.equal(A.trailer, 'SNLU 53-4471'); assert.equal(A.load.trailer, 'SNLU 53-4471'); assert.equal(A.load.seal, '0098812'); assert.equal(A.bol_no, '385509301BUR');
+  const rk = (o, k) => o.bol_check.rows.find((r) => r.k === k);
+  assert.equal(rk(A, 'carrier').filled, true); assert.equal(rk(A, 'load').ok, true); assert.equal(rk(A, 'signed').ok, true);
+  if (rk(A, 'customer')) assert.notEqual(rk(A, 'customer').ok, false);
+  assert.deepEqual([A.bol_check.bol_row.po, A.bol_check.bol_row.ctns], ['385509301', 257]); assert.equal(Bo.bol_check.bol_row.by_hand, true);
+  const pa = (await req(base, 'GET', `/admin/outbound/${a.id}`, { cookie: owner })).text; assert.match(pa, /On the BOL/); assert.match(pa, />saved</);
   const list = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text;
   assert.match(list, /⚠ BOL \d/); assert.match(list, /BOL ✓/); assert.match(list, /from BOL/); assert.match(list, /closed with a BOL warning/);
   assert.doesNotMatch((await req(base, 'GET', '/admin/outbound?bolw=1', { cookie: owner })).text, /S-385509301/);
@@ -7646,6 +7653,13 @@ test('outbound: close a whole truck the warehouse never handled with one signed 
   // a PO alone (no other open POs on its truck) still closes from its own page
   const c = await db.insert('outbound_orders', { customer: 'Ross', po_no: '777', status: 'planned', pickup_date: '2026-12-01', plan_ctns: 10, lines: [], pallets: [], load: {}, log: [] });
   assert.match((await req(base, 'GET', `/admin/outbound/${c.id}`, { cookie: owner })).text, new RegExp(`/admin/outbound/${c.id}/close-bol`));
+  // wrong customer, a different carrier, no driver signature, PO not on the BOL → warnings, still shipped
+  await db.update('outbound_orders', { id: c.id }, { carrier: 'JB Hunt' }); bol.signed = false;
+  assert.equal(await send(owner, `/admin/outbound/${c.id}/close-bol`, [['bol', '%PDF-1.4', 'b.pdf'], ['date', '2026-12-01']]), 303);
+  const C = await db.get('outbound_orders', c.id); const ws = C.bol_check.warnings.join(' | ');
+  assert.equal(C.status, 'shipped'); assert.equal(C.carrier, 'JB Hunt', 'a different carrier is not overwritten');
+  assert.match(ws, /Carrier on the BOL is Schneider, the order has JB Hunt/); assert.match(ws, /Customer on the BOL is Burlington, the order has Ross/); assert.match(ws, /not look signed/);
+  assert.equal(C.bol_check.bol_row, null); assert.match((await req(base, 'GET', `/admin/outbound/${c.id}`, { cookie: owner })).text, /row was not found on the BOL/);
   await req(base, 'POST', `/admin/outbound/${b.id}/bol-checked`, { cookie: owner, form: {} });
   assert.equal(OB.bolWarn(await db.get('outbound_orders', b.id)), 0);
 });
