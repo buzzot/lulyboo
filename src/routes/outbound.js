@@ -619,7 +619,8 @@ module.exports = function outboundRoutes(router, { db, config }) {
   const closeDlg = (action, what, pickup) => html`<dialog id="ob-closebol" class="rp-modal" aria-labelledby="ob-closebol-t"><form method="post" action="${action}" enctype="multipart/form-data" data-busy>
     <div class="rp-top"><h2 id="ob-closebol-t">Close with signed BOL</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
     <p class="sub">${what}</p>
-    <label class="fld">Signed BOL <span class="sub">required — PDF or photos, every page</span><input type="file" name="bol" accept="application/pdf,image/*" multiple required></label>
+    <div class="fld"><span>Signed BOL <span class="sub">required — PDF or photos, every page</span></span>
+      <div class="mdrop small" data-filebox data-max="10"><div class="mdrop-box"><input type="file" name="bol" multiple required accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,application/pdf,image/*" title="" aria-label="Signed BOL"><span class="dz-main" data-main>Drop the signed BOL here, paste it (⌘V) or <u>choose</u></span><span class="dz-hint">PDF or photos · several pages at once</span></div><ul class="dz-list" data-list></ul><p class="dz-note" data-note role="status"></p></div></div>
     <label class="fld">Actual ship date <span class="sub">required</span><input type="date" name="date" required value="${pickup && pickup <= la() ? pickup : la()}" max="${la()}"></label>
     <label class="fld">What happened <span class="sub">optional</span><textarea name="note" rows="2" maxlength="500" placeholder="e.g. loaded by the day shift, scanner was down"></textarea></label>
     <p class="sub">The AI reads the BOL and compares it with each order. Differences are saved as warnings — the orders are still marked shipped.</p>
