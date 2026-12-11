@@ -16,7 +16,8 @@ class Router {
   constructor() { this.routes = []; }
   add(method, pattern, ...handlers) {
     const keys = [];
-    const re = new RegExp('^' + pattern.replace(/\/$/, '').replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '/?$');
+    // /:name = one path part; /:name? = an optional last part (e.g. /f/:src/:ref/:i? matches with or without :i)
+    const re = new RegExp('^' + pattern.replace(/\/$/, '').replace(/\/:(\w+)(\?)?/g, (_, k, opt) => { keys.push(k); return opt ? '(?:/([^/]+))?' : '/([^/]+)'; }).replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '/?$');
     this.routes.push({ method, re, keys, handlers });
   }
   get(p, ...h) { this.add('GET', p, ...h); }
@@ -27,7 +28,7 @@ class Router {
       const m = pathname.match(r.re);
       if (m) {
         const params = {};
-        r.keys.forEach((k, i) => { params[k] = decodeURIComponent(m[i + 1]); });
+        r.keys.forEach((k, i) => { if (m[i + 1] !== undefined) params[k] = decodeURIComponent(m[i + 1]); });
         return { handlers: r.handlers, params };
       }
     }

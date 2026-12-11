@@ -6165,6 +6165,10 @@ test('warehouse manager: Warehouse + Receiving + price-free shipment view; adds 
   assert.match(pg, /PL-600030\.pdf/); assert.doesNotMatch(pg, /CI-600030/, 'no invoice'); assert.doesNotMatch(pg, /3\.25|\$/, 'no prices'); assert.match(pg, /ONEY123/); assert.match(pg, /Bath support/);
   const plId = db.tables.plan_files.find((f) => f.name === 'PL-600030.pdf').id; const ciId = db.tables.plan_files.find((f) => f.name === 'CI-600030.pdf').id;
   assert.equal((await req(base, 'GET', `/admin/whm/${c.id}/f/plan/${ciId}`, { cookie: sam })).status, 404, 'invoice not served');
+  // every document listed on the page opens for the warehouse manager
+  db.docs.files = db.docs.files || {}; await db.docs.upload('pl', Buffer.from('%PDF pl'), 'application/pdf');
+  for (const m of pg.matchAll(/class="dc-n" href="([^"]+)"/g)) assert.equal((await req(base, 'GET', m[1].replace(/&amp;/g, '&'), { cookie: sam })).status, 200, m[1]);
+  assert.equal((await req(base, 'GET', `/admin/whm/${c.id}/f/plan/${plId}`, { cookie: sam })).status, 200, 'packing list served');
   // add documents: a POD to the delivery, a B/L to the POs
   const fd = new FormData(); fd.append('kind', ''); fd.append('file', new Blob(['%PDF pod'], { type: 'application/pdf' }), 'POD signed.pdf'); fd.append('file', new Blob(['%PDF bl'], { type: 'application/pdf' }), 'HBL ONEY123.pdf');
   assert.equal((await fetch(`${base}/admin/whm/${c.id}/files`, { method: 'POST', headers: { cookie: sam }, body: fd, redirect: 'manual' })).status, 303);
