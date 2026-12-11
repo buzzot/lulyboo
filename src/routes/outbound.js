@@ -150,7 +150,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
 
   // ── scan a BOL (warehouse manager + admin): read it, check it, put its POs on one truck ──
   const roleOf = (req) => req.staff?.role || ST.current()?.role;
-  const canBol = (req) => ST.can(roleOf(req), 'delete') || roleOf(req) === 'whmanager';
+  const canBol = (req) => ST.can(roleOf(req), 'delete') || ST.isWhMgr(roleOf(req));
   const needBol = (req) => { if (!canBol(req)) throw new HttpError(403, 'Only a Warehouse manager or an Admin can scan a BOL'); };
   const scanPath = (sid) => `outbound/scan-${sid}/scan.json`;
   const loadScan = async (sid) => { if (!/^[a-z0-9]{6,24}$/.test(String(sid))) throw new HttpError(404, 'Scan not found'); const b = await db.docs.download(scanPath(sid)).catch(() => null); if (!b) throw new HttpError(404, 'Scan not found — scan the BOL again'); return JSON.parse(Buffer.from(b).toString('utf8')); };

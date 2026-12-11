@@ -283,7 +283,7 @@ function guard(config, fn) {
     if (staff.role === 'accountant' && path === '/admin') return res.redirect('/admin/finance');
     if (staff.role === 'development' && (path === '/admin' || path === '/admin/')) return res.redirect('/admin/projects');
     if (staff.role === 'warehouse' && (path === '/admin' || path === '/admin/')) return res.redirect('/admin/wh');
-    if (staff.role === 'whmanager' && (path === '/admin' || path === '/admin/')) return res.redirect('/admin/warehouse');
+    if ((staff.role === 'whmanager' || staff.role === 'whlead') && (path === '/admin' || path === '/admin/')) return res.redirect('/admin/warehouse');
     if (staff.role === 'inspector' && (path === '/admin' || path === '/admin/')) return res.redirect('/admin/inspect');
     const why = ST.deny(staff.role, req.method, path);
     if (why && staff.role === 'development' && req.method === 'GET') {
@@ -512,7 +512,7 @@ module.exports = function adminRoutes(router, { db, config }) {
     if (!ST.VIEW_ROLES.includes(role)) { ST.setViewAs(res, config, req.staff, null); flash(res, 'ok', 'Back to your Admin view'); return res.redirect('/admin'); }
     ST.setViewAs(res, config, req.staff, role);
     await ST.audit(config, 'View as', ST.ROLES[role]);
-    res.redirect(role === 'accountant' ? '/admin/finance' : role === 'warehouse' ? '/admin/wh' : role === 'whmanager' ? '/admin/warehouse' : '/admin');
+    res.redirect(role === 'accountant' ? '/admin/finance' : role === 'warehouse' ? '/admin/wh' : role === 'whmanager' || role === 'whlead' ? '/admin/warehouse' : '/admin');
   }));
 
   // ── Dashboard: what needs attention, pipeline, follow-ups, categories, latest submissions, sourcing activity

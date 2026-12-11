@@ -27,7 +27,7 @@ module.exports = function warehouseRoutes(router, { db, config }) {
   const by = (req) => ST.current()?.name || req.staff?.name || 'admin';
 
   // the Warehouse manager sees a price-free shipment view and receives on the phone screens
-  const isWM = () => ST.current()?.role === 'whmanager';
+  const isWM = () => ST.isWhMgr(ST.current()?.role);
   const cno = (x) => String(x.r.c.container_no || '').replace(/\s+/g, '').toUpperCase();   // filled by WH.board from all sources
   const fmtC = (n) => (/^[A-Z]{4}\d{7}$/.test(n) ? `${n.slice(0, 4)} ${n.slice(4)}` : n);
   const shpUrl = (x) => (isWM() ? `/admin/whm/${x.r.c.id}` : `${SHP}/${x.r.id}`);

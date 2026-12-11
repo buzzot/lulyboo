@@ -68,6 +68,7 @@ module.exports = function staffRoutes(router, { db, config }) {
         <li>${rolePill('director')} everything except users, settings and deleting; can read the audit log</li>
         <li>${rolePill('manager')} day-to-day work; pricing and logistics are view-only; no deleting (archive instead)</li>
         <li>${rolePill('whmanager')} the Warehouse page (every shipment heading to the warehouse, delivery plans, LFD), Receiving, and each shipment's dates, cargo and documents without prices; adds documents, can't delete them</li>
+        <li>${rolePill('whlead')} like the Warehouse manager — Warehouse page, pallet forecast, Receiving, Shipping, Outbound — but no supplier names and no supplier documents (packing lists, B/Ls, files on the POs). Opens and adds delivery orders, PODs, receipts and photos; sees the forwarder's arrival notice</li>
         <li>${rolePill('inspector')} one inspection company: its inspections only — dates, factory, POs, items and quantities, requirement files; schedules the day and uploads the report and invoice. No prices, customers or other companies</li>
         <li>${rolePill('warehouse')} Receiving only, on a phone or tablet: deliveries, arrival photos, pallet counts, submit the count. Can't see or change orders, prices or payments. Can sign in without an email; signed out after 12 hours</li></ul>
       </section>`,

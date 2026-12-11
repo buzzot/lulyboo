@@ -6140,6 +6140,46 @@ test('warehouse receiving: seal number different from the shipping documents →
   const pdf = await RV.reportPdf(db, rc); assert.equal(pdf.slice(0, 4).toString(), '%PDF');
 });
 
+test('warehouse lead: like the warehouse manager, but no supplier names and no supplier documents', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((c) => c.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Chase', username: 'chase', email: 'chase@lulyboo.com', role: 'whlead', password: 'temp-pass-1234' } });
+  assert.equal(db.tables.staff_users.find((u) => u.username === 'chase').role, 'whlead');
+  const l1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'chase', password: 'temp-pass-1234' } }));
+  const ch = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'chase-pass-5678', confirm: 'chase-pass-5678' } }));
+  assert.equal((await req(base, 'GET', '/admin', { cookie: ch })).location, '/admin/warehouse');
+  const PL = require('../src/planning'); const T = PL.today();
+  const s = await db.insert('suppliers', { name: 'Ningbo Coooko' });
+  const c = await db.insert('plan_containers', { name: 'YN0010', port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'MSKU7730012', fwd: { forwarder: 'AFTY', eta: PL.addDays(T, -2), ata: PL.addDays(T, -2), arrived: true }, delivery_files: [{ name: 'DO.pdf', path: 'do', type: 'application/pdf', kind: 'Delivery order' }] });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '600030', sku: 'IBSS', product: 'Bath support', qty: 1000, cartons: 100, cbm: 8, unit_price: 3.25, container_id: c.id, shipped: true });
+  const pl = await db.insert('plan_files', { supplier_id: s.id, name: 'PL-600030.pdf', kind: 'Packing list', path: 'pl', pos: ['600030'], content_type: 'application/pdf' });
+  const an = await db.insert('plan_files', { supplier_id: s.id, name: 'ARRIVAL NOTICE.pdf', kind: 'Arrival notice', path: 'an', pos: ['600030'], content_type: 'application/pdf' });
+  const bl = await db.insert('plan_files', { supplier_id: s.id, name: 'HBL.pdf', kind: 'Bill of lading', path: 'bl', pos: ['600030'], content_type: 'application/pdf' });
+  for (const p of ['do', 'pl', 'an', 'bl']) await db.docs.upload(p, Buffer.from('%PDF'), 'application/pdf');
+  // same pages as the warehouse manager
+  for (const p of ['/admin/warehouse', '/admin/warehouse/pallets', '/admin/wh', '/admin/whs', '/admin/outbound', `/admin/whm/${c.id}`]) assert.equal((await req(base, 'GET', p, { cookie: ch })).status, 200, p);
+  for (const p of ['/admin/orders', '/admin/suppliers', '/admin/finance', `/admin/orders/shipments/${c.id}`]) assert.equal((await req(base, 'GET', p, { cookie: ch })).status, 403, p);
+  for (const p of ['/admin/warehouse', '/admin/warehouse/pallets', '/admin/wh']) assert.doesNotMatch((await req(base, 'GET', p, { cookie: ch })).text, /Ningbo Coooko/, p);
+  const pg = (await req(base, 'GET', `/admin/whm/${c.id}`, { cookie: ch })).text;
+  assert.doesNotMatch(pg, /Ningbo Coooko/); assert.doesNotMatch(pg, /<th>Supplier<\/th>/); assert.doesNotMatch(pg, /PL-600030|HBL\.pdf/); assert.match(pg, /ARRIVAL NOTICE\.pdf/); assert.match(pg, /DO\.pdf/);
+  assert.match(pg, /2 supplier documents are not shown for the Warehouse lead/); assert.doesNotMatch(pg, /Packing list for PO/);
+  assert.equal((await req(base, 'GET', `/admin/whm/${c.id}/f/plan/${pl.id}`, { cookie: ch })).status, 404, 'packing list closed');
+  assert.equal((await req(base, 'GET', `/admin/whm/${c.id}/f/plan/${bl.id}`, { cookie: ch })).status, 404, 'B/L closed');
+  assert.equal((await req(base, 'GET', `/admin/whm/${c.id}/f/plan/${an.id}`, { cookie: ch })).status, 200, 'arrival notice open');
+  assert.equal((await req(base, 'GET', `/admin/whm/${c.id}/f/del/x/0`, { cookie: ch })).status, 200, 'delivery order open');
+  // adds delivery documents, not supplier documents
+  const up = async (name, kind) => { const fd = new FormData(); fd.append('kind', kind); fd.append('file', new Blob(['%PDF'], { type: 'application/pdf' }), name); return (await fetch(`${base}/admin/whm/${c.id}/files`, { method: 'POST', headers: { cookie: ch }, body: fd, redirect: 'manual' })).status; };
+  assert.equal(await up('POD.pdf', 'Proof of delivery'), 303); assert.notEqual(await up('PL2.pdf', 'Packing list'), 303);
+  assert.ok((await db.get('plan_containers', c.id)).delivery_files.some((f) => f.name === 'POD.pdf')); assert.ok(!db.tables.plan_files.some((f) => f.name === 'PL2.pdf'));
+  // the manager still sees them all
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Sam', username: 'samx', email: 'samx@lulyboo.com', role: 'whmanager', password: 'temp-pass-1234' } });
+  const m1 = ck(await req(base, 'POST', '/admin/login', { form: { username: 'samx', password: 'temp-pass-1234' } }));
+  const sam = ck(await req(base, 'POST', '/admin/profile/password', { cookie: m1, form: { password: 'sam-pass-56789', confirm: 'sam-pass-56789' } }));
+  const pm = (await req(base, 'GET', `/admin/whm/${c.id}`, { cookie: sam })).text; assert.match(pm, /PL-600030/); assert.match(pm, /Ningbo Coooko/);
+  assert.match((await req(base, 'GET', '/admin/users', { cookie: owner })).text, /Warehouse lead/);
+});
+
 test('warehouse manager: Warehouse + Receiving + price-free shipment view; adds documents, no deleting, no marking delivered', async (t) => {
   const db = seedDb();
   const { server, base } = await startServer(db);

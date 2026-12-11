@@ -32,6 +32,10 @@ module.exports = function whmRoutes(router, { db, config }) {
     const k = WH.contNo(r); r.c = { ...r.c, container_no: k.no || null, seal_no: k.seal || null };
     return { r, d: r.c.delivery || {}, docs: WH.docsOf(r.c), lfd: (r.c.delivery || {}).lfd || r.lfd || null };
   }
+  // Warehouse lead: delivery-side documents and the arrival notice only — no supplier documents, no supplier names
+  const lead = () => !require('../staff').seesSuppliers(require('../staff').current()?.role);
+  const LEAD_KINDS = ['Delivery order', 'Proof of delivery', 'Warehouse receipt', 'Photos', 'Other'];
+  const leadOk = (src, kind) => (src === 'del' ? true : kind === 'Arrival notice');
   async function docsOf(x) {
     const r = x.r; const c = r.c;
     const mine = new Set(r.lines.map((l) => `${l.supplier_id}|${PL.normPo(l.po)}`));
@@ -39,10 +43,11 @@ module.exports = function whmRoutes(router, { db, config }) {
     const ups = (await db.list('fwd_updates', { filters: { container_id: c.id } }).catch(() => [])).filter((u) => ['accepted', 'logged'].includes(u.status));
     const out = [];
     const seen = new Set(); const add = (o) => { const k = `${o.name}|${o.kind}`; if (seen.has(k)) return; seen.add(k); out.push(o); };
-    for (const f of pf) add({ name: f.name, kind: f.kind || 'Other', at: f.created_at, by: f.uploaded_by || f.by || '', url: `${B}/${c.id}/f/plan/${f.id}`, type: f.content_type });
-    for (const u of ups) (u.files || []).forEach((f, i) => { const k = /arrival/i.test(u.facts?.doc_type || f.name) ? 'Arrival notice' : /bill|\bbl\b|b\/l/i.test(u.facts?.doc_type || f.name) ? 'Bill of lading' : 'Forwarder document'; if (!PRICED.test(`${u.facts?.doc_type || ''} ${f.name}`)) add({ name: f.name, kind: k, at: u.created_at, by: 'Forwarder', url: `${B}/${c.id}/f/fwd/${u.id}/${i}`, type: f.type }); });
-    (c.delivery_files || []).forEach((f, i) => add({ name: f.name, kind: f.kind || 'Proof of delivery', at: f.at, by: f.by || '', url: `${B}/${c.id}/f/del/x/${i}`, type: f.type }));
+    for (const f of pf) add({ name: f.name, kind: f.kind || 'Other', at: f.created_at, by: f.uploaded_by || f.by || '', url: `${B}/${c.id}/f/plan/${f.id}`, type: f.content_type, src: 'plan' });
+    for (const u of ups) (u.files || []).forEach((f, i) => { const k = /arrival/i.test(u.facts?.doc_type || f.name) ? 'Arrival notice' : /bill|\bbl\b|b\/l/i.test(u.facts?.doc_type || f.name) ? 'Bill of lading' : 'Forwarder document'; if (!PRICED.test(`${u.facts?.doc_type || ''} ${f.name}`)) add({ name: f.name, kind: k, at: u.created_at, by: 'Forwarder', url: `${B}/${c.id}/f/fwd/${u.id}/${i}`, type: f.type, src: 'fwd' }); });
+    (c.delivery_files || []).forEach((f, i) => add({ name: f.name, kind: f.kind || 'Proof of delivery', at: f.at, by: f.by || '', url: `${B}/${c.id}/f/del/x/${i}`, type: f.type, src: 'del' }));
     const order = ['Packing list', 'Bill of lading', 'Arrival notice', 'Delivery order', 'Proof of delivery', 'Warehouse receipt'];
+    if (lead()) { const keep = out.filter((o) => leadOk(o.src, o.kind)); keep.hidden = out.length - keep.length; return keep.sort((a, b) => ((order.indexOf(a.kind) + 1 || 99) - (order.indexOf(b.kind) + 1 || 99)) || String(b.at || '').localeCompare(String(a.at || ''))); }
     return out.sort((a, b) => ((order.indexOf(a.kind) + 1 || 99) - (order.indexOf(b.kind) + 1 || 99)) || String(b.at || '').localeCompare(String(a.at || '')));
   }
 
@@ -50,7 +55,8 @@ module.exports = function whmRoutes(router, { db, config }) {
     const x = await load(req.params.cid); const r = x.r; const c = r.c; const f = r.f || c.fwd || {}; const d = x.d || {};
     const docs = await docsOf(x);
     const RV = require('../receiving'); const rc = await RV.forContainer(db, c.id);
-    const sups = {}; for (const s of await db.list('suppliers').catch(() => [])) sups[s.id] = s.name;
+    const L = lead(); const sups = {}; if (!L) for (const s of await db.list('suppliers').catch(() => [])) sups[s.id] = s.name;
+    const kinds = L ? KINDS.filter(([k]) => !k || LEAD_KINDS.includes(k)) : KINDS;
     const fact = (k, v) => (v ? html`<div class="wm-f"><span>${k}</span><b>${v}</b></div>` : '');
     const ext = (n) => (String(n).split('.').pop() || '').slice(0, 4).toUpperCase();
     const pos = [...new Map(r.lines.map((l) => [`${l.supplier_id}|${PL.normPo(l.po)}`, l])).values()];
@@ -69,14 +75,14 @@ module.exports = function whmRoutes(router, { db, config }) {
           ${fact('Status', d.status === 'confirmed' ? 'Confirmed' : d.status === 'to_confirm' ? 'To confirm' : d.date ? 'Planned' : '')}</div>
           <div class="wm-docs">${WH.DOCS.map(([k, s]) => html`<span class="wr-doc ${x.docs[k].length ? 'ok' : ''}" title="${`${k}: ${WH.DOC_INFO[k]}`}">${x.docs[k].length ? '✓ ' : ''}${s}</span>`)}</div></section>
       </div>
-      <section class="card"><h2 class="sec">Cargo <span class="sub">${fmtN(r.cartons)} cartons · ${(Number(r.cbm) || 0).toFixed(1)} m³</span></h2><div class="ss-wrap"><table class="ss-t"><thead><tr><th>PO</th><th>Supplier</th><th>SKU</th><th>Product</th><th class="r">Cartons</th><th class="r">Pieces</th><th class="r">m³</th></tr></thead><tbody>
-        ${r.lines.map((l) => html`<tr><td>${l.po}</td><td class="sub">${sups[l.supplier_id] || ''}</td><td><b>${l.sku || ''}</b></td><td>${l.product || ''}</td><td class="r">${fmtN(l.cartons)}</td><td class="r">${fmtN(l.qty)}</td><td class="r">${l.cbm != null ? Number(l.cbm).toFixed(1) : ''}</td></tr>`)}
+      <section class="card"><h2 class="sec">Cargo <span class="sub">${fmtN(r.cartons)} cartons · ${(Number(r.cbm) || 0).toFixed(1)} m³</span></h2><div class="ss-wrap"><table class="ss-t"><thead><tr><th>PO</th>${L ? '' : html`<th>Supplier</th>`}<th>SKU</th><th>Product</th><th class="r">Cartons</th><th class="r">Pieces</th><th class="r">m³</th></tr></thead><tbody>
+        ${r.lines.map((l) => html`<tr><td>${l.po}</td>${L ? '' : html`<td class="sub">${sups[l.supplier_id] || ''}</td>`}<td><b>${l.sku || ''}</b></td><td>${l.product || ''}</td><td class="r">${fmtN(l.cartons)}</td><td class="r">${fmtN(l.qty)}</td><td class="r">${l.cbm != null ? Number(l.cbm).toFixed(1) : ''}</td></tr>`)}
       </tbody></table></div></section>
       <section class="card" id="docs"><h2 class="sec">Documents <span class="sub">${docs.length}</span></h2>
-        <div class="wm-dgrid"><div class="dc-list">${docs.length ? docs.map((o) => html`<div class="dc-row"><span class="cp-ficon">${ext(o.name)}</span><a class="dc-n" href="${o.url}" target="_blank" rel="noopener">${o.name}</a><span class="dc-tc"><span class="dc-tg">${PL.kindLabel ? PL.kindLabel(o.kind) : o.kind}</span></span><span class="sub">${sh(o.at)}${o.by ? ` · ${o.by}` : ''}</span></div>`) : html`<p class="muted">No documents yet.</p>`}</div>
-        <form method="post" action="${`${B}/${c.id}/files`}" enctype="multipart/form-data" data-busy class="wm-up"><div class="mdrop" data-filebox><div class="mdrop-box"><input type="file" name="file" multiple aria-label="Add documents"><span class="dz-main" data-main><b>Drop files here</b> or paste</span><span class="sub">Delivery order, POD, B/L, arrival notice, packing list, photos</span></div><ul class="dz-list" data-list></ul></div>
-          <label class="dc-k"><span>Type</span>${ddSel('kind', '', KINDS, { cls: 'dc-ksel' })}</label>
-          ${pos.length > 1 ? html`<label class="dc-k"><span>Packing list for PO</span>${ddSel('po', '', [['', 'All POs'], ...pos.map((l) => [`${l.supplier_id}|${l.po}`, `PO ${l.po} · ${sups[l.supplier_id] || ''}`])], { cls: 'dc-ksel' })}</label>` : ''}
+        <div class="wm-dgrid"><div class="dc-list">${docs.length ? docs.map((o) => html`<div class="dc-row"><span class="cp-ficon">${ext(o.name)}</span><a class="dc-n" href="${o.url}" target="_blank" rel="noopener">${o.name}</a><span class="dc-tc"><span class="dc-tg">${PL.kindLabel ? PL.kindLabel(o.kind) : o.kind}</span></span><span class="sub">${sh(o.at)}${o.by ? ` · ${o.by}` : ''}</span></div>`) : html`<p class="muted">No documents yet.</p>`}${docs.hidden ? html`<p class="wm-hid">🔒 ${docs.hidden} supplier document${docs.hidden === 1 ? ' is' : 's are'} not shown for the Warehouse lead (packing lists, B/L, files on the POs). Ask the office if you need one.</p>` : ''}</div>
+        <form method="post" action="${`${B}/${c.id}/files`}" enctype="multipart/form-data" data-busy class="wm-up"><div class="mdrop" data-filebox><div class="mdrop-box"><input type="file" name="file" multiple aria-label="Add documents"><span class="dz-main" data-main><b>Drop files here</b> or paste</span><span class="sub">${L ? 'Delivery order, POD, warehouse receipt, photos' : 'Delivery order, POD, B/L, arrival notice, packing list, photos'}</span></div><ul class="dz-list" data-list></ul></div>
+          <label class="dc-k"><span>Type</span>${ddSel('kind', '', kinds, { cls: 'dc-ksel' })}</label>
+          ${pos.length > 1 && !L ? html`<label class="dc-k"><span>Packing list for PO</span>${ddSel('po', '', [['', 'All POs'], ...pos.map((l) => [`${l.supplier_id}|${l.po}`, `PO ${l.po} · ${sups[l.supplier_id] || ''}`])], { cls: 'dc-ksel' })}</label>` : ''}
           <button class="btn">Add documents</button></form></div></section>` }));
   }));
 
@@ -90,6 +96,7 @@ module.exports = function whmRoutes(router, { db, config }) {
       const u = await db.get('fwd_updates', ref).catch(() => null); const fl = u && u.container_id === c.id ? (u.files || [])[Number(i)] : null;
       if (fl && !PRICED.test(`${u.facts?.doc_type || ''} ${fl.name}`)) { f = fl; path = fl.path; }
     } else if (src === 'del') { const fl = (c.delivery_files || [])[Number(i)]; if (fl) { f = fl; path = fl.path; } }
+    if (f && lead() && !leadOk(src, src === 'plan' ? (await db.get('plan_files', ref).catch(() => null))?.kind : src === 'fwd' ? (/arrival/i.test(`${(await db.get('fwd_updates', ref).catch(() => null))?.facts?.doc_type || ''} ${f.name}`) ? 'Arrival notice' : 'x') : '')) f = null;
     if (!f || !path) throw new HttpError(404, 'Document not found');
     const buf = await db.docs.download(path);
     const type = f.type || 'application/octet-stream'; const inline = /^(image\/(png|jpeg|webp|gif)|application\/pdf)$/.test(type);
@@ -106,6 +113,7 @@ module.exports = function whmRoutes(router, { db, config }) {
     for (const u of ups) {
       const kind = kindFor(u);
       if (PRICED.test(kind)) throw new HttpError(400, 'Invoices and price documents are added by the office');
+      if (lead() && !LEAD_KINDS.includes(kind)) throw new HttpError(400, `${kind}: supplier documents are added by the office or the Warehouse manager`);
       if (ON_PO.includes(kind) && x.r.lines.length) {
         // like the office: a B/L or arrival notice to every supplier's POs on the container; a packing list to the chosen PO(s)
         const groups = {}; for (const l of x.r.lines) { if (kind === 'Packing list' && pick && pick !== `${l.supplier_id}|${l.po}`) continue; (groups[l.supplier_id] ||= new Set()).add(PL.normPo(l.po)); }

@@ -9,12 +9,14 @@
 //              No orders, logistics, pricing, payments, bank details; no deleting.
 //   whmanager  Warehouse manager: the Warehouse page (all shipments heading to the warehouse, delivery plans, documents),
 //              Receiving, Shipping and Outbound shipments (adds and edits retail orders) and a price-free shipment view; adds documents, never deletes; doesn't mark shipments delivered.
+//   whlead     Warehouse lead: everything the Warehouse manager does, but no supplier names and no supplier documents
+//              (packing lists, B/Ls, anything filed to the POs) — only delivery-side documents and the forwarder's arrival notice.
 //   warehouse  Receiving (/admin/wh) and Shipping (/admin/whs): deliveries, arrival photos, pallet counts; outbound pallets, truck, BOL. Never changes order records.
 // The ADMIN_PASSWORD "owner" login always works as an emergency Admin, even before the staff table exists.
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { sign, unsign } = require('./lib/http');
 
-const ROLES = { admin: 'Admin', director: 'Director', manager: 'Manager', accountant: 'Accountant', development: 'Development', warehouse: 'Warehouse', whmanager: 'Warehouse manager', inspector: 'Inspection company' };
+const ROLES = { admin: 'Admin', director: 'Director', manager: 'Manager', accountant: 'Accountant', development: 'Development', warehouse: 'Warehouse', whmanager: 'Warehouse manager', whlead: 'Warehouse lead', inspector: 'Inspection company' };
 const SESSION_DAYS = 14;
 const als = new AsyncLocalStorage();
 const current = () => als.getStore()?.staff || null;
@@ -29,11 +31,16 @@ const CAN = {
   development: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
   warehouse: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
   whmanager: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
+  whlead: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
   inspector: { users: false, settings: false, delete: false, audit: false, costs: false, bank: false, orders: false },
 };
 const can = (role, what) => !!(CAN[role] && CAN[role][what]);
 /** Landed cost, margins, wholesale: everyone on the admin side except Development (they see the factory price only). */
-const seesLanded = (role) => !['development', 'warehouse', 'whmanager', 'inspector'].includes(role);
+const seesLanded = (role) => !['development', 'warehouse', 'whmanager', 'whlead', 'inspector'].includes(role);
+/** Runs the warehouse (Warehouse page, Receiving, Shipping, Outbound): the Warehouse manager and the Warehouse lead. */
+const isWhMgr = (role) => role === 'whmanager' || role === 'whlead';
+/** Sees supplier names and supplier documents (packing lists, B/Ls …): not the Warehouse lead / worker / inspector. */
+const seesSuppliers = (role) => !['whlead', 'warehouse', 'inspector'].includes(role);
 
 /** Returns a reason string when this role may not make this request, else null. */
 function deny(role, method, path) {
@@ -46,14 +53,14 @@ function deny(role, method, path) {
     if (get && (/^\/admin\/logistics\/planning\/files\/[^/]+$/.test(path) || /^\/admin\/orders\/shipping\/fwd\/[^/]+\/files\/\d+$/.test(path))) return null;
     return 'The accountant account can open the Finance pages only.';
   }
-  if (role === 'whmanager') {
+  if (role === 'whmanager' || role === 'whlead') {
     if (/\/(delete|remove)(\/|$)/.test(path) && /^\/admin\/outbound(\/|$)/.test(path)) return 'Only an Admin can delete an outbound order.';
     // Outbound shipments: add orders (screenshot / file / typed), edit them, put POs on one truck
     if (/^\/admin\/(wh|whm|whs|outbound|profile|logout)(\/|\.|$)/.test(path)) return null;
     if (/^\/admin\/warehouse\/receipts\/[^/]+\/delivered$/.test(path)) return 'The office marks a shipment delivered. Send it back for a recount if something is wrong.';
     if (/\/(delete|remove)(\/|$)/.test(path)) return 'The Warehouse manager can add documents but not delete them.';
     if (/^\/admin\/warehouse(\/|\.|$)/.test(path)) return null;
-    return 'The Warehouse manager account can open the Warehouse, Receiving and shipment documents only.';
+    return `The ${ROLES[role]} account can open the Warehouse, Receiving, Shipping and Outbound pages only.`;
   }
   if (role === 'inspector') {
     if (/^\/admin\/(inspect|profile|logout)(\/|\.|$)/.test(path)) return null;
@@ -84,7 +91,7 @@ function deny(role, method, path) {
 
 // ── "View as": an Admin sees the portal with another role's menu and limits (testing / troubleshooting).
 //    Actions still count as the Admin, recorded as "Name (as Role)". Only a real Admin can switch; it ends on sign-out.
-const VIEW_ROLES = ['director', 'manager', 'accountant', 'development', 'whmanager', 'warehouse'];
+const VIEW_ROLES = ['director', 'manager', 'accountant', 'development', 'whmanager', 'whlead', 'warehouse'];
 function viewAs(config, req, staff) {
   if (!staff || staff.role !== 'admin') return staff;
   const v = unsign(req.cookies.lb_viewas, config.sessionSecret);
@@ -155,4 +162,4 @@ function autoLabel(path) {
   return 'POST ' + path;
 }
 
-module.exports = { noteFail, locked, unlock, seesLanded, VIEW_ROLES, viewAs, setViewAs, ROLES, CAN, can, deny, current, runAs, currentStaff, startSession, startOwnerSession, audit, autoLabel, OWNER, SESSION_DAYS };
+module.exports = { noteFail, locked, unlock, seesLanded, isWhMgr, seesSuppliers, VIEW_ROLES, viewAs, setViewAs, ROLES, CAN, can, deny, current, runAs, currentStaff, startSession, startOwnerSession, audit, autoLabel, OWNER, SESSION_DAYS };
