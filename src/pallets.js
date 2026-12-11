@@ -43,7 +43,7 @@ function forLines(lines, products, box, map = null) {
     const ctns = Number(l.cartons) || 0; if (!ctns) continue;
     const pr = m.get(nsku(l.sku)); const u = used(pr, l);
     // one row per item for reports: SKU, name, cartons, cartons per pallet, pallets, based on
-    const row = { sku: l.sku || '', name: l.product || l.name || pr?.product_name || '', ctns, cbm: Number(l.cbm) || 0, n: u?.n || null, src: u?.src || 'est', pallets: null };
+    const row = { po: l.po || '', sku: l.sku || '', name: l.product || l.name || pr?.product_name || '', ctns, cbm: Number(l.cbm) || 0, n: u?.n || null, src: u?.src || 'est', pallets: null };
     out.lines.push(row);
     if (u) { row.pallets = Math.ceil(ctns / u.n); known.push(row); out.src[u.src] += 1; } else miss.push(row);
   }

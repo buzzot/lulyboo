@@ -7590,6 +7590,10 @@ test('cartons per pallet: calculated / set / actual from receiving; container pa
     assert.match(t, new RegExp(`port ETA \\w+ ${PLc.short(PLc.addDays(T, 10))} \\+ 7 days`)); assert.doesNotMatch(t, /Shenzhen Kean/);
   }
   assert.match((await req(base, 'GET', '/admin/warehouse/pallets', { cookie: owner })).text, /pallets\.pdf/);
+  // hover on a container: shipping order, then PO · SKU · cartons · pallets per SKU
+  const hv = (await req(base, 'GET', '/admin/warehouse/pallets', { cookie: mia })).text;
+  assert.match(hv, /class="pf-tip" role="tooltip"/); assert.match(hv, /<span class="pf-so">NB0040<\/span>/); assert.match(hv, /<td class="sub">600030<\/td><td><b>LB-BTL-260<\/b><\/td><td class="r">200<\/td><td class="r">96<\/td><td class="r"><b>3<\/b><\/td>/);
+  assert.match(hv, /<span class="pf-so">YN0050<\/span>/); assert.match(hv, /the usual 30 pallets for a 40GP/); assert.doesNotMatch(hv, /Shenzhen Kean/);
   assert.match((await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text, /Pallet forecast/);
 });
 
