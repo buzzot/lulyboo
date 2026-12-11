@@ -342,7 +342,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
           <div class="rp-top"><h2 id="${`${id}-t`}">${t}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
           <label class="wr-fld">${loose ? T('Cartons not on a pallet') : T('Cartons on this pallet')}<input name="ctns" type="number" inputmode="numeric" min="1" max="9999" required class="wr-num" value="${loose ? '' : last || ''}" data-wr-num></label>
           ${!loose && last ? html`<div class="wr-quick">${[...new Set([last, left].filter((v) => v > 0))].map((v) => html`<button type="button" class="wr-chip" data-wr-set="${v}">${v}${v === left && v !== last ? ` ${T('(all left)')}` : ''}</button>`)}</div>` : ''}
-          ${loose ? html`<input type="hidden" name="loose" value="1">` : snap('photo', 'Photo of the pallet', 'optional', false, false, T)}
+          ${loose ? html`<input type="hidden" name="loose" value="1">${snap('photo', 'Photo of the loose cartons', 'optional', false, false, T)}` : snap('photo', 'Photo of the pallet', 'optional', false, false, T)}
           <button class="btn wr-big">${T('Save')}</button></form></dialog>`)}` : ''}` });
   }));
   router.post(`${B}/:cid/item/:line/pallet`, G(async (req, res) => {

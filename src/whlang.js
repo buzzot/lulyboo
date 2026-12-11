@@ -45,7 +45,7 @@ const ES = {
   'counted': 'contadas', 'packing list': 'lista de empaque', 'over': 'de más', 'to go': 'faltan', 'Loose': 'Sueltas',
   'No pallets yet. Tap + Pallet when the first pallet is full.': 'Todavía no hay tarimas. Toque + Tarima cuando la primera tarima esté llena.',
   '+ Loose cartons': '+ Cajas sueltas', 'Loose cartons': 'Cajas sueltas', 'Cartons on this pallet': 'Cajas en esta tarima', 'Cartons not on a pallet': 'Cajas sin tarima',
-  '(all left)': '(todas las que faltan)', 'Photo of the pallet': 'Foto de la tarima', 'Save': 'Guardar', 'Close': 'Cerrar', 'these loose cartons': 'estas cajas sueltas',
+  '(all left)': '(todas las que faltan)', 'Photo of the pallet': 'Foto de la tarima', 'Photo of the loose cartons': 'Foto de las cajas sueltas', 'Save': 'Guardar', 'Close': 'Cerrar', 'these loose cartons': 'estas cajas sueltas',
   // check
   'Check': 'Revisar', 'Check the count': 'Revisar el conteo', 'Everything matches the packing list': 'Todo coincide con la lista de empaque',
   '{n} different from the packing list': '{n} diferente(s) a la lista de empaque', 'list': 'lista', 'What happened?': '¿Qué pasó?', 'required': 'obligatorio',

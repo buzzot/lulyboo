@@ -7760,3 +7760,23 @@ test('outbound: close a whole truck the warehouse never handled with one signed 
   assert.equal((await db.get('outbound_orders', d.id)).load_no, 'CS0001158599', 'nothing changed before confirm');
   assert.equal(OB.bolWarn(await db.get('outbound_orders', b.id)), 0);
 });
+
+test('receiving: loose cartons can have a photo too (optional), shown like a pallet photo', async (t) => {
+  const PL = require('../src/planning'); const T = PL.today();
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const s = await db.insert('suppliers', { name: 'F' });
+  const c = await db.insert('plan_containers', { name: 'YN0050', box: '40GP', status: 'shipped', container_no: 'SEGU5928655', fwd: { eta: PL.addDays(T, -2), ata: PL.addDays(T, -2), arrived: true }, delivery: { date: T, time: '8:30' } });
+  await db.insert('plan_orders', { supplier_id: s.id, po: '600050', sku: 'SST 001', product: 'Sea Spinner Toy', qty: 6000, cartons: 120, cbm: 6, container_id: c.id, shipped: true });
+  const png = (n) => new Blob([Buffer.from('\x89PNG' + n)], { type: 'image/png' });
+  const fd = new FormData(); fd.append('seal', 'X1'); fd.append('container', png('c'), 'c.png'); fd.append('papers', png('p'), 'p.png');
+  await fetch(`${base}/admin/wh/${c.id}/start`, { method: 'POST', headers: { cookie: owner }, body: fd, redirect: 'manual' });
+  const line = db.tables.wh_receipts[0].lines[0];
+  const pg = (await req(base, 'GET', `/admin/wh/${c.id}/item/${line.id}`, { cookie: owner })).text;
+  assert.match(pg, /id="wr-loose"[\s\S]*Photo of the loose cartons[\s\S]*<\/dialog>/);
+  const add = async (n, photo) => { const f2 = new FormData(); f2.append('ctns', String(n)); f2.append('loose', '1'); if (photo) f2.append('photo', png('l'), 'loose.png'); return (await fetch(`${base}/admin/wh/${c.id}/item/${line.id}/pallet`, { method: 'POST', headers: { cookie: owner }, body: f2, redirect: 'manual' })).status; };
+  assert.equal(await add(12, true), 303); assert.equal(await add(3, false), 303, 'photo stays optional');
+  const ps = db.tables.wh_receipts[0].lines[0].pallets; assert.equal(ps[0].loose, true); assert.ok(ps[0].photo?.path); assert.equal(ps[1].photo, null);
+  assert.match((await req(base, 'GET', `/admin/wh/${c.id}/item/${line.id}?lang=es`, { cookie: owner })).text, /Foto de las cajas sueltas|Photo of the loose cartons/);
+});
