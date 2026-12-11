@@ -52,24 +52,43 @@ module.exports = function warehouseRoutes(router, { db, config }) {
       items.push({ x, day, est, eta, pal, time: x.d.time || '', cn: cnOf(x), box: x.r.c.box || (x.r.kind === 'lcl' ? 'LCL' : ''), ctns: x.r.cartons || x.r.lines.reduce((a, l) => a + (Number(l.cartons) || 0), 0) });
     }
     const weeks = []; for (let w = mon(today); w <= end; w = PL.addDays(w, 7)) weeks.push({ w, xs: items.filter((i) => mon(i.day) === w).sort((a, b) => a.day.localeCompare(b.day)) });
-    for (const w of weeks) { w.pal = w.xs.reduce((a, i) => a + i.pal.pallets, 0); w.ctns = w.xs.reduce((a, i) => a + i.ctns, 0); w.estPal = w.xs.filter((i) => i.est).reduce((a, i) => a + i.pal.pallets, 0); }
-    return { today, end, items, weeks };
+    // pallets going out: open outbound orders by pick-up day (late ones count today); POs of one truck together
+    // pallets = routed or built (the larger); none yet → calculated from the items (≈)
+    const OB = require('../outbound'); const obAll = (await OB.all(db).catch(() => [])).filter((o) => o.status !== 'shipped');
+    const noDate = obAll.filter((o) => !o.pickup_date).length;
+    const obs = obAll.filter((o) => o.pickup_date).map((o) => { const sm = OB.summary(o); let n = Math.max(sm.plan.plt || 0, sm.pallets || 0); let est = false;
+      if (!n) { n = OB.calc(o).pallets || 0; est = true; } return { o, day: o.pickup_date < today ? today : o.pickup_date, late: o.pickup_date < today, n, est, ctns: sm.plan.ctns || sm.need || 0 }; }).filter((x) => x.day <= end);
+    for (const w of weeks) {
+      w.pal = w.xs.reduce((a, i) => a + i.pal.pallets, 0); w.ctns = w.xs.reduce((a, i) => a + i.ctns, 0); w.estPal = w.xs.filter((i) => i.est).reduce((a, i) => a + i.pal.pallets, 0);
+      const os = obs.filter((x) => mon(x.day) === w.w);
+      w.out = OB.trucks(os.map((x) => x.o)).map((g) => { const xs = g.orders.map((o) => os.find((x) => x.o.id === o.id)); const day = xs.map((x) => x.day).sort()[0];
+        return { key: g.key, orders: g.orders, day, time: (xs.find((x) => x.day === day)?.o.pickup_time) || '', late: xs.some((x) => x.late), pal: xs.reduce((a, x) => a + x.n, 0), est: xs.some((x) => x.est), estPal: xs.filter((x) => x.est).reduce((a, x) => a + x.n, 0), ctns: xs.reduce((a, x) => a + x.ctns, 0), cust: [...new Set(g.orders.map((o) => o.customer).filter(Boolean))].join(', ') }; })
+        .sort((a, b) => a.day.localeCompare(b.day));
+      w.outPal = w.out.reduce((a, t) => a + t.pal, 0); w.outEst = w.out.reduce((a, t) => a + t.estPal, 0); w.net = w.pal - w.outPal;
+    }
+    let run = 0; for (const w of weeks) { run += w.net; w.run = run; }
+    return { today, end, items, weeks, noDate };
   };
   router.get(`${BASE}/pallets.pdf`, G(async (req, res) => {
     const f = await forecast(30); const st = req.staff || require('../staff').current();
     const made = new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    const buf = require('../pallets').forecastPdf({ from: f.today, to: f.end, weeks: f.weeks, plusDays: PLUS, made, by: st?.name || '' });
+    const buf = require('../pallets').forecastPdf({ from: f.today, to: f.end, weeks: f.weeks, noDate: f.noDate, plusDays: PLUS, made, by: st?.name || '' });
     res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="Pallet-forecast-${f.today}.pdf"`, 'cache-control': 'private, no-store' }); res.end(buf);
   }));
   router.get(`${BASE}/pallets`, G(async (req, res) => {
-    const PA = require('../pallets'); const { today, end, items, weeks } = await forecast(50);
-    const total = weeks.reduce((a, w) => a + w.pal, 0); const top = weeks.reduce((a, w) => (w.pal > (a?.pal || 0) ? w : a), null); const max = Math.max(1, ...weeks.map((w) => w.pal));
+    const PA = require('../pallets'); const { today, end, items, weeks, noDate } = await forecast(50);
+    const total = weeks.reduce((a, w) => a + w.pal, 0); const totOut = weeks.reduce((a, w) => a + w.outPal, 0); const net = total - totOut;
+    const top = weeks.reduce((a, w) => (w.pal + w.outPal > ((a?.pal || 0) + (a?.outPal || 0)) ? w : a), null);
+    const maxIn = Math.max(0, ...weeks.map((w) => w.pal)); const maxOut = Math.max(0, ...weeks.map((w) => w.outPal)); const max = Math.max(1, maxIn, maxOut);
+    const nTrucks = weeks.reduce((a, w) => a + w.out.length, 0); const nPOs = weeks.reduce((a, w) => a + w.out.reduce((b, t) => b + t.orders.length, 0), 0);
+    const sg = (v) => (v > 0 ? `+${v}` : String(v)); const sgc = (v) => (v > 0 ? 'p' : v < 0 ? 'm' : '');
+    const H = 150; const hIn = Math.round((H * maxIn) / max); const hOut = Math.round((H * maxOut) / max);
     const defs = items.filter((i) => i.pal.def).length;
     const kpi = (l, v, sub, cls = '') => html`<div class="${`d-kpi wh-k ${v && cls ? cls : ''}`}"><span>${l}</span><b>${v}</b><small>${sub}</small></div>`;
     const cn = cnOf;
     // hover / focus: the shipping order, and each SKU with its PO, cartons and pallets (no supplier names, no prices)
     const SRC = { actual: 'actual', set: 'set', calc: 'calc', est: '≈ by volume', def: 'no data' };
-    const tip = (i) => { const ls = i.pal.lines || []; const so = i.x.r.c.name || i.x.r.title || '';
+    const tip = (i) => { const ls = i.pal.lines || []; const so0 = String(i.x.r.c.name || i.x.r.title || '').split(' · ')[0].trim(); const nk = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); const so = nk(so0) === nk(cn(i.x)) ? '' : so0;   // just the shipping order code (the title also carries the container, box and route)
       return html`<span class="pf-tip" role="tooltip" id="${`pft-${i.x.r.id}`}"><span class="pf-th">${so ? html`<span class="pf-so">${so}</span>` : ''}<b>${cn(i.x)}</b><span>${[i.x.r.c.box, `${i.est ? '≈ ' : ''}${wk(i.day)} ${sh(i.day)}`, i.x.d.time && !i.est ? i.x.d.time : ''].filter(Boolean).join(' · ')}</span><b class="pf-tp">${i.est ? '≈ ' : ''}${i.pal.pallets} pallets</b></span>
         ${ls.length ? html`<table><thead><tr><th>PO</th><th>SKU</th><th class="r">Cartons</th><th class="r">Ctns / pallet</th><th class="r">Pallets</th><th></th></tr></thead><tbody>${ls.map((l) => html`<tr><td class="sub">${l.po || '—'}</td><td><b>${l.sku || '—'}</b></td><td class="r">${l.ctns.toLocaleString('en-US')}</td><td class="r">${l.n || '—'}</td><td class="r"><b>${l.pallets ?? '—'}</b></td><td><span class="${`pl-tag ${l.src === 'est' || l.src === 'def' ? 'def' : l.src}`}">${SRC[l.src] || l.src}</span></td></tr>`)}</tbody>
           <tfoot><tr><td colspan="2">Total · ${new Set(ls.map((l) => l.sku)).size} SKU${new Set(ls.map((l) => l.sku)).size === 1 ? '' : 's'}</td><td class="r">${ls.reduce((a, l) => a + l.ctns, 0).toLocaleString('en-US')}</td><td></td><td class="r">${i.pal.pallets}</td><td></td></tr></tfoot></table>
@@ -77,15 +96,25 @@ module.exports = function warehouseRoutes(router, { db, config }) {
     const basis = (p) => (p.def ? html`<span class="pl-tag def">usual for this box</span> <span class="sub">no carton data</span>` : html`${['actual', 'set', 'calc'].filter((k) => p.src[k]).map((k) => html`<span class="${`pl-tag ${k}`}">${p.src[k]} ${k === 'calc' ? 'calc' : k}</span> `)}${p.missing ? html`<span class="pl-tag def">${p.missing} estimated</span>` : ''}`);
     res.html(page({
       title: 'Pallet forecast', nav: adminNav('warehouse'), flash: takeFlash(req, res), wide: true, req,
-      body: html`<div class="cp-head"><div><h1>Warehouse</h1><p class="muted">Pallets coming in over the next 50 days, week by week (Mon–Sun).</p></div><a class="btn ghost" href="${`${BASE}/pallets.pdf`}" target="_blank" rel="noopener">📄 PDF · next 30 days</a></div>
+      body: html`<div class="cp-head"><div><h1>Warehouse</h1><p class="muted">Pallets in (containers) and out (outbound trucks) over the next 50 days, week by week (Mon–Sun).</p></div><a class="btn ghost" href="${`${BASE}/pallets.pdf`}" target="_blank" rel="noopener">📄 PDF · next 30 days</a></div>
         ${whTabs('pal')}
-        <div class="d-kpis wh-kpis">${kpi('Pallets in 50 days', total, `${sh(today)} – ${sh(end)}`, 'accent')}${kpi('Containers', items.length, `${items.filter((i) => !i.est).length} booked · ${items.filter((i) => i.est).length} estimated`)}${kpi('Busiest week', top ? top.pal : 0, top ? `week of ${sh(top.w)}` : 'none')}${kpi('On the default', defs, defs ? 'no carton data yet' : 'all from carton data', defs ? 'warn' : '')}</div>
-        <section class="card pf-card"><div class="pf-chart" role="img" aria-label="${`Pallets by week: ${weeks.map((w) => `${sh(w.w)} ${w.pal}`).join(', ')}`}">
-          ${weeks.map((w) => html`<div class="pf-col"><b>${w.pal || ''}</b><div class="pf-bar" style="${`height:${Math.round((w.pal / max) * 100)}%`}">${w.pal - w.estPal ? html`<i class="bk" style="${`flex:${w.pal - w.estPal}`}"></i>` : ''}${w.estPal ? html`<i class="es" style="${`flex:${w.estPal}`}"></i>` : ''}</div><span>${sh(w.w)}</span></div>`)}</div>
-          <p class="sub pf-leg"><i class="bk"></i> delivery booked <i class="es"></i> estimated: port ETA + 7 days · cartons ÷ cartons per pallet (actual → set → calculated)</p></section>
-        <section class="card flush"><div class="table-wrap"><table class="list pf-t"><thead><tr><th>Week / container</th><th>Delivery</th><th class="r">Cartons</th><th class="r">Pallets</th><th>Based on</th></tr></thead>
-          ${weeks.map((w) => html`<tbody><tr class="pf-wk"><th colspan="2">Week of ${wk(w.w)} ${sh(w.w)}</th><th class="r">${w.ctns ? w.ctns.toLocaleString('en-US') : ''}</th><th class="r">${w.pal}</th><th></th></tr>
-            ${w.xs.length ? w.xs.map((i) => html`<tr><td><span class="pf-pop"><a class="cu-mono" href="${shpUrl(i.x)}" aria-describedby="${`pft-${i.x.r.id}`}">${cn(i.x)}</a>${tip(i)}</span> <span class="sub">${i.x.r.c.box || ''}</span></td><td>${i.est ? html`≈ ${wk(i.day)} ${sh(i.day)} <span class="sub">· not booked${i.eta ? ` · ETA ${sh(i.eta)}` : ''}</span>` : html`${wk(i.day)} ${sh(i.day)}${i.x.d.time ? ` · ${i.x.d.time}` : ''} <span class="sub">· booked</span>`}</td><td class="r">${i.ctns.toLocaleString('en-US')}</td><td class="r"><b>${i.pal.pallets}</b></td><td>${basis(i.pal)}</td></tr>`) : html`<tr><td colspan="5" class="sub">No containers</td></tr>`}</tbody>`)}</table></div></section>`,
+        <div class="d-kpis wh-kpis pf-kpis">${kpi('Pallets in', total, `${items.length} container${items.length === 1 ? '' : 's'} · ${items.filter((i) => !i.est).length} booked · ${items.filter((i) => i.est).length} estimated`, 'accent')}${kpi('Pallets out', totOut, `${nTrucks} truck${nTrucks === 1 ? '' : 's'} · ${nPOs} PO${nPOs === 1 ? '' : 's'} with a pick-up date${noDate ? ` · ${noDate} without a date not counted` : ''}`, 'pf-ko')}
+          <div class="${`d-kpi wh-k pf-kn ${sgc(net)}`}"><span>Net change</span><b>${sg(net)}</b><small>${net > 0 ? `more pallets in than out by ${sh(end)}` : net < 0 ? `more pallets out than in by ${sh(end)}` : `in = out by ${sh(end)}`}</small></div>
+          ${kpi('Busiest week', top && top.pal + top.outPal ? `${top.pal} in · ${top.outPal} out` : 0, top && top.pal + top.outPal ? `week of ${sh(top.w)}` : 'none')}</div>
+        ${defs ? html`<p class="sub">⚠ ${defs} container${defs === 1 ? '' : 's'} on the usual number for the box — no carton data yet.</p>` : ''}
+        <section class="card pf-card"><div class="pf-chart2" role="img" aria-label="${`Pallets by week: ${weeks.map((w) => `${sh(w.w)} in ${w.pal} out ${w.outPal} net ${sg(w.net)}`).join(', ')}`}">
+          ${weeks.map((w) => html`<div class="pf-c2"><b class="${`pf-net ${sgc(w.net)}`}">${w.pal || w.outPal ? sg(w.net) : '0'}</b>
+            <div class="pf-up" style="${`height:${hIn}px`}">${w.pal ? html`<div class="pf-b in" style="${`height:${Math.max(2, Math.round((H * w.pal) / max))}px`}"><em>${w.pal}</em>${w.estPal ? html`<i class="es" style="${`flex:${w.estPal}`}"></i>` : ''}${w.pal - w.estPal ? html`<i class="bk" style="${`flex:${w.pal - w.estPal}`}"></i>` : ''}</div>` : ''}</div>
+            <div class="pf-ax"></div>
+            <div class="pf-dn" style="${`height:${hOut}px`}">${w.outPal ? html`<div class="pf-b out" style="${`height:${Math.max(2, Math.round((H * w.outPal) / max))}px`}">${w.outPal - w.outEst ? html`<i class="bk" style="${`flex:${w.outPal - w.outEst}`}"></i>` : ''}${w.outEst ? html`<i class="es" style="${`flex:${w.outEst}`}"></i>` : ''}<em>${w.outPal}</em></div>` : ''}</div>
+            <span>${sh(w.w)}</span></div>`)}</div>
+          <p class="sub pf-leg"><i class="bk"></i> in · delivery booked <i class="es"></i> in · estimated: port ETA + 7 days <i class="ob"></i> out · routed or built pallets <i class="oe"></i> out · no routed pallets yet (calculated) · <b>+n</b> net for the week</p></section>
+        <section class="card flush"><div class="table-wrap"><table class="list pf-t"><thead><tr><th>Week / container / truck</th><th>Day</th><th class="r">Cartons</th><th class="r">In</th><th class="r">Out</th><th class="r">Net</th><th class="r">Since today</th><th>Based on</th></tr></thead>
+          ${weeks.map((w) => html`<tbody><tr class="pf-wk"><th colspan="2">Week of ${wk(w.w)} ${sh(w.w)}</th><th class="r"></th><th class="r pf-in">${w.pal}</th><th class="r pf-out">${w.outPal}</th><th class="${`r pf-n ${sgc(w.net)}`}">${sg(w.net)}</th><th class="${`r pf-n ${sgc(w.run)}`}">${sg(w.run)}</th><th></th></tr>
+            ${w.xs.map((i) => html`<tr><td><span class="pf-dir in">IN</span> <span class="pf-pop"><a class="cu-mono" href="${shpUrl(i.x)}" aria-describedby="${`pft-${i.x.r.id}`}">${cn(i.x)}</a>${tip(i)}</span> <span class="sub">${i.x.r.c.box || ''}</span></td><td>${i.est ? html`≈ ${wk(i.day)} ${sh(i.day)} <span class="sub">· not booked${i.eta ? ` · ETA ${sh(i.eta)}` : ''}</span>` : html`${wk(i.day)} ${sh(i.day)}${i.x.d.time ? ` · ${i.x.d.time}` : ''} <span class="sub">· booked</span>`}</td><td class="r">${i.ctns.toLocaleString('en-US')}</td><td class="r pf-in"><b>${i.est ? '≈ ' : ''}${i.pal.pallets}</b></td><td></td><td></td><td></td><td>${basis(i.pal)}</td></tr>`)}
+            ${w.out.map((t) => html`<tr><td><span class="pf-dir out">OUT</span> ${t.key && t.orders.length > 1 ? html`<a class="pf-ol" href="${`/admin/outbound/truck/${encodeURIComponent(t.key)}`}">🚚 Load ${t.orders[0].load_no}</a> <span class="sub">${t.cust} · ${t.orders.length} POs</span>` : html`<a class="pf-ol" href="${`/admin/outbound/${t.orders[0].id}`}">PO ${t.orders[0].po_no || t.orders[0].so_no || '—'}</a> <span class="sub">${[t.cust, t.orders[0].load_no ? `load ${t.orders[0].load_no}` : ''].filter(Boolean).join(' · ')}</span>`}</td>
+              <td>${wk(t.day)} ${sh(t.day)}${t.time ? ` · ${t.time}` : ''}${t.late ? html` <span class="pf-late">pick-up date passed</span>` : ''}</td><td class="r">${t.ctns ? t.ctns.toLocaleString('en-US') : '—'}</td><td></td><td class="r pf-out"><b>${t.estPal === t.pal && t.pal ? '≈ ' : ''}${t.pal || '—'}</b></td><td></td><td></td><td>${t.est ? html`<span class="pl-tag def">${t.estPal ? '≈ calculated' : 'no size data'}</span>` : html`<span class="pl-tag set">routed / built</span>`}</td></tr>`)}
+            ${!w.xs.length && !w.out.length ? html`<tr><td colspan="8" class="sub">Nothing in or out</td></tr>` : ''}</tbody>`)}</table></div></section>`,
     }));
   }));
 

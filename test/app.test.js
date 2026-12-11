@@ -7578,7 +7578,7 @@ test('cartons per pallet: calculated / set / actual from receiving; container pa
   const mia = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l1, form: { password: 'mia-pass-5678x', confirm: 'mia-pass-5678x' } }));
   for (const ckv of [owner, mia]) {
     const f = await req(base, 'GET', '/admin/warehouse/pallets', { cookie: ckv }); assert.equal(f.status, 200);
-    assert.match(f.text, /CSGU 6372623/); assert.match(f.text, /SEGU 5928655/); assert.match(f.text, /<b>30<\/b>/, '40GP default'); assert.match(f.text, /<b>3<\/b>/, '200 ÷ 96 → 3 pallets');
+    assert.match(f.text, /CSGU 6372623/); assert.match(f.text, /SEGU 5928655/); assert.match(f.text, /<b>≈ 30<\/b>/, '40GP default'); assert.match(f.text, /<b>3<\/b>/, '200 ÷ 96 → 3 pallets');
     assert.match(f.text, /not booked · ETA/); assert.match(f.text, /Week of/); assert.doesNotMatch(f.text, /Shenzhen Kean/);
   }
   // PDF for the next 30 days: week → container → item, pallets per item, no supplier names; ETA + 7 days when not booked
@@ -7590,10 +7590,26 @@ test('cartons per pallet: calculated / set / actual from receiving; container pa
     assert.match(t, new RegExp(`port ETA \\w+ ${PLc.short(PLc.addDays(T, 10))} \\+ 7 days`)); assert.doesNotMatch(t, /Shenzhen Kean/);
   }
   assert.match((await req(base, 'GET', '/admin/warehouse/pallets', { cookie: owner })).text, /pallets\.pdf/);
+  // pallets out: open outbound orders by pick-up day (a truck = one line), net and running balance per week; late pick-ups count this week
+  await db.insert('outbound_orders', { customer: 'Burlington', po_no: '777001', status: 'planned', pickup_date: PL.addDays(T, 2), load_no: 'CS0009', plan_ctns: 100, plan_plt: 5, lines: [], pallets: [], load: {}, log: [] });
+  await db.insert('outbound_orders', { customer: 'Burlington', po_no: '777002', status: 'building', pickup_date: PL.addDays(T, 2), load_no: 'CS0009', plan_ctns: 40, plan_plt: 2, lines: [], pallets: [{ n: 1 }, { n: 2 }, { n: 3 }], load: {}, log: [] });
+  await db.insert('outbound_orders', { customer: 'Ross', po_no: '777003', status: 'planned', pickup_date: PL.addDays(T, -2), plan_ctns: 10, lines: [{ id: 'a', sku: 'X', qty: 100, upc: 10, l: 60, w: 40, h: 40 }], pallets: [], load: {}, log: [] });
+  await db.insert('outbound_orders', { customer: 'TJ', po_no: '777004', status: 'planned', plan_plt: 9, lines: [], pallets: [], load: {}, log: [] });
+  await db.insert('outbound_orders', { customer: 'Old', po_no: '777005', status: 'shipped', pickup_date: PL.addDays(T, 1), plan_plt: 50, lines: [], pallets: [], load: {}, log: [] });
+  const bal = (await req(base, 'GET', '/admin/warehouse/pallets', { cookie: mia })).text;
+  assert.match(bal, /Pallets out/); assert.match(bal, /🚚 Load CS0009<\/a> <span class="sub">Burlington · 2 POs/); assert.match(bal, /pf-out"><b>8<\/b>/, '5 routed + 3 built (more than 2 routed)');
+  assert.match(bal, /PO 777003<\/a>/); assert.match(bal, /pick-up date passed/); assert.match(bal, /1 without a date not counted/); assert.doesNotMatch(bal, /PO 777005/);
+  assert.match(bal, /Since today/); assert.match(bal, /Net change/);
+  const bp = Buffer.from(await (await fetch(`${base}/admin/warehouse/pallets.pdf`, { headers: { cookie: owner } })).arrayBuffer()).toString('latin1');
+  assert.match(bp, /OUT · outbound trucks/); assert.match(bp, /Load CS0009 · 2 POs/); assert.match(bp, /PALLETS OUT/); assert.match(bp, /SINCE TODAY/);
   // hover on a container: shipping order, then PO · SKU · cartons · pallets per SKU
   const hv = (await req(base, 'GET', '/admin/warehouse/pallets', { cookie: mia })).text;
   assert.match(hv, /class="pf-tip" role="tooltip"/); assert.match(hv, /<span class="pf-so">NB0040<\/span>/); assert.match(hv, /<td class="sub">600030<\/td><td><b>LB-BTL-260<\/b><\/td><td class="r">200<\/td><td class="r">96<\/td><td class="r"><b>3<\/b><\/td>/);
-  assert.match(hv, /<span class="pf-so">YN0050<\/span>/); assert.match(hv, /the usual 30 pallets for a 40GP/); assert.doesNotMatch(hv, /Shenzhen Kean/);
+  assert.match(hv, /<span class="pf-so">YN0050<\/span>/);
+  { const c3 = await db.insert('plan_containers', { box: 'LCL', container_no: 'OOLU9427011', fwd: { atd: PL.addDays(T, -10), eta: PL.addDays(T, 5) } });
+    await db.insert('plan_orders', { supplier_id: s.id, po: '200030', sku: 'LB-CUP-1', product: 'Cup', qty: 100, cartons: 10, container_id: c3.id, shipped: true });
+    const h3 = (await req(base, 'GET', '/admin/warehouse/pallets', { cookie: owner })).text; const m3 = h3.match(/<span class="pf-so">([^<]*)<\/span><b>OOLU 9427011<\/b>/);
+    assert.ok(!m3 || !/OOLU|·/.test(m3[1]), `shipping order tag repeats the container: ${m3 && m3[1]}`); } assert.match(hv, /the usual 30 pallets for a 40GP/); assert.doesNotMatch(hv, /Shenzhen Kean/);
   assert.match((await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text, /Pallet forecast/);
 });
 
@@ -7671,6 +7687,8 @@ test('outbound: close a whole truck the warehouse never handled with one signed 
   assert.deepEqual([A.bol_check.bol_row.po, A.bol_check.bol_row.ctns], ['385509301', 257]); assert.equal(Bo.bol_check.bol_row.by_hand, true);
   const pa = (await req(base, 'GET', `/admin/outbound/${a.id}`, { cookie: owner })).text; assert.match(pa, /On the BOL/); assert.match(pa, />saved</);
   const list = (await req(base, 'GET', '/admin/outbound', { cookie: owner })).text;
+  // shipped POs of one truck are grouped under a truck row too
+  assert.match(list, /<tr class="ob-trh ob-trs"[^>]*><td colspan="10"><div class="ob-trh-in"><span>🚚 <a href="\/admin\/outbound\/truck\/CS0001158524"><b>Truck · Load CS0001158524<\/b><\/a> · Burlington · <b>Shipped Dec 2<\/b> — 2 POs/);
   assert.match(list, /⚠ BOL \d/); assert.match(list, /BOL ✓/); assert.match(list, /from BOL/); assert.match(list, /closed with a BOL warning/);
   assert.doesNotMatch((await req(base, 'GET', '/admin/outbound?bolw=1', { cookie: owner })).text, /S-385509301/);
   assert.match((await req(base, 'GET', `/admin/outbound/${b.id}`, { cookie: owner })).text, /BOL check — \d warning/);

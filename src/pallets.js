@@ -98,37 +98,43 @@ function forecastPdf(f) {
   y = head(true);
   const all = f.weeks.flatMap((w) => w.xs); const total = all.reduce((a, i) => a + i.pal.pallets, 0);
   const bk = all.filter((i) => !i.est); const es = all.filter((i) => i.est); const top = f.weeks.reduce((a, w) => (w.pal > (a?.pal || 0) ? w : a), null);
-  const bw = (X1 - X0 - 18) / 4;
-  [['PALLETS IN 30 DAYS', n(total), `${all.length} container${all.length === 1 ? '' : 's'}`], ['BOOKED', n(bk.reduce((a, i) => a + i.pal.pallets, 0)), `${bk.length} container${bk.length === 1 ? '' : 's'}`],
-    ['ESTIMATED', n(es.reduce((a, i) => a + i.pal.pallets, 0)), `${es.length} · port ETA + ${f.plusDays} days`], ['BUSIEST WEEK', n(top ? top.pal : 0), top ? `week of ${sh(top.w)}` : 'none']]
+  const bw = (X1 - X0 - 18) / 4; const OUTC = '#24508a'; const GRN = '#1d6b38';
+  const wo = (w) => w.out || []; const totOut = f.weeks.reduce((a, w) => a + (w.outPal || 0), 0); const net = total - totOut; const sg = (v) => (v > 0 ? `+${v}` : String(v));
+  const nTr = f.weeks.reduce((a, w) => a + wo(w).length, 0);
+  [['PALLETS IN', n(total), `${all.length} cont. · ${bk.length} booked · ${es.length} est.`], ['PALLETS OUT', n(totOut), `${nTr} truck${nTr === 1 ? '' : 's'} with a pick-up date${f.noDate ? ` · ${f.noDate} no date` : ''}`],
+    ['NET CHANGE', sg(net), net > 0 ? 'more in than out' : net < 0 ? 'more out than in' : 'in = out'], ['BUSIEST WEEK', top ? n(top.pal) : '0', top ? `in · week of ${sh(top.w)}` : 'none']]
     .forEach(([l, v, s2], i) => { const x = X0 + i * (bw + 6); d.rect(x, y, bw, 50, { fill: '#ffffff', stroke: '#dddddd' }); d.text(x + 9, y + 8, l, { size: 7, bold: true, color: G }); d.text(x + 9, y + 19, v, { size: 17, bold: true }); d.text(x + 9, y + 39, PDF.fit(s2, bw - 14, 7.5), { size: 7.5, color: G }); });
   y += 66;
   // summary by week
   d.text(X0, y, 'SUMMARY BY WEEK', { size: 9, bold: true, color: '#555555' }); y += 16;
-  const C = { wk: X0 + 4, cn: X0 + 130, ct: 400, pl: 446, bar: 458 };
-  d.text(C.wk, y, 'WEEK', { size: 7, bold: true, color: G }); d.text(C.cn, y, 'CONTAINERS', { size: 7, bold: true, color: G }); d.text(C.ct - 60, y, 'CARTONS', { size: 7, bold: true, color: G, align: 'right', width: 60 }); d.text(C.pl - 40, y, 'PALLETS', { size: 7, bold: true, color: G, align: 'right', width: 40 });
+  const C = { wk: X0 + 4, cn: X0 + 130, ct: 352, pl: 392, out: 430, net: 470, run: 532, bar: 540 };
+  d.text(C.wk, y, 'WEEK', { size: 7, bold: true, color: G }); d.text(C.cn, y, 'CONTAINERS IN', { size: 7, bold: true, color: G }); d.text(C.ct - 60, y, 'CARTONS', { size: 7, bold: true, color: G, align: 'right', width: 60 }); d.text(C.pl - 40, y, 'IN', { size: 7, bold: true, color: G, align: 'right', width: 40 });
+  d.text(C.out - 36, y, 'OUT', { size: 7, bold: true, color: G, align: 'right', width: 36 }); d.text(C.net - 36, y, 'NET', { size: 7, bold: true, color: G, align: 'right', width: 36 }); d.text(C.run - 44, y, 'SINCE TODAY', { size: 6.5, bold: true, color: G, align: 'right', width: 44 });
   y += 11; d.line(X0, y, X1, y, { color: '#333333', width: 1 }); y += 5;
   const max = Math.max(1, ...f.weeks.map((w) => w.pal));
   for (const w of f.weeks) {
     const we = PL.addDays(w.w, 6) > f.to ? f.to : PL.addDays(w.w, 6);
     d.text(C.wk, y + 2, `${wd(w.w < f.from ? w.w : w.w)} - ${wd(we)}`, { size: 8.5, bold: true });
     const names = w.xs.map((i) => `${i.est ? '~' : ''}${i.cn}`).join(', ');
-    d.text(C.cn, y + 2, names ? PDF.fit(names, C.ct - 70 - C.cn, 8.5) : '-', { size: 8.5, color: w.xs.some((i) => i.est) && w.xs.every((i) => i.est) ? EST : '#222222' });
-    d.text(C.ct - 60, y + 2, w.ctns ? n(w.ctns) : '-', { size: 8.5, align: 'right', width: 60 }); d.text(C.pl - 40, y + 2, n(w.pal), { size: 8.5, bold: true, align: 'right', width: 40 });
-    const bwid = X1 - C.bar - 4; const bkp = w.pal - w.estPal;
-    if (bkp) d.rect(C.bar, y + 2, (bkp / max) * bwid, 8, { fill: RED }); if (w.estPal) d.rect(C.bar + (bkp / max) * bwid, y + 2, (w.estPal / max) * bwid, 8, { fill: '#efb7b4' });
+    d.text(C.cn, y + 2, names ? PDF.fit(names, C.ct - 66 - C.cn, 8.5) : '-', { size: 8.5, color: w.xs.some((i) => i.est) && w.xs.every((i) => i.est) ? EST : '#222222' });
+    d.text(C.ct - 60, y + 2, w.ctns ? n(w.ctns) : '-', { size: 8.5, align: 'right', width: 60 }); d.text(C.pl - 40, y + 2, n(w.pal), { size: 8.5, bold: true, align: 'right', width: 40, color: '#a5302b' });
+    d.text(C.out - 36, y + 2, n(w.outPal || 0), { size: 8.5, bold: true, align: 'right', width: 36, color: OUTC });
+    d.text(C.net - 36, y + 2, sg(w.net ?? w.pal), { size: 8.5, bold: true, align: 'right', width: 36, color: (w.net ?? w.pal) > 0 ? GRN : (w.net ?? w.pal) < 0 ? '#b3261e' : '#222222' });
+    d.text(C.run - 44, y + 2, sg(w.run ?? 0), { size: 8.5, bold: true, align: 'right', width: 44, color: (w.run ?? 0) > 0 ? GRN : (w.run ?? 0) < 0 ? '#b3261e' : '#222222' });
     y += 15; d.line(X0, y, X1, y, { color: '#eeeeee' }); y += 3;
   }
-  d.rect(X0, y, X1 - X0, 15, { fill: '#f6f6f6' }); d.text(C.wk, y + 4, 'Total', { size: 8.5, bold: true }); d.text(C.cn, y + 4, `${all.length} containers`, { size: 8.5, bold: true });
-  d.text(C.ct - 60, y + 4, n(all.reduce((a, i) => a + i.ctns, 0)), { size: 8.5, bold: true, align: 'right', width: 60 }); d.text(C.pl - 40, y + 4, n(total), { size: 8.5, bold: true, align: 'right', width: 40 }); y += 22;
-  d.rect(X0, y, 10, 7, { fill: RED }); d.text(X0 + 14, y, 'delivery booked', { size: 7.5, color: G }); d.rect(X0 + 84, y, 10, 7, { fill: '#efb7b4' }); d.text(X0 + 98, y, `~ estimated: no delivery booked -> port arrival (ETA) + ${f.plusDays} days`, { size: 7.5, color: G }); y += 20;
+  d.rect(X0, y, X1 - X0, 15, { fill: '#f6f6f6' }); d.text(C.wk, y + 4, 'Total', { size: 8.5, bold: true }); d.text(C.cn, y + 4, `${all.length} containers in · ${nTr} trucks out`, { size: 8.5, bold: true });
+  d.text(C.ct - 60, y + 4, n(all.reduce((a, i) => a + i.ctns, 0)), { size: 8.5, bold: true, align: 'right', width: 60 }); d.text(C.pl - 40, y + 4, n(total), { size: 8.5, bold: true, align: 'right', width: 40, color: '#a5302b' });
+  d.text(C.out - 36, y + 4, n(totOut), { size: 8.5, bold: true, align: 'right', width: 36, color: OUTC }); d.text(C.net - 36, y + 4, sg(net), { size: 8.5, bold: true, align: 'right', width: 36, color: net > 0 ? GRN : net < 0 ? '#b3261e' : '#222222' }); y += 22;
+  d.text(X0, y, `In: ~ = no delivery booked -> port arrival (ETA) + ${f.plusDays} days.  Out: open outbound orders by pick-up day (routed or built pallets; ~ = calculated from the items).`, { size: 7.5, color: G });
+  d.text(X0, y + 10, 'Since today = running total of in - out from today.', { size: 7.5, color: G }); y += 26;
   // weeks → containers → items
   const I = { sku: X0 + 8, nm: X0 + 86, ct: 380, n: 450, p: 506, b: 516 };
   const srcL = { actual: 'actual', set: 'set', calc: 'calc', est: '~ by volume', def: 'no data' };
   const srcC = { actual: ['#e3f2e8', '#1d6b38'], set: ['#eeeeee', '#444444'], calc: ['#eef1f6', '#3a4a66'], est: ['#fdf0e8', '#8a4214'], def: ['#fdf0e8', '#8a4214'] };
-  for (const w of f.weeks.filter((x) => x.xs.length)) {
+  for (const w of f.weeks.filter((x) => x.xs.length || wo(x).length)) {
     need(60); d.rect(X0, y, X1 - X0, 20, { fill: DARK }); d.text(X0 + 9, y + 6, `Week of Mon ${sh(w.w)}`, { size: 10, bold: true, color: '#ffffff' });
-    d.text(X1 - 260, y + 6, `${w.xs.length} container${w.xs.length === 1 ? '' : 's'} · ${n(w.ctns)} ctns · ${n(w.pal)} pallets`, { size: 10, bold: true, color: '#ffffff', align: 'right', width: 251 }); y += 26;
+    d.text(X1 - 330, y + 6, `in ${n(w.pal)} · out ${n(w.outPal || 0)} · net ${sg(w.net ?? w.pal)} pallets`, { size: 10, bold: true, color: '#ffffff', align: 'right', width: 321 }); y += 26;
     for (const i of w.xs) {
       const rows = i.pal.lines; need(44 + Math.min(rows.length, 4) * 14);
       const hdr = () => { d.rect(X0, y, X1 - X0, 18, { fill: '#f4f1ec' }); d.text(X0 + 8, y + 5, `${i.est ? '~ ' : ''}${i.cn}`, { size: 10, bold: true, color: i.est ? EST : '#222222' });
@@ -150,10 +156,27 @@ function forecastPdf(f) {
       d.text(I.sku, y + 3, i.pal.def ? `Container total · usual for a ${i.box || 'container'} (no carton data)` : 'Container total', { size: 8.5, bold: true });
       d.text(I.ct - 50, y + 3, n(i.ctns), { size: 8.5, bold: true, align: 'right', width: 50 }); d.text(I.p - 40, y + 3, n(i.pal.pallets), { size: 8.5, bold: true, align: 'right', width: 40 }); y += 24;
     }
-    need(24); d.rect(X0, y - 4, X1 - X0, 18, { fill: '#3a3f4c' }); d.text(X0 + 9, y + 1, `Week of Mon ${sh(w.w)} - total`, { size: 9.5, bold: true, color: '#ffffff' });
-    d.text(X1 - 160, y + 1, `${n(w.pal)} pallets`, { size: 9.5, bold: true, color: '#ffffff', align: 'right', width: 151 }); y += 26;
+    // going out this week
+    if (wo(w).length) {
+      const oh = () => { d.rect(X0, y, X1 - X0, 18, { fill: '#e6eef8' }); d.text(X0 + 8, y + 5, 'OUT · outbound trucks', { size: 9, bold: true, color: OUTC }); d.text(X1 - 100, y + 4.5, `${n(w.outPal)} pallets`, { size: 10, bold: true, align: 'right', width: 92, color: OUTC }); y += 22;
+        d.text(I.sku, y, 'TRUCK / PO', { size: 6.5, bold: true, color: G }); d.text(I.nm + 70, y, 'CUSTOMER · PICK-UP', { size: 6.5, bold: true, color: G }); d.text(I.ct - 50, y, 'CARTONS', { size: 6.5, bold: true, color: G, align: 'right', width: 50 });
+        d.text(I.p - 40, y, 'PALLETS', { size: 6.5, bold: true, color: G, align: 'right', width: 40 }); d.text(I.b, y, 'BASED ON', { size: 6.5, bold: true, color: G }); y += 9; d.line(X0, y, X1, y, { color: '#333333', width: 0.8 }); y += 4; };
+      need(50); oh();
+      for (const t of wo(w)) {
+        if (need(14)) oh();
+        const lab = t.key && t.orders.length > 1 ? `Load ${t.orders[0].load_no} · ${t.orders.length} POs` : `PO ${t.orders[0].po_no || t.orders[0].so_no || '-'}${t.orders[0].load_no ? ` · load ${t.orders[0].load_no}` : ''}`;
+        d.text(I.sku, y + 1, PDF.fit(lab, 140, 8.5, true), { size: 8.5, bold: true });
+        d.text(I.nm + 70, y + 1, PDF.fit(`${t.cust || ''} · ${wd(t.day)}${t.time ? ` ${t.time}` : ''}${t.late ? ' (date passed)' : ''}`, I.ct - 60 - I.nm - 70, 8.5), { size: 8.5, color: t.late ? EST : '#333333' });
+        d.text(I.ct - 50, y + 1, t.ctns ? n(t.ctns) : '-', { size: 8.5, align: 'right', width: 50 }); d.text(I.p - 40, y + 1, `${t.est && t.estPal === t.pal && t.pal ? '~' : ''}${t.pal || '-'}`, { size: 8.5, bold: true, align: 'right', width: 40, color: OUTC });
+        const lb2 = t.est ? '~ calculated' : 'routed / built'; const [bg, fg] = t.est ? srcC.est : ['#e6eef8', OUTC]; const lw = PDF.width(lb2, 7, true) + 8; d.rect(I.b, y + 0.5, lw, 10, { fill: bg }); d.text(I.b + 4, y + 2.5, lb2, { size: 7, bold: true, color: fg });
+        y += 13; d.line(X0, y - 2, X1, y - 2, { color: '#eeeeee' });
+      }
+      y += 10;
+    }
+    need(24); d.rect(X0, y - 4, X1 - X0, 18, { fill: '#3a3f4c' }); d.text(X0 + 9, y + 1, `Week of Mon ${sh(w.w)} - balance`, { size: 9.5, bold: true, color: '#ffffff' });
+    d.text(X1 - 330, y + 1, `in ${n(w.pal)} - out ${n(w.outPal || 0)} = ${sg(w.net ?? w.pal)} · since today ${sg(w.run ?? 0)}`, { size: 9.5, bold: true, color: '#ffffff', align: 'right', width: 321 }); y += 26;
   }
-  if (!all.length) { d.text(X0, y, 'No containers expected in the next 30 days.', { size: 10, color: G }); }
+  if (!all.length && !nTr) { d.text(X0, y, 'Nothing in or out in the next 30 days.', { size: 10, color: G }); }
   foot(); return d.end();
 }
 
