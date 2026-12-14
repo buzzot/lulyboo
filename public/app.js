@@ -3776,6 +3776,7 @@
     var left = Array.prototype.some.call(mix.querySelectorAll('[data-sh-addline]'), function (b) { return !b.hidden; });
     addBtn.hidden = !on.length || !left; if (!on.length) addl.hidden = false;
     mix.classList.toggle('one', on.length === 1);
+    var tag = mix.querySelector('[data-sh-mixtag]'); if (tag) tag.hidden = on.length < 2;   // several items of this PO on one pallet
   }
   function setRow(r, on) { r.hidden = !on; var i = r.querySelector('input'); i.disabled = !on; if (!on) i.value = ''; }
   function only(id) { rows.forEach(function (r) { setRow(r, r.getAttribute('data-sh-row') === id); }); addl.hidden = true; sync(); }

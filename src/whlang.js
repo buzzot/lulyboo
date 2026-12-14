@@ -68,7 +68,7 @@ const ES = {
   'Ready — pallets at {s}': 'Listo — tarimas en {s}', 'Pick-up today — not ready yet': 'Recogida hoy — todavía no está listo',
   'Labels not printed yet': 'Etiquetas aún no impresas', 'Labels printed': 'Etiquetas impresas', 'Labels not printed yet — our 4×6 labels as a backup': 'Etiquetas aún no impresas — nuestras etiquetas 4×6 de respaldo',
   'Labels not printed yet — ask the office before you start': 'Etiquetas aún no impresas — pregunte a la oficina antes de empezar',
-  'Carton labels on': 'Etiquetas en las cajas', 'Pallet label on (2 sides)': 'Etiqueta de tarima puesta (2 lados)', 'Already loading': 'Ya se está cargando',
+  'Carton labels on': 'Etiquetas en las cajas', 'MIXED': 'MIXTA', 'Pallet label on (2 sides)': 'Etiqueta de tarima puesta (2 lados)', 'Already loading': 'Ya se está cargando',
   '{n} pallets, wrapped and labelled.': '{n} tarimas, emplayadas y etiquetadas.', 'Where are the pallets? (optional)': '¿Dónde están las tarimas? (opcional)',
   'Photo of the pallets': 'Foto de las tarimas', 'optional — all pallets together': 'opcional — todas las tarimas juntas',
   'Tap an item to build its pallet': 'Toque un artículo para armar su tarima', 'Cartons on this pallet': 'Cajas en esta tarima',

@@ -407,7 +407,7 @@ function labelsPdf(o, { only = null, next = null } = {}) {
     d.text(14, 198, `${i} OF ${N}`, { size: 54, bold: true, align: 'center', width: 260 });
     d.line(14, 266, 274, 266, { color: '#000000', width: 1 });
     const items = p ? p.items.map((x) => { const l = (o.lines || []).find((y) => y.id === x.line) || {}; return `${l.sku || l.name || ''}  ·  ${x.ctns} ctns`; }) : (o.lines || []).map((l) => l.sku || l.name || '');
-    d.text(24, 276, p ? `CARTONS ON THIS PALLET: ${p.ctns}` : 'CARTONS: ______', { size: 11, bold: true });
+    d.text(24, 276, p ? `${(p.items || []).length > 1 ? 'MIXED · ' : ''}CARTONS ON THIS PALLET: ${p.ctns}` : 'CARTONS: ______', { size: 11, bold: true });
     items.slice(0, 5).forEach((t, k) => d.text(24, 294 + k * 14, PDF.fit(t, 240, 10), { size: 10 }));
     d.line(14, 368, 274, 368, { color: '#000000', width: 1 });
     d.text(24, 376, PDF.fit(`Load ${o.load_no || '—'}${o.routing ? `   ·   ${o.routing}` : ''}`, 240, 9), { size: 9 });

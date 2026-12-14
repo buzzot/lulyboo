@@ -7806,3 +7806,35 @@ test('shipping data from the item packaging: PO totals repeated on every line ar
   await req(base, 'GET', `/admin/orders/view?supplier=${s.id}&po=600023`, { cookie });   // the product changed → its lines are checked again
   const B2 = await db.get('plan_orders', b.id); assert.equal(B2.cartons, 101); assert.doesNotMatch(B2.pack_check.warn.join(' | '), /pcs\/ctn/);
 });
+
+test('shipping: a mixed pallet holds items of ONE PO only — other POs on the truck are never offered or saved', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const a = await db.insert('outbound_orders', { customer: 'Burlington', po_no: '385509301', status: 'planned', load_no: 'CS0001158524', plan_ctns: 37, plan_plt: 2, labels_at: '2026-12-14T10:00:00Z', lines: [{ id: 'l1', sku: 'SGNB 001', qty: 100, upc: 10 }, { id: 'l2', sku: 'SGND 001', qty: 120, upc: 10 }], pallets: [], load: {}, log: [] });
+  const b = await db.insert('outbound_orders', { customer: 'Burlington', po_no: '385588302', status: 'planned', load_no: 'CS0001158524', plan_ctns: 3, lines: [{ id: 'm1', sku: 'BSBM 001', qty: 30, upc: 10 }], pallets: [], load: {}, log: [] });
+  const pg = (await req(base, 'GET', `/admin/whs/${a.id}`, { cookie })).text;
+  assert.match(pg, /Add another item \(mixed pallet\)/); assert.match(pg, /data-sh-mixtag/); assert.doesNotMatch(pg, /BSBM 001/, 'no other PO offered');
+  const fd = new FormData(); fd.append('c_l1', '10'); fd.append('c_l2', '4'); fd.append('c_m1', '3'); fd.append(`x_${b.id}__m1`, '3');
+  fd.append('photo', new Blob([Buffer.from('\x89PNG')], { type: 'image/png' }), 'p.png');
+  assert.equal((await fetch(`${base}/admin/whs/${a.id}/pallet`, { method: 'POST', headers: { cookie }, body: fd, redirect: 'manual' })).status, 303);
+  const A = await db.get('outbound_orders', a.id); assert.equal(A.pallets.length, 1); assert.equal(A.pallets[0].ctns, 14); assert.deepEqual(A.pallets[0].items.map((x) => x.line), ['l1', 'l2']);
+  assert.equal((await db.get('outbound_orders', b.id)).pallets.length, 0, 'the other PO is untouched');
+  assert.match((await req(base, 'GET', `/admin/whs/${a.id}`, { cookie })).text, /14 ctns<\/b> <span class="sh-mixtag">MIXED<\/span>/);
+  const lab = Buffer.from(await (await fetch(`${base}/admin/whs/${a.id}/labels.pdf?n=1`, { headers: { cookie } })).arrayBuffer()).toString('latin1');
+  assert.match(lab, /MIXED · CARTONS ON THIS PALLET: 14/); assert.match(lab, /SGND 001/); assert.doesNotMatch(lab, /BSBM/);
+});
+
+test('shipping: the pallet popup has no weight / height fields for the warehouse roles (kept for the office)', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const o = await db.insert('outbound_orders', { customer: 'Burlington', po_no: '1', status: 'planned', plan_ctns: 10, labels_at: '2026-12-14T10:00:00Z', lines: [{ id: 'l1', sku: 'A', qty: 100, upc: 10 }], pallets: [], load: {}, log: [] });
+  assert.match((await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: owner })).text, /class="sh-wt"/);
+  for (const [u, role] of [['wk1', 'warehouse'], ['ld1', 'whlead'], ['mg1', 'whmanager']]) {
+    await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: u, username: u, email: `${u}@lulyboo.com`, role, password: 'temp-pass-1234' } });
+    const l = ck(await req(base, 'POST', '/admin/login', { form: { username: u, password: 'temp-pass-1234' } }));
+    const c = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l, form: { password: `${u}-pass-56789`, confirm: `${u}-pass-56789` } }));
+    const pg = (await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: c })).text;
+    assert.doesNotMatch(pg, /class="sh-wt"/, role); assert.match(pg, /Photo of the wrapped pallet/, role);
+  }
+});
