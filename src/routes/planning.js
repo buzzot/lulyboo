@@ -86,7 +86,7 @@ function planningRoutes(router, { db, config }) {
     try { orders = await db.list('plan_orders', { order: 'ready_date.asc' }); }
     catch (e) { if (/plan_orders|PGRST205|relation/i.test(e.message)) missing = true; else throw e; }
     // open lines without a volume: try the standard packing (earlier PO / product / product description) once more
-    const noVol = [...new Set(orders.filter((o) => !o.shipped && o.product && !(Number(o.cbm) > 0)).map((o) => o.supplier_id))];
+    const noVol = [...new Set([...orders.filter((o) => (!o.shipped && o.product && !(Number(o.cbm) > 0)) || PL.needsPack(o)).map((o) => o.supplier_id), ...PL.packStale(orders, await db.list('products').catch(() => []))])];
     let changed = 0;
     for (const sid of noVol) changed += await PL.fillVolumes(db, sid).catch(() => 0);
     if (changed) orders = await db.list('plan_orders', { order: 'ready_date.asc' });

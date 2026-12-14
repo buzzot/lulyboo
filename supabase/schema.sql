@@ -1450,3 +1450,6 @@ alter table product_dev_costs enable row level security;
 alter table product_dev_milestones enable row level security;
 
 notify pgrst, 'reload schema';
+
+-- PO lines: packing list vs item packaging check (see plan-pack-check.sql)
+alter table public.plan_orders add column if not exists pack_check jsonb;

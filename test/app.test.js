@@ -2734,16 +2734,16 @@ test('PO / packing list upload: AI adds product lines, packing → product, volu
   assert.equal(c.carton_l_cm, 52); assert.equal(c.units_per_carton, 48);                       // standard packing on the catalog product
   assert.equal(db.tables.products.length, 2);                                                  // packing-list name variant did not add a product
   assert.equal(c.carton_nw_kg, 10.2); assert.equal(c.carton_gw_kg, 11.5);
-  // a later packing list with a different carton replaces the product's packing and notes the old one
+  // a later packing list with a different carton: the item's packaging stays (fixed) — the line gets a warning
   answer = { orders: [{ po: 'PO900018', product: 'Silicone Suction Plate', sku: 'KS-200', units_per_carton: 50, carton_l_cm: 54, carton_w_cm: 40, carton_h_cm: 30, carton_gw_kg: 12 }] };
   await upload('PL PO900018 rev2.pdf', 'Packing list');
   const c2 = db.tables.products.find((p) => p.id === cat.id);
-  assert.equal(c2.carton_l_cm, 54); assert.equal(c2.units_per_carton, 50); assert.equal(c2.carton_nw_kg, 10.2);
-  assert.match(c2.factory_notes, /packing updated from the packing list of 900018 \(was 52×40×30 cm, 48 pcs\/ctn, GW 11\.5 kg\)/);
+  assert.equal(c2.carton_l_cm, 52); assert.equal(c2.units_per_carton, 48); assert.equal(c2.carton_nw_kg, 10.2);
   const plate2 = db.tables.plan_orders.find((o) => o.po === '900018' && o.sku === 'KS-200');
-  assert.equal(plate2.cartons, 72); assert.equal(plate2.cbm, 4.67);                              // 3600 / 50 × 0.0648 m³
+  assert.equal(plate2.cartons, 75); assert.equal(plate2.cbm, 4.68); assert.equal(plate2.units_per_carton, 48);    // 3600 / 48 × 0.0624 m³
+  assert.ok(plate2.pack_check.warn.some((w) => /Packing list: 50 pcs\/ctn — item packaging: 48 pcs\/ctn/.test(w)), plate2.pack_check.warn.join(' | '));
   const po = await req(base, 'GET', `/admin/orders/view?supplier=${k.id}&po=PO900018`, { cookie });
-  assert.match(po.text, /50 pcs\/ctn · 54×40×30 cm · 12 kg\/ctn · 72 ctns/); assert.match(po.text, /✓ In Shenzhen Kean(?:'|&#39;)s products/); assert.doesNotMatch(po.text, /Add \d+ products? to/);
+  assert.match(po.text, /48 pcs\/ctn · 52×40×30 cm · 11\.5 kg\/ctn · 75 ctns/); assert.match(po.text, /Packing list: 50 pcs\/ctn — item packaging: 48 pcs\/ctn/); assert.match(po.text, /✓ In Shenzhen Kean(?:'|&#39;)s products/); assert.doesNotMatch(po.text, /Add \d+ products? to/);
   // lines imported before this existed: button adds them
   await db.insert('plan_orders', { supplier_id: k.id, po: 'PO900018', product: 'Flower rattle & teether', sku: 'FRT 001', qty: 5040 });
   const po2 = await req(base, 'GET', `/admin/orders/view?supplier=${k.id}&po=PO900018`, { cookie });
@@ -2756,7 +2756,7 @@ test('PO / packing list upload: AI adds product lines, packing → product, volu
   fd.append('file', new Blob([Buffer.from('%PDF-1.4 x')], { type: 'application/pdf' }), 'PO900030.pdf');
   await fetch(`${base}/admin/logistics/planning/files`, { method: 'POST', body: fd, headers: { cookie }, redirect: 'manual' });
   const next = db.tables.plan_orders.find((o) => o.po === '900030');
-  assert.equal(next.cartons, 20); assert.equal(next.cbm, 1.3);
+  assert.equal(next.cartons, 20); assert.equal(next.cbm, 1.25);                                  // 960 / 48 × 0.0624 m³ (the item's packaging)
   // 4. editing the quantity recalculates the volume
   const ef = new FormData(); for (const [kk, v] of Object.entries({ product: 'Silicone Suction Plate', qty: '1920', cbm: '1.3', units_per_carton: '48', carton_size: '52 x 40 x 30', carton_gw_kg: '11.5', back: '/admin/logistics/planning' })) ef.append(kk, v);
   await fetch(`${base}/admin/logistics/planning/${next.id}/edit`, { method: 'POST', body: ef, headers: { cookie }, redirect: 'manual' });
@@ -4548,7 +4548,7 @@ test('PO page: totals row with qty, amount, CBM, cartons and weight', async (t) 
   assert.match(foot, /1 line without packing/);
   assert.match(page, /<th class="r">Cartons<\/th><th class="r">CBM<\/th><th class="r">Gross kg<\/th><th>Container<\/th>/);
   assert.match(page, /pieces · <b class="or-kp">69 cartons<\/b>/);
-  assert.match(page, /<span class="or-est" title="Calculated: qty ÷ pcs per carton">25<\/span>/); assert.doesNotMatch(page, / calc\.</);
+  assert.match(page, /<span class="or-est" title="Calculated from the item(?:'|&#39;)s packaging: 5,000 ÷ 200 pcs\/ctn">25<\/span>/); assert.doesNotMatch(page, / calc\.</);
   assert.match(page, /class="or-add"[^>]*title="Add pcs per carton">add<\/button>/);
 });
 
@@ -7216,7 +7216,7 @@ test('accountant: Duties (7501 PDF, items, pay with proof) and Freight (shipping
   const c = await db.insert('plan_containers', { port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'MSKU7730012', fwd: { booking_no: 'NB0028', atd: '2026-11-12' } });
   await db.insert('plan_orders', { supplier_id: s.id, po: '600020', sku: 'GSPP 001', product: 'Silicone plate', cartons: 120, qty: 3000, container_id: c.id });
   await db.docs.upload('customs/a.pdf', Buffer.from('%PDF-1.4'), 'application/pdf');
-  const e = await db.insert('customs_entries', { status: 'saved', entry_no: '9T2-0091044-2', entry_date: '2026-11-27', container_id: c.id, duty: 760.1, fees: 83.5, total: 843.6,
+  const e = await db.insert('customs_entries', { status: 'saved', entry_no: '9T2-0091044-2', entry_date: '2026-11-27', duty_due: require('../src/planning').addDays(require('../src/planning').today(), 10), /* due later: "Part paid", not overdue */ container_id: c.id, duty: 760.1, fees: 83.5, total: 843.6,
     files: [{ name: 'notice.xlsx', path: 'x', type: 'application/vnd.ms-excel' }, { name: '7501.pdf', path: 'customs/a.pdf', type: 'application/pdf' }], lines: [{ hts: '3924.10.4000', products: [{ po: '600020', code: 'GSPP 001', name: 'Silicone plate', qty: 3000, duty: 760.1, fees: 83.5 }] }] });
   await db.insert('customs_entries', { status: 'pending', entry_no: 'DRAFT', total: 5 });
   let pg = (await req(base, 'GET', '/admin/finance/duties', { cookie: anna })).text;
@@ -7779,4 +7779,30 @@ test('receiving: loose cartons can have a photo too (optional), shown like a pal
   assert.equal(await add(12, true), 303); assert.equal(await add(3, false), 303, 'photo stays optional');
   const ps = db.tables.wh_receipts[0].lines[0].pallets; assert.equal(ps[0].loose, true); assert.ok(ps[0].photo?.path); assert.equal(ps[1].photo, null);
   assert.match((await req(base, 'GET', `/admin/wh/${c.id}/item/${line.id}?lang=es`, { cookie: owner })).text, /Foto de las cajas sueltas|Photo of the loose cartons/);
+});
+
+test('shipping data from the item packaging: PO totals repeated on every line are recalculated per line, with a warning', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const s = await db.insert('suppliers', { name: 'Coooko' });
+  await db.insert('products', { supplier_id: s.id, product_name: 'Flower rattle & teether set of 2', supplier_sku: 'FRTS 001', units_per_carton: 30, carton_l_cm: 50, carton_w_cm: 40, carton_h_cm: 30, carton_gw_kg: 8 });
+  await db.insert('products', { supplier_id: s.id, product_name: 'Flower rattle & teether', supplier_sku: 'FRT 001', units_per_carton: 60 });
+  // the packing list's PO totals (518 ctns · 12.37 m³ · 2,020 kg) written on both lines; already shipped
+  const a = await db.insert('plan_orders', { supplier_id: s.id, po: '600023', sku: 'FRTS 001', product: 'Flower rattle & teether set of 2', qty: 7020, cartons: 518, cbm: 12.37, gross_kg: 2020, units_per_carton: 30, shipped: true });
+  const b = await db.insert('plan_orders', { supplier_id: s.id, po: '600023', sku: 'FRT 001', product: 'Flower rattle & teether', qty: 5040, cartons: 518, cbm: 12.37, gross_kg: 2020, units_per_carton: 50, shipped: true });
+  const pg = (await req(base, 'GET', `/admin/orders/view?supplier=${s.id}&po=600023`, { cookie })).text;
+  const A = await db.get('plan_orders', a.id); const B = await db.get('plan_orders', b.id);
+  assert.equal(A.cartons, 234); assert.equal(A.cbm, 14.04); assert.equal(A.gross_kg, 1872);                       // 7,020 ÷ 30; × 0.06 m³; × 8 kg
+  assert.equal(B.cartons, 84); assert.equal(B.units_per_carton, 60); assert.equal(B.cbm, 2.01); assert.equal(B.gross_kg, 327.6);   // 5,040 ÷ 60; no carton size → the document's m³ / kg per carton
+  assert.deepEqual(A.pack_check.doc, { cartons: 518, cbm: 12.37, gross_kg: 2020, units_per_carton: 30 });
+  assert.match(A.pack_check.warn.join(' | '), /Packing list: 518 ctns — by item packaging 234 \(7,020 ÷ 30\)/);
+  assert.match(B.pack_check.warn.join(' | '), /Packing list: 50 pcs\/ctn — item packaging: 60 pcs\/ctn/); assert.match(B.pack_check.warn.join(' | '), /518 ctns — by item packaging 84/);
+  assert.match(pg, /The packing list doesn(?:'|&#39;)t match the item packaging on 2 lines/); assert.match(pg, /⚠ Packing list: 518 ctns — by item packaging 234/);
+  // opening it again changes nothing and keeps the warning
+  await req(base, 'GET', `/admin/orders/view?supplier=${s.id}&po=600023`, { cookie });
+  const A2 = await db.get('plan_orders', a.id); assert.equal(A2.cartons, 234); assert.equal(A2.pack_check.doc.cartons, 518);
+  // the item's packaging changes on the product → the line follows, the packing list now matches pcs/carton
+  await new Promise((r) => setTimeout(r, 5)); await db.update('products', { supplier_sku: 'FRT 001' }, { units_per_carton: 50, updated_at: new Date().toISOString() });
+  await req(base, 'GET', `/admin/orders/view?supplier=${s.id}&po=600023`, { cookie });   // the product changed → its lines are checked again
+  const B2 = await db.get('plan_orders', b.id); assert.equal(B2.cartons, 101); assert.doesNotMatch(B2.pack_check.warn.join(' | '), /pcs\/ctn/);
 });

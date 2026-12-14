@@ -366,9 +366,9 @@ async function save(db, supplierId, lines, { batch, sourceName, checkLines = nul
   }
   const pos = [...new Set(lines.map((o) => normPo(o.po)))];
   await mergePlaceholders(db, supplierId, pos);
-  const vol = await fillVolumes(db, supplierId);
   const created = await addToCatalog(db, supplierId, lines.filter((o) => o.product && d.find((x) => x === o || (x.po === o.po && x.product === o.product))?.keepName !== true));
   const catalog = await packingToCatalog(db, supplierId, lines);
+  const vol = await fillVolumes(db, supplierId);   // after the catalog has the item's packaging
   const checks = await saveChecks(db, supplierId, checkLines || lines).catch(() => []);
   return { added, updated, same: d.filter((x) => x.change === 'same').length, volumes: vol, catalog, products: created.added, productNames: created.names, checks };
 }
@@ -450,14 +450,82 @@ function findPackingRaw(o, history, prods) {
 }
 
 /**
- * For every open line of a supplier: take the standard packing (own / earlier PO / catalog) and, when the volume
- * was not given by the supplier, calculate cartons, m³ and gross kg from the order quantity. Returns lines updated.
+ * The item's packaging — pieces per carton is fixed per item: the catalog product first, else the same item on an
+ * earlier PO, else what this line's own document said. Each field from the first place that has it.
+ */
+function standardPack(o, history, prods) {
+  const cands = prods.filter((x) => sameItem(o, x)); const loose = cands.length ? [] : prods.filter((x) => looseItem(o, x));
+  const p = cands[0] || (loose.length === 1 ? loose[0] : null);
+  const txt = p ? packingFromText(p.description, p.factory_notes, p.packaging_type) || {} : {};
+  const cat = p ? { ...txt, ...Object.fromEntries(Object.entries(packOf(p)).filter(([, v]) => v != null)) } : {};
+  const fromText = p ? Object.fromEntries(Object.entries(txt).filter(([k, v]) => PACK.includes(k) && v != null && num(p[k]) == null)) : {};
+  const h = history.filter((x) => x.id !== o.id && num(x.units_per_carton) && sameItem(o, x)).sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')))[0];
+  const hist = h ? packOf(h) : {};
+  const own = o.pack_check?.doc?.units_per_carton != null ? { ...packOf(o), units_per_carton: o.pack_check.doc.units_per_carton } : packOf(o);
+  const pack = {}; let src = null;
+  for (const k of PACK) { pack[k] = num(cat[k]) ?? num(hist[k]) ?? num(own[k]) ?? null; if (k === 'units_per_carton') src = num(cat[k]) ? 'item' : num(hist[k]) ? 'earlier PO' : num(own[k]) ? 'this document' : null; }
+  return { pack, src, product: p, fromText: Object.keys(fromText).length ? fromText : null };
+}
+
+let PACK_COL = true;   // supabase/plan-pack-check.sql not run yet → numbers are still fixed, only the warnings are not kept
+/**
+ * Shipping data from the item's packaging: cartons = qty ÷ pcs per carton (rounded up), m³ = cartons × carton size,
+ * kg = cartons × kg per carton. What the packing list / PO printed is kept in pack_check.doc and compared: a different
+ * pcs per carton or carton count is a warning (e.g. a PO total printed once and repeated on every line).
+ */
+const stable = (v) => (v && typeof v === 'object' ? (Array.isArray(v) ? `[${v.map(stable).join(',')}]` : `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${k}:${stable(v[k])}`).join(',')}}`) : JSON.stringify(v ?? null));
+function packFix(o, std) {
+  const per = num(std.pack.units_per_carton); const qty = num(o.qty); if (!per || !qty) return null;
+  // what a document wrote on the line (not what we calculated): kept to compare with the item's packaging
+  const pc = o.pack_check || {}; const d0 = { ...(pc.doc || {}) };
+  if (!o.cbm_estimated && (num(o.cartons) || num(o.cbm) || num(o.gross_kg))) Object.assign(d0, { cartons: num(o.cartons), cbm: num(o.cbm), gross_kg: num(o.gross_kg) });
+  else if (pc.ctns != null && num(o.cartons) && num(o.cartons) !== pc.ctns) d0.cartons = num(o.cartons);
+  const lu = num(o.units_per_carton); if (lu && (pc.per == null ? !Object.keys(d0).length || d0.units_per_carton == null : lu !== pc.per)) d0.units_per_carton = lu;
+  const doc = Object.values(d0).some((v) => v != null) ? d0 : null;
+  const ctns = Math.ceil(qty / per);
+  const l = num(std.pack.carton_l_cm), w = num(std.pack.carton_w_cm), h = num(std.pack.carton_h_cm), gw = num(std.pack.carton_gw_kg);
+  const scale = (v) => (v && num(doc?.cartons) ? v * ctns / doc.cartons : null);
+  const cbm = l && w && h ? Math.round((l * w * h) / 1e6 * ctns * 100) / 100 : (scale(doc?.cbm) != null ? Math.round(scale(doc.cbm) * 100) / 100 : num(o.cbm));
+  const kg = gw ? Math.round(gw * ctns * 10) / 10 : (scale(doc?.gross_kg) != null ? Math.round(scale(doc.gross_kg) * 10) / 10 : num(o.gross_kg));
+  const f = (v) => Number(v).toLocaleString('en-US');
+  const warn = [];
+  if (doc?.units_per_carton && doc.units_per_carton !== per) warn.push(`Packing list: ${f(doc.units_per_carton)} pcs/ctn — item packaging: ${f(per)} pcs/ctn`);
+  if (doc?.cartons && doc.cartons !== ctns) warn.push(`Packing list: ${f(doc.cartons)} ctns — by item packaging ${f(ctns)} (${f(qty)} ÷ ${f(per)})`);
+  if (doc?.cbm && cbm && l && Math.abs(doc.cbm - cbm) > Math.max(0.2, cbm * 0.1)) warn.push(`Packing list: ${doc.cbm} m³ — by carton size ${cbm} m³`);
+  const calcCbm = !!(l && w && h) || scale(doc?.cbm) != null;   // m³ from carton size, or scaled from the document's m³ by the cartons
+  const patch = { cartons: ctns, cbm_estimated: calcCbm ? true : !!o.cbm_estimated, units_per_carton: per };
+  if (cbm != null) patch.cbm = cbm; if (kg != null) patch.gross_kg = kg;
+  for (const k of PACK) if (k !== 'units_per_carton' && std.pack[k] != null && num(o[k]) !== std.pack[k]) patch[k] = std.pack[k];
+  const check = { per, ctns, src: std.src, doc, warn };
+  const same = Object.entries(patch).every(([k, v]) => (k === 'cbm_estimated' ? !!o[k] === v : num(o[k]) === v)) && stable({ ...(o.pack_check || {}), at: null }) === stable({ ...check, at: null });
+  return same ? null : { ...patch, pack_check: { ...check, at: new Date().toISOString() } };
+}
+
+/**
+ * For every line of a supplier: shipping data from the item's packaging (packFix) when pcs per carton is known;
+ * otherwise, for open lines, the earlier fallback (carton size × the cartons given). Returns lines updated.
  */
 async function fillVolumes(db, supplierId) {
   const all = await db.list('plan_orders', { filters: { supplier_id: supplierId } }).catch(() => []);
   const prods = await db.list('products', { filters: { supplier_id: supplierId } }).catch(() => []);
   let n = 0;
   for (const o of all) {
+    if (o.product && num(o.qty)) {
+      const sp = standardPack(o, all, prods);
+      if (sp.fromText && sp.product && !sp.product._packSaved) {   // carton data only written in the product's description → its carton fields too
+        await db.update('products', { id: sp.product.id }, { ...sp.fromText, updated_at: new Date().toISOString() }).catch(() => null); Object.assign(sp.product, sp.fromText); sp.product._packSaved = true;
+      }
+      const fx = packFix(o, sp);
+      if (fx) {
+        const { pack_check: pc, ...rest } = fx;
+        try { await db.update('plan_orders', { id: o.id }, { ...rest, ...(PACK_COL ? { pack_check: pc } : {}), updated_at: new Date().toISOString() }); }
+        catch (e) { if (!/pack_check/.test(e.message)) throw e; PACK_COL = false; await db.update('plan_orders', { id: o.id }, { ...rest, updated_at: new Date().toISOString() }); }
+        Object.assign(o, rest, PACK_COL ? { pack_check: pc } : {}); n++; continue;
+      }
+      if (num(sp.pack.units_per_carton)) continue;
+      // no pcs per carton anywhere yet: remember it was looked at (checked again when the item gets its packaging)
+      if (PACK_COL && o.pack_check == null) await db.update('plan_orders', { id: o.id }, { pack_check: { per: null } }).catch((e) => { if (/pack_check/.test(e.message)) PACK_COL = false; });
+    }
     if (o.shipped || !o.product) continue;
     const given = num(o.cbm) && !o.cbm_estimated;
     const f = findPacking(o, all, prods); if (!f) continue;
@@ -607,10 +675,11 @@ async function addToCatalog(db, supplierId, lines, { source = 'po' } = {}) {
 
 /**
  * Packing read from a document goes to the catalog product: single-carton size, pcs per carton, gross and net weight.
- * From a packing list (o.fromPackingList) it replaces what the product had, with a note of the old values;
- * from other documents it only fills a product that has no packing yet.
+ * It only fills what the product doesn't have yet: the item's packaging is fixed — a packing list that says something
+ * else is a warning on the line (pack_check). Changed only on the product page, or when the office accepts the
+ * shipping documents with "update the products" ({ replace: true }), with a note of the old values.
  */
-async function packingToCatalog(db, supplierId, lines) {
+async function packingToCatalog(db, supplierId, lines, { replace = false } = {}) {
   const prods = await db.list('products', { filters: { supplier_id: supplierId } }).catch(() => []);
   let n = 0; const done = new Set();
   for (const o of lines.filter((x) => hasPack(x) || (x.fromPackingList && (num(x.units_per_carton) || num(x.carton_gw_kg))))) {
@@ -620,7 +689,7 @@ async function packingToCatalog(db, supplierId, lines) {
     const patch = {};
     for (const [k, v] of Object.entries(incoming)) {
       if (v == null) continue;
-      if (num(p[k]) == null || (o.fromPackingList && num(p[k]) !== v)) patch[k] = v;
+      if (num(p[k]) == null || (replace && o.fromPackingList && num(p[k]) !== v)) patch[k] = v;   // replace: the office chose "update the products"
     }
     if (!Object.keys(patch).length) continue;
     const old = Object.keys(patch).filter((k) => num(p[k]) != null);
@@ -695,4 +764,10 @@ async function storeFiles(db, supplierId, files, { pos = [], kind = null, batch 
   return { saved, errors, skipped };
 }
 
-module.exports = { combineRepeats, docChecks, saveChecks, poCheck, compareToCheck, amountOf, cleanPo, splitTerms, DOC_KINDS, KIND_LABEL, kindLabel, kindOptions, storeFiles, guessKind, BOXES, LCL_MAX, suggest, today, isoDay, weekStart, isoWeek, weekLabel, short, addDays, state, STATE, readOrders, diff, save, estimateCbm, normPo, TOOL, FIELDS, PACK, PRICE, packingFromText, namesFromCatalog, fillVolumes, duplicateGroups, mergeDuplicates, addToCatalog, catalogMatch, cleanName, volumeFrom, mergePlaceholders, packingToCatalog };
+/** Lines that still need their shipping data checked against the item's packaging (once per line, then on changes). */
+const needsPack = (o) => !!(o.product && num(o.qty)) && ((PACK_COL && o.pack_check == null)
+  || !!(num(o.units_per_carton) && num(o.cartons) && Math.ceil(num(o.qty) / num(o.units_per_carton)) !== num(o.cartons)));
+/** Suppliers whose products changed after their lines were last checked (e.g. pcs per carton edited on the product page). */
+const packStale = (lines, prods) => { const last = {}; for (const p of prods || []) if (p.supplier_id && p.updated_at && (!last[p.supplier_id] || p.updated_at > last[p.supplier_id])) last[p.supplier_id] = p.updated_at;
+  return [...new Set(lines.filter((o) => o.product && o.pack_check?.at && last[o.supplier_id] && last[o.supplier_id] > o.pack_check.at).map((o) => o.supplier_id))]; };
+module.exports = { packStale, needsPack, standardPack, packFix, combineRepeats, docChecks, saveChecks, poCheck, compareToCheck, amountOf, cleanPo, splitTerms, DOC_KINDS, KIND_LABEL, kindLabel, kindOptions, storeFiles, guessKind, BOXES, LCL_MAX, suggest, today, isoDay, weekStart, isoWeek, weekLabel, short, addDays, state, STATE, readOrders, diff, save, estimateCbm, normPo, TOOL, FIELDS, PACK, PRICE, packingFromText, namesFromCatalog, fillVolumes, duplicateGroups, mergeDuplicates, addToCatalog, catalogMatch, cleanName, volumeFrom, mergePlaceholders, packingToCatalog };

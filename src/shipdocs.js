@@ -512,7 +512,7 @@ async function accept(db, sc, { values = {}, updateProducts = false, by = null }
     await db.update('plan_orders', { id: plan.id }, patch).catch(() => null);
     forCatalog.push({ po: plan.po, product: plan.product, sku: null, ...patch, fromPackingList: true });
   }
-  if (updateProducts && forCatalog.length) await PL.packingToCatalog(db, sc.supplier_id, forCatalog).catch(() => 0);
+  if (updateProducts && forCatalog.length) await PL.packingToCatalog(db, sc.supplier_id, forCatalog, { replace: true }).catch(() => 0);
   if (sc.container_id && (facts.container_no || facts.seal_no)) await db.update('plan_containers', { id: sc.container_id }, { container_no: facts.container_no || null, seal_no: facts.seal_no || null, updated_at: now }).catch(() => null);
   const tot = (side, k) => { const xs = pairs.map((x) => x[side]?.[k]).filter((v) => v != null); return xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) * 1000) / 1000 : null; };
   const actual = { cartons: tot('act', 'cartons') ?? facts.cartons ?? null, gross_kg: tot('act', 'gross_kg') ?? facts.gross_kg ?? null, cbm: tot('act', 'cbm') ?? facts.cbm ?? null, planned_cbm: tot('plan', 'cbm'), planned_cartons: tot('plan', 'cartons'), docs_days: sc.sent_at ? daysBetween(String(sc.sent_at).slice(0, 10), now.slice(0, 10)) : null };
