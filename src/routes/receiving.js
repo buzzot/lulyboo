@@ -25,6 +25,7 @@ const WH = require('../warehouse');
 const RV = require('../receiving');
 const ST = require('../staff');
 const L = require('../whlang');
+const IV = require('../investigate');
 
 const B = '/admin/wh';
 const sh = (d) => (d ? PL.short(String(d).slice(0, 10)) : '—');
@@ -100,9 +101,15 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const wkEnd = PL.addDays(today, 6); const inWk = sched.filter((x) => x.d.date <= wkEnd);
     const kpi = (n, l, sub, cls = '') => html`<div class="wr-k ${cls}"><b>${n}</b><span>${l}</span>${sub ? html`<em>${sub}</em>` : ''}</div>`;
     const tdy = sched.filter((x) => x.d.date === today); const tmr = sched.filter((x) => x.d.date === PL.addDays(today, 1));
+    const look = IV.openTeam(rcs); const lookImg = await db.storage.signedUrls(look.map((y) => y.r.img).filter(Boolean)).catch(() => ({}));
     wpage(req, res, { title: 'Receiving', wide: true, body: html`
       <div class="wr-head"><h1>${T('Receiving')}</h1><span class="sub">${T.wk(today)} ${T.day(today)}</span></div>
       ${tabs(T, 'now')}
+      ${look.length ? html`<h2 class="wr-sec">🔍 ${T('Look for missing cartons')}</h2><div class="iv-looks">${look.map(({ rc, l, r, i }) => html`<form method="post" action="${`${B}/inv/${rc.id}/${l.id}/${i}`}" class="iv-look" data-busy>
+        ${r.img && lookImg[r.img] ? html`<img src="${lookImg[r.img]}" alt="">` : html`<span class="iv-noimg" aria-hidden="true">📦</span>`}
+        <div><b>${T('Look for {n} cartons', { n: r.missing })} · ${r.sku}</b><span class="sub">${r.cont}${r.delivered ? ` · ${T('delivered')} ${T.day(r.delivered)}` : ''}</span><p>${r.text}</p>
+          <input name="note" maxlength="300" autocomplete="off" placeholder="${T('Note (optional) — e.g. on pallet #4')}">
+          <div class="iv-ans"><button class="btn" name="ans" value="found">✓ ${T('Found them')}</button><button class="btn ghost" name="ans" value="notfound">${T('Not found')}</button></div></div></form>`)}</div>` : ''}
       <div class="wr-kpis">${kpi(busy.length, T('Unloading now'), busy.length ? T('{n} ctns counted', { n: fmtN(busy.reduce((a, x) => a + RV.summary(rcOf(x)).got, 0)) }) : '', busy.length ? 'amb' : '')}${kpi(tdy.length, T('Today'), tdy.map((x) => x.d.time).filter(Boolean).join(' · ') || (tdy.length ? '' : T('no delivery')), tdy.length ? 'red' : '')}${kpi(tmr.length, T('Tomorrow'), tmr.map((x) => x.d.time).filter(Boolean).join(' · '))}${kpi(inWk.length, T('Next 7 days'), T('{n} cartons', { n: fmtN(inWk.reduce((a, x) => a + x.r.cartons, 0)) }))}</div>
       ${busy.length ? html`<h2 class="wr-sec">${T('Unloading now')}</h2><div class="wr-cards">${busy.map(card)}</div>` : ''}
       <h2 class="wr-sec">${T('Deliveries')}</h2>
@@ -406,6 +413,38 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const sign = (n) => `${n > 0 ? '+' : ''}${fmtN(n)}`;
     const es = expSeal(r.c);
     const kpi = (big, label, sub, cls = '') => html`<div class="rv-kp ${cls}"><b>${big}</b><span>${label}</span>${sub ? html`<em>${sub}</em>` : ''}</div>`;
+    // 🔍 Investigate: missing cartons → ask the supplier / the warehouse manager + lead / the warehouse team
+    const ivs = {};
+    if (!live && !L.allowed(req)) {
+      const shortL = s.lines.filter((l) => l.expected > l.got);
+      if (shortL.length) {
+        const pre = { docs: await require('../podocs').check(db, r.c).catch(() => ({ pos: [] })), products: await db.list('products').catch(() => []), staff: await db.list('staff_users').catch(() => []) };
+        for (const l of shortL) { const k = await IV.context(db, rc, x, l.id, pre).catch(() => null); if (k) ivs[l.id] = { k, d: IV.drafts(k, req.staff?.name || 'Marsel') }; }
+      }
+    }
+    const ivDlg = (l) => { const v = ivs[l.id]; if (!v) return ''; const { k, d } = v; const id = `iv-${l.id}`; const act = `${A}/${rc.id}/inv/${l.id}`;
+      const opts = [...(wm ? [] : [['sup', 'Supplier', 'email']]), ['mgr', 'WH manager + lead', 'email'], ['team', 'Warehouse team', 'message']];
+      const att = (a) => html`<div class="iv-att">${a}</div>`;
+      return html`<dialog id="${id}" class="rp-modal iv-dlg" aria-labelledby="${`${id}-t`}"><div class="iv-in">
+        <div class="rp-top"><h2 id="${`${id}-t`}">Investigate · ${l.sku || l.name} · ${k.missing} carton${k.missing === 1 ? '' : 's'} missing</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
+        <div class="iv-seg" role="radiogroup" aria-label="Who to ask">${opts.map(([v, t, s2], i) => html`<label><input type="radio" name="${`${id}-who`}" value="${v}" ${i ? '' : raw('checked')}><span>${t}<small>${s2}</small></span></label>`)}</div>
+        ${wm ? '' : html`<form method="post" action="${act}" class="iv-p iv-sup" data-busy><input type="hidden" name="to" value="sup">
+          <label>To <input name="mail_to" value="${d.sup.to}" required placeholder="supplier@…"></label><label>CC <input name="cc" value="${d.sup.cc}"></label>
+          <label>Subject <input name="subject" value="${d.sup.subject}" required></label><label>Message <textarea name="body" rows="10" data-grow required>${d.sup.body}</textarea></label>
+          ${att(k.pl.length ? k.pl.slice(0, 2).map((f) => html`<span>📎 Packing list · ${f.name}</span>`) : html`<span class="iv-none">No packing list on file for PO ${k.po}</span>`)}
+          <div class="rp-acts"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn">Send email</button></div></form>`}
+        <form method="post" action="${act}" class="iv-p iv-mgr" data-busy><input type="hidden" name="to" value="mgr">
+          <label>To <input name="mail_to" value="${d.mgr.to}" required placeholder="No warehouse manager or lead with an email"></label><label>CC <input name="cc" value="${d.mgr.cc}"></label>
+          <label>Subject <input name="subject" value="${d.mgr.subject}" required></label><label>Message <textarea name="body" rows="9" data-grow required>${d.mgr.body}</textarea></label>
+          ${att(k.img ? html`<span><img src="${imgs[k.img.thumb] || ''}" alt=""> Item photo · ${l.sku || l.name}</span>` : html`<span class="iv-none">No item photo on file</span>`)}
+          <div class="rp-acts"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn">Send email</button></div></form>
+        <form method="post" action="${act}" class="iv-p iv-team" data-busy><input type="hidden" name="to" value="team">
+          <label>To <span class="iv-to">Warehouse team${k.team.length ? ` — ${k.team.map((u) => u.name || u.username).join(', ')}` : ''}</span></label>
+          <label>Message <textarea name="body" rows="4" data-grow required>${d.team.body}</textarea></label>
+          <span class="sub">The team sees it in the Receiving app with the item photo — the first who answers (Found them / Not found) closes it.</span>
+          <div class="rp-acts"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn">Send message</button></div></form>
+      </div></dialog>`; };
+    const imgs = await db.storage.signedUrls(Object.values(ivs).map((v) => v.k.img?.thumb).filter(Boolean)).catch(() => ({}));
     res.html(page({ title: `Receiving · ${rc.title || ''}`, req, nav: adminNav('warehouse'), flash: takeFlash(req, res), wide: true, body: html`
       <p class="crumbs"><a href="/admin/warehouse">Warehouse</a> · <a href="${wm ? `/admin/whm/${r.c.id}` : `/admin/orders/shipments/${r.c.id}`}">${r.title}</a></p>
       <div class="rv-head"><div><div class="rv-ttl"><h1>${r.c.container_no || r.title}</h1><span class="rv-st ${st[1]}">${st[0]}</span></div>
@@ -428,7 +467,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
               <div class="rv-it-bar"><span class="wr-prog ${state === 'ok' ? 'ok' : state === 'over' || state === 'short' ? 'over' : ''}"><span style="${`width:${lp}%`}"></span></span><span class="sub">${fmtN(l.got)} / ${fmtN(l.expected)}</span></div>
               <div class="rv-it-d">${state === 'ok' ? html`<span class="rv-pill ok">✓ match</span>` : state === 'todo' ? html`<span class="rv-pill">not started</span>` : live && l.diff < 0 ? html`<span class="rv-pill">${fmtN(-l.diff)} to go</span>` : html`<span class="rv-pill ${l.diff > 0 ? 'warn' : 'bad'}">${sign(l.diff)}</span>`}</div></div>
               ${(l.pallets || []).length ? html`<div class="rv-pals">${(l.pallets || []).map((p) => html`<span class="rv-pal ${p.loose ? 'loose' : ''}" title="${`${tm(p.at)}${p.by ? ` · ${p.by}` : ''}`}"><i>${p.loose ? 'L' : `#${p.n}`}</i>${p.ctns}${p.photo ? html`<a href="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" data-preview="${`${B}/photo/${rc.id}?path=${encodeURIComponent(p.photo.path)}`}" data-type="image" data-gallery="${`pal-${l.id}`}"${palCap(p, EN, l)} aria-label="${`Photo of ${p.loose ? 'loose cartons' : `pallet ${p.n}`}`}">📷</a>` : ''}</span>`)}</div>` : ''}
-              ${l.note || (l.photos || []).length ? html`<div class="rv-why">${l.note ? html`<p>${l.note}</p>` : ''}${(l.photos || []).length ? html`<div class="rv-phs">${ph(l.photos)}</div>` : ''}</div>` : ''}</div>`; })}
+              ${l.note || (l.photos || []).length || (l.inv || []).length || ivs[l.id] ? html`<div class="rv-why">${l.note || ivs[l.id] ? html`<div class="iv-row"><p>${l.note || ''}</p>${ivs[l.id] ? html`<button type="button" class="iv-btn" data-open-dialog="${`iv-${l.id}`}">🔍 Investigate</button>` : ''}</div>` : ''}${(l.photos || []).length ? html`<div class="rv-phs">${ph(l.photos)}</div>` : ''}${(l.inv || []).length ? html`<div class="iv-tags">${l.inv.slice(-3).map((g) => html`<span class="${`iv-tag ${g.status}`}" title="${g.mail ? (wm && g.to === 'sup' ? '' : `${g.mail.to} · ${g.mail.subject}`) : g.text || ''}">${IV.tag(g)}</span>`)}</div>` : ''}</div>` : ''}${ivDlg(l)}</div>`; })}
           ${rc.report?.note ? html`<p class="rv-note"><b>Note from the warehouse:</b> ${rc.report.note}</p>` : ''}
         </section>
         ${history(rc)}
@@ -462,6 +501,25 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const rc = await db.get('wh_receipts', req.params.rid).catch(() => null); if (!rc) throw new HttpError(404, 'Receiving not found');
     try { await RV.reset(db, rc); } catch (e) { flash(res, 'warn', e.message); return res.redirect(`${A}/${rc.id}`); }
     flash(res, 'ok', `Unloading of ${rc.title || 'the container'} reset — the warehouse can start again`); res.redirect('/admin/warehouse');
+  }));
+  router.post(`${A}/:rid/inv/:lid`, G(async (req, res) => {
+    if (L.allowed(req)) throw new HttpError(403, 'The office or the warehouse manager sends these');
+    const rc = await db.get('wh_receipts', req.params.rid).catch(() => null); if (!rc) throw new HttpError(404, 'Receiving not found');
+    const { fields: f } = await parseForm(req);
+    if (f.to === 'sup' && ST.isWhMgr(req.staff?.role)) throw new HttpError(403, 'The office emails the supplier');
+    const x = await rowOf(rc.container_id).catch(() => null);
+    try { const k = await IV.context(db, rc, x, req.params.lid);
+      await IV.send(db, config, rc, k, { to: f.to, mailTo: f.mail_to, cc: f.cc, subject: f.subject, body: f.body, by: by(req) });
+      flash(res, 'ok', f.to === 'team' ? 'Sent to the warehouse team — they see it in the Receiving app' : `Email sent to the ${f.to === 'sup' ? 'supplier' : 'warehouse manager + lead'}`); }
+    catch (e) { flash(res, 'warn', e.message); }
+    res.redirect(`${A}/${rc.id}`);
+  }));
+  router.post(`${B}/inv/:rid/:lid/:i`, G(async (req, res) => {
+    const T = Tq(req); const rc = await db.get('wh_receipts', req.params.rid).catch(() => null); if (!rc) throw new HttpError(404, 'Receiving not found');
+    const { fields: f } = await parseForm(req);
+    try { await IV.answer(db, rc, req.params.lid, Number(req.params.i), { ans: f.ans, note: f.note, by: by(req) }); flash(res, 'ok', f.ans === 'found' ? T('Thanks — the office is told the cartons were found') : T('Thanks — the office is told')); }
+    catch (e) { flash(res, 'warn', T.err ? T.err(e.message) : e.message); }
+    res.redirect(B);
   }));
   router.post(`${A}/:rid/reopen`, G(async (req, res) => {
     const rc = await db.get('wh_receipts', req.params.rid); await RV.reopen(db, rc, by(req)); flash(res, 'ok', 'Sent back — the warehouse can recount'); res.redirect(`${A}/${rc.id}`);

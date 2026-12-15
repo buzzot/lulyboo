@@ -6125,6 +6125,57 @@ test('warehouse receiving: warehouse role only sees Receiving; arrival photos �
     assert.match((await req(base, 'GET', '/admin/wh', { cookie: jess })).text, /href="\/admin\/wh\/history"/); }
 });
 
+test('receiving: 🔍 Investigate missing cartons — email the supplier (packing list) or the warehouse manager + lead (item photo), or ask the warehouse team (Found them / Not found)', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db);
+  const sent = []; const realFetch = global.fetch; process.env.RESEND_API_KEY = 'rk';
+  global.fetch = async (url, opts = {}) => { if (String(url).includes('api.resend.com')) { sent.push(JSON.parse(opts.body)); return new Response('{"id":"x"}', { status: 200 }); } return realFetch(url, opts); };
+  t.after(() => { server.close(); global.fetch = realFetch; delete process.env.RESEND_API_KEY; });
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const user = async (u, role, email) => { await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: u, username: u, email, role, password: 'temp-pass-1234' } });
+    const l = ck(await req(base, 'POST', '/admin/login', { form: { username: u, password: 'temp-pass-1234' } })); return ck(await req(base, 'POST', '/admin/profile/password', { cookie: l, form: { password: `${u}-pass-56789`, confirm: `${u}-pass-56789` } })); };
+  const wk = await user('carlos', 'warehouse', 'c@x.com'); const mg = await user('diego', 'whmanager', 'diego@lulyboo.com'); await user('ana', 'whlead', 'ana@lulyboo.com');
+  const WH = require('../src/warehouse'); const PL = require('../src/planning'); const T = WH.laNow().day;
+  const s = await db.insert('suppliers', { name: 'Ningbo Babycare', email: 'sales@nb-baby.com' });
+  const c = await db.insert('plan_containers', { name: 'NB0031', port: 'CNNGB', box: '40HQ', status: 'shipped', container_no: 'MSCU7734120', fwd: { eta: PL.addDays(T, -5), ata: PL.addDays(T, -5), arrived: true }, delivery: { date: PL.addDays(T, -1), status: 'confirmed' } });
+  const a = await db.insert('plan_orders', { supplier_id: s.id, po: '600023', sku: 'WTA 001', product: 'Water Teether-Animals', qty: 11700, cartons: 117, container_id: c.id, shipped: true });
+  await db.docs.upload('plan/pl-600023.pdf', Buffer.from('%PDF pl'));
+  await db.insert('plan_files', { supplier_id: s.id, name: 'PL-600023.pdf', path: 'plan/pl-600023.pdf', kind: 'Packing list', pos: ['600023'], containers: [c.id], created_at: new Date().toISOString() });
+  const pr = await db.insert('products', { name: 'Water Teether', supplier_sku: 'WTA-001', supplier_id: s.id });
+  await db.storage.upload('img/wta.jpg', Buffer.from('jpg')); await db.insert('product_images', { product_id: pr.id, path: 'img/wta.jpg', thumb_path: 'img/wta.jpg', sort: 0 });
+  const rc = await db.insert('wh_receipts', { container_id: c.id, title: 'NB0031', status: 'submitted', started_at: new Date().toISOString(), submitted_at: new Date().toISOString(), started_by: 'carlos', arrival: { container: [], papers: [] },
+    lines: [{ id: a.id, po: '600023', sku: 'WTA 001', name: 'Water Teether-Animals', expected: 117, pallets: [{ n: 1, ctns: 40 }, { n: 2, ctns: 40 }, { n: 3, ctns: 33 }], note: '4 cartons missing', photos: [] }], log: [] });
+  // the review page: button + three drafts
+  let pg = (await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text;
+  assert.match(pg, /data-open-dialog="iv-[^"]+">🔍 Investigate/); assert.match(pg, /Investigate · WTA 001 · 4 cartons missing/);
+  assert.match(pg, /name="mail_to" value="sales@nb-baby\.com"/); assert.match(pg, /value="PO 600023 — 4 cartons of WTA 001 missing"/); assert.match(pg, /📎 Packing list · PL-600023\.pdf/);
+  assert.match(pg, /name="mail_to" value="diego@lulyboo\.com, ana@lulyboo\.com"/); assert.match(pg, /value="jess@lulyboo\.com"/); assert.match(pg, /MSCU7734120 — 4 cartons of WTA 001 missing, please check/); assert.match(pg, /Item photo · WTA 001/);
+  assert.match(pg, /Warehouse team — carlos/);
+  const act = `/admin/warehouse/receipts/${rc.id}/inv/${a.id}`;
+  // supplier: email with the packing list, cc marsel@
+  assert.equal((await req(base, 'POST', act, { cookie: owner, form: { to: 'sup', mail_to: 'sales@nb-baby.com', cc: 'marsel@lulyboo.com', subject: 'PO 600023 — 4 cartons of WTA 001 missing', body: 'Hello, PO 600023 — 4 cartons missing.' } })).status, 303);
+  let m = sent.pop(); assert.deepEqual(m.to, ['sales@nb-baby.com']); assert.deepEqual(m.cc, ['marsel@lulyboo.com']); assert.equal(m.attachments[0].filename, 'PL-600023.pdf');
+  // manager + lead: email with the item photo, cc jess@
+  await req(base, 'POST', act, { cookie: owner, form: { to: 'mgr', mail_to: 'diego@lulyboo.com, ana@lulyboo.com', cc: 'jess@lulyboo.com', subject: 'x', body: 'Container MSCU7734120 — PO 600023, 4 missing' } });
+  m = sent.pop(); assert.deepEqual(m.to, ['diego@lulyboo.com', 'ana@lulyboo.com']); assert.deepEqual(m.cc, ['jess@lulyboo.com']); assert.match(m.attachments[0].filename, /WTA_001\.jpg/);
+  // the warehouse manager can't email the supplier, and doesn't get that option
+  assert.equal((await req(base, 'POST', act, { cookie: mg, form: { to: 'sup', mail_to: 'a@b.com', subject: 'x', body: 'x' } })).status, 403);
+  pg = (await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: mg })).text; assert.doesNotMatch(pg, /iv-sup|sales@nb-baby/);
+  // the warehouse team: a card in their Receiving app, no PO / supplier
+  await req(base, 'POST', act, { cookie: owner, form: { to: 'team', body: 'Container MSCU7734120: 4 cartons of WTA 001 are missing — counted 113 of 117.' } });
+  let home = (await req(base, 'GET', '/admin/wh', { cookie: wk })).text;
+  assert.match(home, /Look for 4 cartons · WTA 001/); assert.match(home, /MSCU7734120 · delivered/); assert.match(home, /product-images\/img\/wta\.jpg/); assert.doesNotMatch(home, /600023|Ningbo Babycare/);
+  const inv = (await db.get('wh_receipts', rc.id)).lines[0].inv; assert.equal(inv.length, 3); assert.deepEqual(inv.map((x) => x.to), ['sup', 'mgr', 'team']);
+  assert.equal((await req(base, 'POST', `/admin/wh/inv/${rc.id}/${a.id}/2`, { cookie: wk, form: { ans: 'found', note: 'on pallet #4 of LB-SB-01' } })).status, 303);
+  const r = (await db.get('wh_receipts', rc.id)).lines[0].inv[2]; assert.equal(r.status, 'found'); assert.equal(r.answer_by, 'carlos');
+  assert.doesNotMatch((await req(base, 'GET', '/admin/wh', { cookie: wk })).text, /Look for 4 cartons/, 'the first answer closes it');
+  assert.ok(db.tables.notifications.some((n) => /missing cartons found/.test(n.title)));
+  pg = (await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text;
+  assert.match(pg, /✉ Supplier asked/); assert.match(pg, /✓ Found by carlos .* on pallet #4 of LB-SB-01/);
+  // the warehouse role can't send
+  assert.equal((await req(base, 'POST', act, { cookie: wk, form: { to: 'team', body: 'x' } })).status, 403);
+});
+
 test('warehouse receiving: seal number different from the shipping documents → flagged + notified; report PDF', async () => {
   const db = seedDb(); const RV = require('../src/receiving');
   const c = await db.insert('plan_containers', { name: 'NB0030', box: '40HQ', container_no: 'TIIU8761720', fwd: { seal_no: 'HLK5526695' } });
