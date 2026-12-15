@@ -7838,3 +7838,42 @@ test('shipping: the pallet popup has no weight / height fields for the warehouse
     assert.doesNotMatch(pg, /class="sh-wt"/, role); assert.match(pg, /Photo of the wrapped pallet/, role);
   }
 });
+
+test('shipping: not enough stock — the warehouse reports it, warning + email to the warehouse manager and lead, loading blocked until they decide (ship short / wait / found)', async (t) => {
+  const OB = require('../src/outbound');
+  const db = seedDb(); const { server, base } = await startServer(db);
+  const sent = []; const realFetch = global.fetch; process.env.RESEND_API_KEY = 'rk';
+  global.fetch = async (url, opts = {}) => { if (String(url).includes('api.resend.com')) { sent.push(JSON.parse(opts.body)); return new Response('{"id":"x"}', { status: 200 }); } return realFetch(url, opts); };
+  t.after(() => { server.close(); global.fetch = realFetch; delete process.env.RESEND_API_KEY; });
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  const user = async (u, role, email) => { await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: u, username: u, email, role, password: 'temp-pass-1234' } });
+    const l = ck(await req(base, 'POST', '/admin/login', { form: { username: u, password: 'temp-pass-1234' } })); return ck(await req(base, 'POST', '/admin/profile/password', { cookie: l, form: { password: `${u}-pass-56789`, confirm: `${u}-pass-56789` } })); };
+  const wk = await user('wkr', 'warehouse', 'wkr@lulyboo.com'); const mg = await user('mgr', 'whmanager', 'mgr@lulyboo.com'); await user('lead', 'whlead', 'lead@lulyboo.com');
+  const o = await db.insert('outbound_orders', { customer: 'Burlington', po_no: '385509301', status: 'planned', pickup_date: '2026-12-16', plan_ctns: 26, labels_at: '2026-12-14T10:00:00Z', lines: [{ id: 'l1', sku: 'SGNB 001', qty: 240, upc: 24 }, { id: 'l2', sku: 'BT 001', qty: 160, upc: 10 }], pallets: [], load: {}, log: [] });
+  assert.match((await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text, /Not enough stock\?/);
+  // the warehouse reports: SGNB 6 of 10 cartons
+  const fd = new FormData(); fd.append('h_l1', '6'); fd.append('h_l2', ''); fd.append('reason', 'stock'); fd.append('note', 'only 6 on the shelf');
+  assert.equal((await fetch(`${base}/admin/whs/${o.id}/short`, { method: 'POST', headers: { cookie: wk }, body: fd, redirect: 'manual' })).status, 303);
+  let O = await db.get('outbound_orders', o.id); assert.equal(O.short.status, 'open'); assert.deepEqual(O.short.lines.l1, { sku: 'SGNB 001', need: 10, have: 6 }); assert.ok(!O.short.lines.l2);
+  const em = sent.find((m) => /not enough stock/.test(m.subject)); assert.ok(em, 'email sent');
+  assert.match(String(em.to), /mgr@lulyboo\.com/); assert.match(String(em.to), /lead@lulyboo\.com/); assert.doesNotMatch(String(em.to), /wkr@/); assert.match(String(em.cc), /jess@lulyboo\.com/);
+  assert.match(em.text, /SGNB 001: 6 of 10 cartons \(4 short\)/);
+  assert.ok(db.tables.notifications.some((n) => /not enough stock/.test(n.title)));
+  // warnings everywhere
+  assert.match((await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text, /Waiting for the warehouse manager — do not load the truck/);
+  assert.match((await req(base, 'GET', `/admin/whs`, { cookie: mg })).text, /Not enough stock/);
+  assert.match((await req(base, 'GET', `/admin/outbound`, { cookie: mg })).text, /⚠ Not enough stock/);
+  const op = (await req(base, 'GET', `/admin/outbound/${o.id}`, { cookie: mg })).text; assert.match(op, /id="short"/); assert.match(op, /Ship short/);
+  // loading is blocked; the worker can't decide
+  await assert.rejects(OB.ship(db, O, { truck: [], papers: [], by: 'x' }), /warehouse manager decides first/);
+  assert.equal((await req(base, 'POST', `/admin/outbound/${o.id}/short/decide`, { cookie: wk, form: { action: 'ship' } })).status, 403);
+  // wait → new date; then report again and ship short → order lowered, Ready works
+  assert.equal((await req(base, 'POST', `/admin/outbound/${o.id}/short/decide`, { cookie: mg, form: { action: 'wait', date: '2026-12-22' } })).status, 303);
+  O = await db.get('outbound_orders', o.id); assert.equal(O.short.status, 'wait'); assert.equal(O.pickup_date, '2026-12-22');
+  await OB.reportShort(db, O, { have: { l1: 6 }, by: 'wkr' }); O = await db.get('outbound_orders', o.id);
+  assert.equal((await req(base, 'POST', `/admin/outbound/${o.id}/short/decide`, { cookie: mg, form: { action: 'ship', note: 'buyer agreed' } })).status, 303);
+  O = await db.get('outbound_orders', o.id); assert.equal(O.short.status, 'ship_short'); assert.equal(O.lines[0].qty, 144); assert.equal(OB.summary(O).need, 22); assert.equal(O.plan_ctns, 22);
+  assert.ok(sent.some((m) => /shipping short/.test(m.subject)));
+  assert.match((await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text, /Ships short/);
+});

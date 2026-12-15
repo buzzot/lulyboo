@@ -212,9 +212,75 @@ async function tick(db, o, n, on, by = '') {
   return { ...o, pallets, load, status: 'loading' };
 }
 
+// ── not enough stock: the warehouse reports it, the warehouse manager / lead decides ─────────────
+const SHORT_WHY = { stock: 'No stock', damaged: 'Damaged', other: 'Other' };
+const shortOpen = (o) => o?.short?.status === 'open';
+const shortText = (o) => Object.values(o.short?.lines || {}).map((x) => `${x.sku} ${x.have} of ${x.need} ctns (−${x.need - x.have})`).join(', ');
+/** The warehouse: these items can't be filled — the cartons there are, why, an optional photo. Shipping waits for a decision. */
+async function reportShort(db, o, { have = {}, reason = 'stock', note = '', photo = [], by = '', config = null }) {
+  if (o.status === 'shipped') throw new Error('Already shipped');
+  const s = summary(o); const lines = {};
+  for (const l of s.lines) {
+    const v = have[l.id]; if (v === undefined || String(v).trim() === '') continue;
+    const h = Math.max(0, Math.round(Number(v))); if (!Number.isFinite(h) || h >= l.need) continue;
+    lines[l.id] = { sku: l.sku || l.name || '', need: l.need, have: h };
+  }
+  if (!Object.keys(lines).length) throw new Error('Enter how many cartons there are of the item that is short (fewer than the order)');
+  const ph = await store(db, o.id, photo, 'short');
+  const short = { status: 'open', reason: SHORT_WHY[reason] ? reason : 'other', note: String(note || '').trim().slice(0, 300), lines, photos: ph, at: now(), by };
+  const next = { ...o, short };
+  await db.update(T_, { id: o.id }, { short, log: log(o, by, `Not enough stock (${SHORT_WHY[short.reason]}): ${shortText(next)}${short.note ? ` — ${short.note}` : ''}`), updated_at: now() });
+  await shortNotice(db, config, next, 'report').catch((e) => console.error('Short notice failed:', e.message));
+  return next;
+}
+/**
+ * The warehouse manager / lead (or the office) decides: ship short (the order is lowered to the cartons there are),
+ * wait for stock (new pick-up date), or the cartons were found after all (the report is cleared).
+ */
+async function decideShort(db, o, { action = '', date = '', note = '', by = '', config = null }) {
+  if (!shortOpen(o)) throw new Error('Nothing to decide — no open shortage on this order');
+  const at = now(); const sh = { ...o.short, decided_at: at, decided_by: by, decision_note: String(note || '').trim().slice(0, 300) };
+  const patch = { updated_at: at };
+  if (action === 'ship') {
+    let less = 0;
+    patch.lines = (o.lines || []).map((l) => { const x = sh.lines[l.id]; if (!x) return l; less += x.need - x.have; x.qty0 = l.qty;
+      return n0(l.upc) ? { ...l, qty: Math.min(n0(l.qty), x.have * n0(l.upc)) } : { ...l, ctns: x.have, qty: l.qty }; });
+    if (n0(o.plan_ctns)) patch.plan_ctns = Math.max(0, n0(o.plan_ctns) - less);
+    sh.status = 'ship_short'; patch.log = log(o, by, `Ship short decided: ${shortText(o)} — order lowered by ${less} cartons`);
+  } else if (action === 'wait') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error('Pick the new pick-up date');
+    sh.status = 'wait'; sh.new_date = date; patch.pickup_date = date; patch.log = log(o, by, `Waiting for stock — new pick-up date ${date} (was ${o.pickup_date || '—'})`);
+  } else if (action === 'found') {
+    sh.status = 'found'; patch.log = log(o, by, 'Shortage withdrawn — the cartons were found');
+  } else throw new Error('Choose ship short, wait or found');
+  patch.short = sh;
+  await db.update(T_, { id: o.id }, patch);
+  const next = { ...o, ...patch };
+  await shortNotice(db, config, next, 'decided').catch((e) => console.error('Short notice failed:', e.message));
+  return next;
+}
+/** Bell for the office; email to every Warehouse manager and Warehouse lead (cc Jess). */
+async function shortNotice(db, config, o, phase) {
+  const P = require('./placement'); const sh = o.short || {}; const link = `/admin/outbound/${o.id}`;
+  const what = phase === 'report' ? `not enough stock — ${shortText(o)}` : sh.status === 'ship_short' ? 'shipping short' : sh.status === 'wait' ? `waiting for stock, new pick-up ${sh.new_date}` : 'cartons found, ships in full';
+  const title = `${nameOf(o)} — ${what}`;
+  const body = phase === 'report' ? `${SHORT_WHY[sh.reason]}${sh.note ? ` · ${sh.note}` : ''}${sh.by ? ` · reported by ${sh.by}` : ''}${o.pickup_date ? ` · pick-up ${o.pickup_date}` : ''}\nThe truck can't be loaded until the warehouse manager decides: ship short, wait for stock, or found.` : `Decided by ${sh.decided_by || '—'}${sh.decision_note ? ` · ${sh.decision_note}` : ''}`;
+  await P.notify(db, { kind: 'outbound', ref: o.id, link, icon: phase === 'report' ? '⚠️' : '✓', title, body, action: phase === 'report' }).catch(() => null);
+  if (!config) return;
+  const staff = await db.list('staff_users').catch(() => []);
+  const to = [...new Set(staff.filter((u) => ['whmanager', 'whlead'].includes(u.role) && u.status !== 'disabled' && /@/.test(u.email || '')).map((u) => u.email.toLowerCase()))];
+  if (!to.length) return;
+  const { sendEmail, layout, esc } = require('./email');
+  const url = `${process.env.PUBLIC_URL || ''}${link}`;
+  const text = `${title}.\n\n${body}${phase === 'report' ? `\n\nItems:\n${Object.values(sh.lines || {}).map((x) => `• ${x.sku}: ${x.have} of ${x.need} cartons (${x.need - x.have} short)`).join('\n')}` : ''}\n\nOpen the order:\n${url}`;
+  await sendEmail(config, { to: to.join(', '), cc: 'jess@lulyboo.com', subject: `${phase === 'report' ? '⚠ ' : ''}${title}`, text,
+    html: layout({ english: true, preheader: title, body: `<tr><td style="padding:24px 0 30px;">${esc(text).split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px;font-size:15px;line-height:24px;">${x.replace(/\n/g, '<br>')}</p>`).join('')}</td></tr>` }) });
+}
+
 /** Truck left: every pallet ticked, a truck photo and the signed BOL. */
 async function ship(db, o, { truck = [], papers = [], trailer = '', seal = '', note = '', loaded = [], by = '', config = null }) {
   if (o.status === 'shipped') throw new Error('Already shipped');
+  if (shortOpen(o)) throw new Error(`Not enough stock reported (${shortText(o)}) — the warehouse manager decides first: ship short or wait`);
   if (!(o.pallets || []).length) throw new Error('Build the pallets first');
   // ticks sent with the form count too (the phone may have lost a tick on a weak signal)
   const ticked = new Set([...(o.pallets || []).filter((p) => p.loaded).map((p) => p.n), ...[].concat(loaded).map(Number)]);
@@ -266,7 +332,7 @@ async function reopen(db, o, by = '') {
 }
 
 /** Photo paths kept on an order (pallets, truck, BOL, staged). */
-const photoPaths = (o) => [...(o.pallets || []).map((p) => p.photo?.path), ...['truck', 'papers', 'staged'].flatMap((k) => (o.load?.[k] || []).map((f) => f.path))].filter(Boolean);
+const photoPaths = (o) => [...(o.pallets || []).map((p) => p.photo?.path), ...['truck', 'papers', 'staged'].flatMap((k) => (o.load?.[k] || []).map((f) => f.path)), ...(o.short?.photos || []).map((f) => f.path)].filter(Boolean);
 // ── one truck = several POs (same carrier load #) ─────────────────────────────
 /** The truck an order goes on: its carrier load # (spaces/case ignored), or '' (a truck of its own). */
 const truckKey = (o) => String(o?.load_no || '').toUpperCase().replace(/\s+/g, '');
@@ -309,6 +375,7 @@ async function offTruck(db, o, by = '') {
  *  loaded: ["<orderId>:<pallet n>"]. Ticks and photos sent are kept even when something is still missing. */
 async function shipTruck(db, orders, { truck = [], papers = [], trailer = '', seal = '', note = '', loaded = [], by = '', config = null }) {
   const open = orders.filter((o) => o.status !== 'shipped'); if (!open.length) throw new Error('Already shipped');
+  const sh = open.filter(shortOpen); if (sh.length) throw new Error(`Not enough stock reported on PO ${sh.map((o) => o.po_no || o.so_no).join(', ')} — the warehouse manager decides first: ship short or wait`);
   const none = open.filter((o) => !(o.pallets || []).length); if (none.length) throw new Error(`Build the pallets first: PO ${none.map((o) => o.po_no || o.so_no).join(', ')}`);
   const at = now(); const tk = new Set([].concat(loaded).map(String));
   const tp = await store(db, open[0].id, truck, 'truck'); const pp = await store(db, open[0].id, papers, 'bol');
@@ -667,4 +734,4 @@ async function bolChecked(db, o, by = '') {
 }
 const bolWarn = (o) => (o.bol_check && !o.bol_check.checked ? o.bol_check.real || 0 : 0);
 
-module.exports = { closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+module.exports = { reportShort, decideShort, shortOpen, shortText, SHORT_WHY, closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };

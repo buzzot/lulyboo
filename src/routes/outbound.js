@@ -68,6 +68,12 @@ module.exports = function outboundRoutes(router, { db, config }) {
   const when = (o, T) => { const t = la(); const d = o.pickup_date;
     return d === t ? T('Today') : d === PL.addDays(t, 1) ? T('Tomorrow') : d ? `${T.wk(d)} ${T.day(d)}` : T('No date'); };
   // link = false inside a card (the card itself is a link — no link in a link)
+  // not enough stock: the warning, and (for the warehouse manager / lead / admin) the decision
+  const shortBan = (o, T, req, compact = false) => { const sh = o.short; if (!sh || sh.status === 'found') return '';
+    const ls = Object.values(sh.lines || {}).map((x) => `${x.sku} ${x.have}/${x.need}`).join(' · ');
+    if (sh.status === 'open') return html`<div class="${`sh-short ${compact ? 'sm' : ''}`}"><b>⚠ ${T('Not enough stock')}</b> <span>${ls} ${T('ctns')} · ${T(OB.SHORT_WHY[sh.reason] || 'Other')}</span>${compact ? '' : html`<span class="sub">${canBol(req) ? T('Decide: ship short, wait for stock, or found') : T('Waiting for the warehouse manager — do not load the truck')}</span>${canBol(req) ? html` <a class="btn small" href="${`${O}/${o.id}#short`}">${T('Decide')} →</a>` : ''}`}</div>`;
+    if (compact) return html`<div class="sh-short sm done">${sh.status === 'wait' ? `${T('Waiting for stock')} · ${T('pick-up')} ${T.day(sh.new_date)}` : `${T('Ships short')} · ${ls}`}</div>`;
+    return html`<div class="sh-short done"><b>${sh.status === 'wait' ? `⏳ ${T('Waiting for stock')} · ${T('new pick-up')} ${T.day(sh.new_date)}` : `✓ ${T('Ships short')}`}</b> <span>${ls} ${T('ctns')}</span><span class="sub">${T('Decided by')} ${sh.decided_by || '—'}${sh.decision_note ? ` · ${sh.decision_note}` : ''}</span></div>`; };
   const docChips = (o, T, link = true) => { const s = OB.summary(o);
     const lab = o.labels_at ? 'ok' : '';
     return html`<span class="wr-docs">${link ? html`<a class="${`wr-doc ${lab}`}" href="${`${B}/${o.id}/labels.pdf`}" target="_blank" rel="noopener" title="${o.labels_at ? T('Labels printed') : T('Labels not printed yet — our 4×6 labels as a backup')}">${o.labels_at ? '✓ ' : ''}${T('Labels')}</a>` : html`<span class="${`wr-doc ${lab}`}">${o.labels_at ? '✓ ' : ''}${T('Labels')}</span>`}${galChip(o, T, 'pals', (o.pallets || []).filter((p) => p.photo).map((p) => [p.photo, palCap(o, p, T)]), `✓ ${T('Photos')}`, T('Photos'))}${galChip(o, T, 'bol', [...(o.load?.papers || []).map((f, i, a) => [f, raw(` data-cap="${html`BOL · ${big(o, T)}`}" data-cap-sub="${html`${[stamp(f.at), a.length > 1 ? `page ${i + 1} of ${a.length}` : ''].filter(Boolean).join(' · ')}`}"`)]), ...(o.load?.truck || []).map((f) => [f, raw(` data-cap="${html`${T('Truck')}${o.load?.trailer ? ` · ${o.load.trailer}` : ''}`}" data-cap-sub="${html`${stamp(f.at)}`}"`)])], '✓ BOL', 'BOL', (o.load?.papers || []).length)}</span>`; };
@@ -117,7 +123,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
           : html`<div class="wr-when"><b>${when(o, T).split(' ')[0]}</b>${o.pickup_date && o.pickup_date !== t && o.pickup_date !== PL.addDays(t, 1) ? html`<span>${T.day(o.pickup_date)}</span>` : ''}${o.pickup_time ? html`<span>${o.pickup_time}</span>` : ''}</div>`}
         <div class="wr-main"><div class="wr-ttl">${o.customer ? html`<span class="sh-cust">${o.customer}</span>` : ''}<b>${big(o, T)}</b><span class="sub">${[small(o), (o.lines || []).length === 1 ? o.lines[0].sku || o.lines[0].name : T.n((o.lines || []).length, 'item')].filter(Boolean).join(' · ')}</span></div>
           <div class="wr-meta"><span><b>${fmtN(s.plan.ctns || s.need)}</b> ${T('ctns')}</span>${s.plan.plt ? html`<span>${s.plan.plt} ${T('plt')}${s.plan.lb ? ` · ${fmtN(s.plan.lb)} lb` : ''}</span>` : ''}${docChips(o, T)}</div>
-          ${prog ? html`<div class="${`wr-pt ${o.status === 'ready' ? 'sh-rdy' : ''}`}">${prog}</div>` : ''}${OB.late(o, t) ? html`<div class="sh-late">${T('Pick-up today — not ready yet')}</div>` : ''}${!o.labels_at && o.status !== 'shipped' ? html`<div class="sh-nolab">${T('Labels not printed yet')}</div>` : ''}</div>
+          ${prog ? html`<div class="${`wr-pt ${o.status === 'ready' ? 'sh-rdy' : ''}`}">${prog}</div>` : ''}${OB.late(o, t) ? html`<div class="sh-late">${T('Pick-up today — not ready yet')}</div>` : ''}${o.status !== 'shipped' ? shortBan(o, T, req, true) : ''}${!o.labels_at && o.status !== 'shipped' ? html`<div class="sh-nolab">${T('Labels not printed yet')}</div>` : ''}</div>
         <span class="wr-go">${o.status === 'shipped' ? T('View') : o.status === 'planned' ? T('Start') : T('Continue')}</span></div>`; };
     const truckCard = (g) => { const os = g.orders; const o0 = os.find((o) => o.pickup_date) || os[0]; const ts = OB.truckSum(os);
       const rdy = os.filter((o) => ['ready', 'loading'].includes(o.status)).length; const go = rdy === os.length || os.some((o) => o.status === 'loading');
@@ -128,7 +134,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
           <div class="sh-th2">${T('{n} POs', { n: os.length })} · ${fmtN(ts.ctns)} ${T('ctns')} · ${T.n(ts.plt, 'pallet')}</div></div>
         ${os.map((o) => { const s = OB.summary(o);
           const st = o.status === 'ready' ? html`<span class="chip c-ok">✓ ${T('Ready')}${o.spot ? ` · ${o.spot}` : ''}</span>` : o.status === 'loading' ? html`<span class="chip c-ok">${T('Loading')}</span>` : o.status === 'building' ? html`<span class="chip c-amb">${T('Building')}</span>` : html`<span class="chip c-gr">${T('Start')}</span>`;
-          return html`<a class="sh-tpo" href="${`${B}/${o.id}`}"><div class="m"><b>PO ${o.po_no || '—'}</b> ${st}<div class="sub">${[o.so_no, (o.lines || []).length === 1 ? o.lines[0].sku || o.lines[0].name : T.n((o.lines || []).length, 'item'), o.status === 'building' ? `${T.n(s.pallets, 'pallet')} · ${s.got}/${s.need} ${T('ctns')}` : `${fmtN(s.plan.ctns || s.need)} ${T('ctns')}${s.pallets ? ` · ${s.pallets} ${T('plt')}` : s.plan.plt ? ` · ${s.plan.plt} ${T('plt')}` : ''}`].filter(Boolean).join(' · ')}</div>
+          return html`<a class="sh-tpo" href="${`${B}/${o.id}`}"><div class="m"><b>PO ${o.po_no || '—'}</b> ${st}${OB.shortOpen(o) ? html` <span class="chip c-bad">⚠ ${T('Short')}</span>` : ''}<div class="sub">${[o.so_no, (o.lines || []).length === 1 ? o.lines[0].sku || o.lines[0].name : T.n((o.lines || []).length, 'item'), o.status === 'building' ? `${T.n(s.pallets, 'pallet')} · ${s.got}/${s.need} ${T('ctns')}` : `${fmtN(s.plan.ctns || s.need)} ${T('ctns')}${s.pallets ? ` · ${s.pallets} ${T('plt')}` : s.plan.plt ? ` · ${s.plan.plt} ${T('plt')}` : ''}`].filter(Boolean).join(' · ')}</div>
             ${o.status === 'building' && s.need ? html`<span class="wr-prog sm"><span style="${`width:${Math.min(100, Math.round((s.got / s.need) * 100))}%`}"></span></span>` : ''}</div><span class="sh-tgo" aria-hidden="true">›</span></a>`; })}
         <div class="sh-tf">${go ? html`<a class="btn wr-big" href="${truckUrl(os[0])}">🚚 ${T('Load truck')}</a>` : html`<span class="btn ghost wr-big sh-off">🚚 ${T('Load truck — when all POs are ready')}</span>`}
           ${bol ? html`<a class="sh-tbol" href="${purl(bol, bol.bol_file)}" data-preview="${purl(bol, bol.bol_file)}" data-type="${/pdf/i.test(bol.bol_file.type || bol.bol_file.path) ? 'pdf' : 'image'}" target="_blank" rel="noopener">📄 ${T('BOL from the office')}</a>` : ''}</div></div>`; };
@@ -299,7 +305,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const spotsList = [...new Set([o.spot, ...(await OB.spots(db))].filter(Boolean))].slice(0, 8);
     const last = (o.pallets || []).length ? o.pallets[o.pallets.length - 1] : null;
     wpage(req, res, { title: 'Build pallets', back: B, body: html`${head(o, T)}
-      ${steps(T, 0)}${tban}
+      ${steps(T, 0)}${tban}${shortBan(o, T, req)}
       ${o.status === 'ready' ? html`<div class="sh-ready"><b>✓ ${T('Ready')}${o.spot ? html` · <span>${o.spot}</span>` : ''}</b><span class="sub">${[o.ready_by, `${T.day(laDay(o.ready_at))} ${tm(o.ready_at)}`].filter(Boolean).join(' · ')}</span><button type="button" class="btn ghost small" data-open-dialog="sh-rdy">${o.spot ? T('Moved?') : T('Add the spot')}</button>${stagedThumbs(o, T)}</div>` : ''}
       ${plan(o, s, T, L.allowed(req))}
       ${!o.labels_at ? html`<div class="sh-nolab big">${T('Labels not printed yet — ask the office before you start')}</div>` : ''}
@@ -308,8 +314,17 @@ module.exports = function outboundRoutes(router, { db, config }) {
       <div class="wr-items">${s.lines.map((l) => { const st = !l.got ? '' : l.got === l.need ? 'ok' : l.got > l.need ? 'over' : 'part';
         const tap = !one && l.need - l.got > 0;
         return html`<${raw(tap ? 'button type="button"' : 'div')} class="${`wr-it ${st} ${th[l.product_id] ? 'sh-hasimg' : ''} ${tap ? 'sh-tap' : ''}`}" ${tap ? raw(`data-open-dialog="sh-pal" data-sh-line="${l.id}"`) : ''}>${th[l.product_id] ? html`<img class="sh-itimg" src="${th[l.product_id]}" alt="">` : ''}<div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku && l.name ? html`<span>${l.name}</span>` : ''}<span class="sub">${fmtN(l.qty)} ${T('pcs')}${l.upc ? ` · ${l.upc} ${T('pcs/ctn')}` : ''}</span></div>
-          <div class="wr-it-n"><b>${fmtN(l.got)}</b><span>/ ${fmtN(l.need)} ${T('ctns')}</span></div>
+          <div class="wr-it-n"><b>${fmtN(l.got)}</b><span>/ ${fmtN(l.need)} ${T('ctns')}</span>${o.short?.status === 'open' && o.short.lines[l.id] ? html`<em class="sh-shortc">−${o.short.lines[l.id].need - o.short.lines[l.id].have} ${T('short')}</em>` : ''}</div>
           <div class="wr-it-p"><span class="wr-prog sm ${st}"><span style="${`width:${l.need ? Math.min(100, Math.round((l.got / l.need) * 100)) : 0}%`}"></span></span><span class="sub">${l.got > l.need ? html`<b class="wr-over">+${l.got - l.need}</b>` : T('on pallets')}</span></div></${raw(tap ? 'button' : 'div')}>`; })}</div>
+      ${s.left > 0 && o.short?.status !== 'open' ? html`<button type="button" class="sh-shortbtn" data-open-dialog="sh-short">⚠ ${T('Not enough stock?')}</button>` : ''}
+      <dialog id="sh-short" class="rp-modal wr-sheet" aria-labelledby="sh-short-t"><form method="post" action="${`${B}/${o.id}/short`}" enctype="multipart/form-data" data-shrink data-busy>
+        <div class="rp-top"><h2 id="sh-short-t">⚠ ${T('Not enough stock')}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
+        <p class="sub">${T('How many cartons are there of each item? Leave empty the items that are complete. The warehouse manager is told right away.')}</p>
+        ${s.lines.filter((l) => l.need > 0).map((l) => html`<label class="sh-shrow"><span><b>${l.sku || l.name}</b><span class="sub">${T('order')}: ${fmtN(l.need)} ${T('ctns')}</span></span><input name="${`h_${l.id}`}" type="number" inputmode="numeric" min="0" max="${l.need - 1}" placeholder="—" aria-label="${`${l.sku || l.name}: ${T('there are…')}`}" class="wr-num sm"></label>`)}
+        <div class="sh-spots" role="radiogroup" aria-label="${T('Why')}">${Object.entries(OB.SHORT_WHY).map(([k, v], i) => html`<label class="sh-spot"><input type="radio" name="reason" value="${k}" ${i ? '' : raw('checked')}><span>${T(v)}</span></label>`)}</div>
+        <label class="wr-fld">${T('Note')} <span class="sub">${T('optional')}</span><input name="note" maxlength="300" autocomplete="off"></label>
+        ${snap('photo', 'Photo', 'optional', true, false, T)}
+        <button class="btn wr-big sh-go">${T('Report to the warehouse manager')}</button></form></dialog>
       <h2 class="wr-sec">${T('Pallets')}</h2>
       <div class="wr-pals">${(o.pallets || []).length ? o.pallets.map((p) => html`<div class="sh-pal"><span class="wr-pn">#${p.n}</span><div><b>${fmtN(p.ctns)} ${T('ctns')}</b>${(p.items || []).length > 1 ? html` <span class="sh-mixtag">${T('MIXED')}</span>` : ''}<div class="sub">${[s.lines.length > 1 ? p.items.map((x) => `${(o.lines.find((l) => l.id === x.line) || {}).sku || ''} ${x.ctns}`).join(', ') : '', p.lb ? `${fmtN(p.lb)} lb` : '', tm(p.at)].filter(Boolean).join(' · ')}</div></div>${ph(o, p.photo, 'pals', palCap(o, p, T))}
         <a class="icon-btn sh-rel" href="${`${B}/${o.id}/labels.pdf?n=${p.n}`}" target="_blank" rel="noopener" aria-label="${T('Print label')} #${p.n}" title="${T('Print label')}">🖨</a>
@@ -347,6 +362,21 @@ module.exports = function outboundRoutes(router, { db, config }) {
     try { const n = await OB.addPallet(db, o, { items, lb: f.lb, h: f.h, photo: flat(files?.photo), by: by(req), config }); const p = n.pallets[n.pallets.length - 1]; flash(res, 'ok', T('Pallet {n} saved — {c} cartons', { n: p.n, c: p.ctns })); }
     catch (e) { flash(res, 'warn', T.err(e.message)); }
     res.redirect(`${B}/${o.id}`);
+  }));
+  router.post(`${B}/:id/short`, G(async (req, res) => {
+    const T = Tq(req); const o = await load(req.params.id); const { fields: f, files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 });
+    const have = Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('h_')).map(([k, v]) => [k.slice(2), v]));
+    try { await OB.reportShort(db, o, { have, reason: f.reason, note: f.note, photo: flat(files?.photo), by: by(req), config }); flash(res, 'warn', T('Reported — the warehouse manager decides: ship short or wait. Do not load the truck yet.')); }
+    catch (e) { flash(res, 'warn', /short/.test(e.message) && /column|schema/i.test(e.message) ? 'Run supabase/outbound-short.sql in Supabase first' : T.err(e.message)); }
+    res.redirect(`${B}/${o.id}`);
+  }));
+  router.post(`${O}/:id/short/decide`, G(async (req, res) => {
+    if (!canBol(req)) throw new HttpError(403, 'The warehouse manager, the warehouse lead or an Admin decides');
+    const o = await load(req.params.id); const { fields: f } = await parseForm(req);
+    try { const n = await OB.decideShort(db, o, { action: f.action, date: f.date, note: f.note, by: by(req), config });
+      flash(res, 'ok', n.short.status === 'ship_short' ? 'Ships short — the order is lowered to the cartons there are; the warehouse can finish and load' : n.short.status === 'wait' ? `Waiting for stock — new pick-up date ${PL.short(n.short.new_date)}` : 'Shortage withdrawn — the order ships in full'); }
+    catch (e) { flash(res, 'warn', e.message); }
+    res.redirect(`${O}/${o.id}`);
   }));
   router.post(`${B}/:id/ready`, G(async (req, res) => {
     const T = Tq(req); const o = await load(req.params.id); const { fields: f, files } = await parseForm(req, { limitBytes: 40 * 1024 * 1024 });
@@ -445,7 +475,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
   const opage = (req, res, { title, body }) => res.html(page({ title, req, nav: adminNav('outbound'), flash: takeFlash(req, res), wide: true, body }));
   const stChip = (o) => { const s = OB.summary(o); const cls = { planned: 'plan', building: 'pick', ready: 'ready', loading: 'pick', shipped: 'ship' }[o.status] || 'plan';
     const bc = o.bol_check ? (OB.bolWarn(o) ? html` <span class="ob-st bolw" title="${o.bol_check.warnings.slice(0, -1).join(' · ')}">⚠ BOL ${OB.bolWarn(o)}</span>` : html` <span class="ob-st bolok">BOL ✓</span>`) : '';
-    return html`<span class="ob-st ${cls}">${o.status === 'shipped' ? (o.bol_check ? `Shipped ${PL.short(o.bol_check.date)}` : `Shipped ${tm(o.shipped_at)}`) : o.status === 'ready' ? `Ready${o.spot ? ` · ${o.spot}` : ''}` : OB.STATUS[o.status] || o.status}</span>${bc}${OB.late(o, la()) ? html`<div class="sub ob-late">Pick-up today — not ready</div>` : ''}${o.status === 'shipped' && s.diffs.length ? html`<div class="sub ob-diff">${s.diffs.join(' · ')}</div>` : ''}`; };
+    return html`<span class="ob-st ${cls}">${o.status === 'shipped' ? (o.bol_check ? `Shipped ${PL.short(o.bol_check.date)}` : `Shipped ${tm(o.shipped_at)}`) : o.status === 'ready' ? `Ready${o.spot ? ` · ${o.spot}` : ''}` : OB.STATUS[o.status] || o.status}</span>${bc}${OB.late(o, la()) ? html`<div class="sub ob-late">Pick-up today — not ready</div>` : ''}${OB.shortOpen(o) ? html`<a class="ob-st bolw" href="${`${O}/${o.id}#short`}" title="${OB.shortText(o)}">⚠ Not enough stock</a>` : o.short?.status === 'ship_short' && o.status !== 'shipped' ? html` <span class="ob-st bolok">Ships short</span>` : o.short?.status === 'wait' && o.status !== 'shipped' ? html` <span class="ob-st bolw">Waiting for stock</span>` : ''}${o.status === 'shipped' && s.diffs.length ? html`<div class="sub ob-diff">${s.diffs.join(' · ')}</div>` : ''}`; };
   const dropBox = () => html`<form method="post" action="${`${O}/import`}" enctype="multipart/form-data" class="fw-drop" data-fwd-drop data-busy>
     <input type="file" name="file" hidden data-fwd-file accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.txt,image/*,application/pdf">
     <div class="fw-dz" data-fwd-zone tabindex="0"><span>✦</span><span><b>Add orders from the order system.</b> Paste a screenshot (⌘V), drop a PDF or <button type="button" class="link small" data-fwd-choose>choose a file</button>${AI.enabled() ? ' — AI reads SO, PO, customer, items, pick-up, routing and load #.' : '.'}</span>
@@ -643,6 +673,19 @@ module.exports = function outboundRoutes(router, { db, config }) {
     <p class="sub">Next: the AI reads the BOL and you see how it compares with each order — nothing is shipped until you confirm.</p>
     <div class="ob-tbtns"><button type="button" class="btn ghost" data-close-dialog>Cancel</button><button class="btn">Read the BOL →</button></div></form></dialog>`;
   // BOL check of an order closed with the signed BOL
+  function shortCard(o, req) {
+    const sh = o.short; const op = sh.status === 'open';
+    return html`<div class="${`card ob-short ${op ? 'open' : ''}`}" id="short"><h2 class="sec-h">${op ? '⚠ Not enough stock' : sh.status === 'wait' ? '⏳ Waiting for stock' : '✓ Ships short'}</h2>
+      <table class="ob-bct"><thead><tr><th>Item</th><th class="n">Order</th><th class="n">There are</th><th class="n">Short</th></tr></thead><tbody>${Object.values(sh.lines || {}).map((x) => html`<tr><td><b>${x.sku}</b></td><td class="n">${fmtN(x.need)}</td><td class="n">${fmtN(x.have)}</td><td class="n bad">−${fmtN(x.need - x.have)}</td></tr>`)}</tbody></table>
+      <p class="sub">${OB.SHORT_WHY[sh.reason]}${sh.note ? ` · “${sh.note}”` : ''} · reported by ${sh.by || '—'} · ${stamp(sh.at)}${!op ? ` · decided by ${sh.decided_by || '—'} ${stamp(sh.decided_at)}` : ''}</p>
+      ${(sh.photos || []).length ? html`<div class="ob-trc-a">${sh.photos.map((f) => html`<a href="${purl(o, f)}" data-preview="${purl(o, f)}" data-type="image" target="_blank" rel="noopener"><img class="ob-shimg" src="${purl(o, f)}" alt="Photo"></a>`)}</div>` : ''}
+      ${op && canBol(req) ? html`<form method="post" action="${`${O}/${o.id}/short/decide`}" class="ob-shdec">
+        <label class="fld">Note <span class="sub">optional</span><input name="note" maxlength="300" placeholder="e.g. customer agreed / told the buyer"></label>
+        <button class="btn" name="action" value="ship" data-confirm="${`Ship short? The order is lowered to the cartons there are (${OB.shortText(o)}).`}">Ship short</button>
+        <div class="ob-shw"><input type="date" name="date" min="${la()}" value="${o.pickup_date && o.pickup_date > la() ? o.pickup_date : ''}" aria-label="New pick-up date"><button class="btn ghost" name="action" value="wait">Wait for stock — new pick-up date</button></div>
+        <button class="btn ghost small" name="action" value="found">Found — ships in full</button></form>`
+        : op ? html`<p class="sub">The warehouse manager or lead decides. The truck can't be loaded until then.</p>` : ''}</div>`;
+  }
   function bolCard(o, req) {
     const c = o.bol_check; const n = c.real || 0; const v = (x) => (x == null ? '—' : typeof x === 'number' ? fmtN(x) : x);
     const br = c.bol_row;
@@ -725,6 +768,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <div class="card ob-labs ${o.labels_at ? 'ok' : ''}"><div><b>${o.labels_at ? '✓ Labels printed' : 'Labels not printed yet'}</b><span class="sub">${o.labels_at ? `${o.labels_by || ''} · ${stamp(o.labels_at)}` : 'The warehouse sees this before they start building pallets.'}</span></div>
           <form method="post" action="${`${O}/${o.id}/labels`}"><input type="hidden" name="on" value="${o.labels_at ? '' : '1'}"><button class="${`btn small ${o.labels_at ? 'ghost' : ''}`}">${o.labels_at ? 'Undo' : 'Mark labels printed'}</button></form></div>
         ${o.ready_at ? html`<div class="card ob-rdyc"><div class="ob-labs ok"><div><b>✓ ${o.status === 'ready' ? 'Ready' : 'Was ready'}${o.spot ? ` · ${o.spot}` : ''}</b><span class="sub">${o.ready_by || ''} · ${stamp(o.ready_at)}</span></div></div>${stagedThumbs(o, L.tr('en'))}</div>` : ''}
+        ${o.short && o.short.status !== 'found' ? shortCard(o, req) : ''}
         ${o.bol_check ? bolCard(o, req) : ''}
         ${!shipped && canBol(req) && !(o.pallets || []).length ? (mates.filter((x) => x.status !== 'shipped').length > 1
           ? html`<div class="card ob-closec"><b>Truck left without the warehouse steps?</b>${OB.late(o, la()) ? html`<p class="ob-cbw">⚠ The pick-up date has passed and nothing was built or loaded in the portal.</p>` : ''}
