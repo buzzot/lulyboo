@@ -7889,5 +7889,7 @@ test('outbound list: every load # is its own truck (one PO too) — a PO never l
   assert.equal(row('01-769854'), 'ob-intr'); assert.equal(row('04-769854'), 'ob-intr ob-intr-end', 'the last PO closes the truck');
   assert.match(pg, /Truck · Load 11337031<\/b><\/a> · TJ Maxx · [^—]*— 1 PO ·/); assert.equal(row('70-769857'), 'ob-intr ob-intr-end', 'its own truck');
   await db.insert('outbound_orders', { customer: 'Ross', po_no: '55', status: 'planned', plan_ctns: 5, lines: [], pallets: [], load: {}, log: [] });
-  assert.equal((await req(base, 'GET', '/admin/outbound', { cookie })).text.match(/<tr data-sh-q="[^"]*55[^"]*" class="([^"]*)"/)?.[1], '', 'no load # → no truck yet');
+  const p2 = (await req(base, 'GET', '/admin/outbound', { cookie })).text;
+  assert.equal(p2.match(/<tr data-sh-q="[^"]*55[^"]*" class="([^"]*)"/)?.[1], '', 'no load # → no truck yet');
+  assert.match(p2, /Not on a truck yet · no load #<\/b> — 1 PO/); assert.ok(p2.indexOf('Not on a truck yet') < p2.indexOf('Truck · Load'), 'its own section, first');
 });
