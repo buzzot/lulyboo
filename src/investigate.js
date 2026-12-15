@@ -59,7 +59,7 @@ async function send(db, config, rc, k, { to, mailTo = '', cc = '', subject = '',
   const text = String(body || '').trim(); if (!text) throw new Error('Write the message');
   const rec = { to, at: now(), by, missing: k.missing, status: 'open' };
   if (to === 'team') {
-    rec.text = text.slice(0, 600); rec.img = k.img?.thumb || null; rec.cont = k.cont; rec.delivered = k.delivered; rec.sku = k.l.sku || k.l.name;
+    rec.text = text.slice(0, 600); rec.custom = text.replace(/\s+/g, ' ') !== drafts(k).team.body.replace(/\s+/g, ' '); rec.img = k.img?.thumb || null; rec.cont = k.cont; rec.delivered = k.delivered; rec.sku = k.l.sku || k.l.name;
   } else {
     const list = String(mailTo || '').split(/[,;\s]+/).filter((e) => /@/.test(e));
     if (!list.length) throw new Error(to === 'sup' ? 'No supplier email — add it on the supplier' : 'No warehouse manager or lead with an email');

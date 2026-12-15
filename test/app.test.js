@@ -6164,14 +6164,18 @@ test('receiving: 🔍 Investigate missing cartons — email the supplier (packin
   // the warehouse team: a card in their Receiving app, no PO / supplier
   await req(base, 'POST', act, { cookie: owner, form: { to: 'team', body: 'Container MSCU7734120: 4 cartons of WTA 001 are missing — counted 113 of 117.' } });
   let home = (await req(base, 'GET', '/admin/wh', { cookie: wk })).text;
-  assert.match(home, /Look for 4 cartons · WTA 001/); assert.match(home, /MSCU7734120 · delivered/); assert.match(home, /product-images\/img\/wta\.jpg/); assert.doesNotMatch(home, /600023|Ningbo Babycare/);
+  assert.match(home, /<b>WTA 001<\/b><span class="iv-miss">4 cartons missing/); assert.match(home, /Container<\/span><b>MSCU7734120/); assert.match(home, /Counted<\/span><b>113 of 117/); assert.match(home, /Note from the office/, 'own words → a note'); assert.match(home, /product-images\/img\/wta\.jpg/); assert.doesNotMatch(home, /600023|Ningbo Babycare/);
   const inv = (await db.get('wh_receipts', rc.id)).lines[0].inv; assert.equal(inv.length, 3); assert.deepEqual(inv.map((x) => x.to), ['sup', 'mgr', 'team']);
   assert.equal((await req(base, 'POST', `/admin/wh/inv/${rc.id}/${a.id}/2`, { cookie: wk, form: { ans: 'found', note: 'on pallet #4 of LB-SB-01' } })).status, 303);
   const r = (await db.get('wh_receipts', rc.id)).lines[0].inv[2]; assert.equal(r.status, 'found'); assert.equal(r.answer_by, 'carlos');
-  assert.doesNotMatch((await req(base, 'GET', '/admin/wh', { cookie: wk })).text, /Look for 4 cartons/, 'the first answer closes it');
+  assert.doesNotMatch((await req(base, 'GET', '/admin/wh', { cookie: wk })).text, /class="iv-look"/, 'the first answer closes it');
+  { // the default text isn't repeated on the card
+    const IV = require('../src/investigate'); const k = await IV.context(db, await db.get('wh_receipts', rc.id), null, a.id);
+    await IV.send(db, null, await db.get('wh_receipts', rc.id), k, { to: 'team', body: IV.drafts(k).team.body, by: 'Owner' });
+    const h2 = (await req(base, 'GET', '/admin/wh', { cookie: wk })).text; assert.match(h2, /class="iv-look"/); assert.doesNotMatch(h2, /Note from the office/); }
   assert.ok(db.tables.notifications.some((n) => /missing cartons found/.test(n.title)));
   pg = (await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}`, { cookie: owner })).text;
-  assert.match(pg, /✉ Supplier asked/); assert.match(pg, /✓ Found by carlos .* on pallet #4 of LB-SB-01/);
+  assert.match(pg, /✉ Supplier asked/); assert.match(pg, /🔍 Warehouse team looking/, 'the latest per who');
   // the warehouse role can't send
   assert.equal((await req(base, 'POST', act, { cookie: wk, form: { to: 'team', body: 'x' } })).status, 403);
 });
