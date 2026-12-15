@@ -7893,3 +7893,26 @@ test('outbound list: every load # is its own truck (one PO too) — a PO never l
   assert.equal(p2.match(/<tr data-sh-q="[^"]*55[^"]*" class="([^"]*)"/)?.[1], '', 'no load # → no truck yet');
   assert.match(p2, /Not on a truck yet · no load #<\/b> — 1 PO/); assert.ok(p2.indexOf('Not on a truck yet') < p2.indexOf('Truck · Load'), 'its own section, first');
 });
+
+test('outbound list: green when every carton is on pallets; amber when marked Ready but cartons are short — Ready is allowed for the short cartons only', async (t) => {
+  const OB = require('../src/outbound');
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const P = (n, c) => Array.from({ length: n }, (_, i) => ({ n: i + 1, items: [{ line: 'l', ctns: c }], ctns: c, photo: { path: 'x' }, loaded: false }));
+  const mk = (po, extra = {}) => db.insert('outbound_orders', { customer: 'Burlington', po_no: po, status: 'planned', pickup_date: '2026-12-28', load_no: 'CS1', plan_ctns: 20, labels_at: '2026-12-14T10:00:00Z', lines: [{ id: 'l', sku: 'PTUB 001', qty: 200, upc: 10 }], pallets: [], load: {}, log: [], ...extra });
+  await mk('111', { status: 'ready', pallets: P(2, 10) });
+  const b = await mk('222', { status: 'building', pallets: P(1, 14) });
+  await mk('333', { status: 'building', pallets: P(1, 10) });
+  // Ready refused while cartons are missing; allowed once those cartons are reported short
+  await assert.rejects(OB.markReady(db, await db.get('outbound_orders', b.id), { by: 'x' }), /6 cartons are not on a pallet yet/);
+  await OB.reportShort(db, await db.get('outbound_orders', b.id), { have: { l: 14 }, by: 'Chase' });
+  assert.match((await req(base, 'GET', `/admin/whs/${b.id}`, { cookie })).text, /data-open-dialog="sh-rdy">✓ Mark ready/, 'the warehouse can mark it ready');
+  await OB.markReady(db, await db.get('outbound_orders', b.id), { spot: 'Dock 2', by: 'Chase' });
+  assert.equal((await db.get('outbound_orders', b.id)).status, 'ready');
+  const pg = (await req(base, 'GET', '/admin/outbound', { cookie })).text;
+  const cls = (po) => pg.match(new RegExp(`<tr data-sh-q="[^"]*${po}[^"]*" class="([^"]*)"`))?.[1] || '';
+  assert.match(cls('111'), /ob-built/); assert.match(cls('222'), /ob-bshort/); assert.doesNotMatch(cls('333'), /ob-built|ob-bshort/);
+  assert.match(pg, /⚠ 6 ctns short<\/a> · No stock · decide before loading/);
+  // loading still waits for the decision
+  await assert.rejects(OB.ship(db, await db.get('outbound_orders', b.id), { by: 'x' }), /decides first/);
+});

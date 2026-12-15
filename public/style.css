@@ -4970,3 +4970,11 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 tr.ob-intr:not(.ob-sel) td{background:#fff}tr.ob-trh td{box-shadow:none;border-top:14px solid var(--bg,#f6f7f5)}tr.ob-trh:first-child td{border-top:0}
 tr.ob-intr-end td{border-bottom:1px solid var(--line,#e8e6e1)}
 tr.ob-trn td{background:#f3f2ef;color:#555}
+/* truck header: soft blue (the owner's pick, Option A) */
+tr.ob-trh td{background:#e6edf7;color:#1d3a63;border-top:14px solid #f9fafa;box-shadow:inset 0 2px 0 #9db4d6}tr.ob-trh td a{color:#1d3a63}tr.ob-trh:first-child td{border-top:0}
+tr.ob-trn td{background:#f3f2ef;color:#555;box-shadow:inset 0 2px 0 #d6d2cb}
+tr.ob-trh.ob-trs td{background:#f1f2f4;color:#2f3540;box-shadow:inset 0 2px 0 #cfd3da}
+/* PO row: every carton on pallets → green; Ready but cartons short → amber */
+tr.ob-built:not(.ob-sel) td{background:#e8f5ec}tr.ob-built td:first-child{box-shadow:inset 4px 0 0 #2e8b57}
+tr.ob-bshort:not(.ob-sel) td{background:#fff3df}tr.ob-bshort td:first-child{box-shadow:inset 4px 0 0 #d98a1c}
+.ob-rshort{margin-top:4px;font-size:12.5px;font-weight:700;color:#8a4a00}.ob-rshort a{color:#8a4a00}

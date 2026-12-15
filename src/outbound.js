@@ -303,7 +303,9 @@ async function ship(db, o, { truck = [], papers = [], trailer = '', seal = '', n
 async function markReady(db, o, { spot = '', photos = [], by = '', config = null }) {
   if (o.status === 'shipped' || o.status === 'loading') throw new Error(o.status === 'shipped' ? 'Already shipped' : 'Already loading');
   const sm = summary(o); if (!sm.pallets) throw new Error('Build the pallets first');
-  if (sm.left > 0) throw new Error(`${sm.left} cartons are not on a pallet yet`);
+  // cartons reported "not enough stock" don't hold Ready back (the PO shows Ready with a warning; loading waits for the decision)
+  const shortCt = o.short?.status === 'open' ? Object.values(o.short.lines || {}).reduce((a, x) => a + (x.need - x.have), 0) : 0;
+  if (sm.left > shortCt) throw new Error(`${sm.left - shortCt} cartons are not on a pallet yet`);
   const sp = String(spot || '').trim().replace(/\s+/g, ' ').slice(0, 40) || null;
   const again = o.status === 'ready';
   const ph = await store(db, o.id, photos, 'staged');
