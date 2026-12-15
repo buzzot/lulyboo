@@ -7877,3 +7877,14 @@ test('shipping: not enough stock — the warehouse reports it, warning + email t
   assert.ok(sent.some((m) => /shipping short/.test(m.subject)));
   assert.match((await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text, /Ships short/);
 });
+
+test('outbound list: an open PO whose truck-mates already shipped is not tinted as part of another truck', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
+  const mk = (po, cust, load, status) => db.insert('outbound_orders', { customer: cust, po_no: po, status, pickup_date: '2026-12-17', load_no: load, plan_ctns: 10, lines: [], pallets: [], load: {}, log: [], ...(status === 'shipped' ? { shipped_at: '2026-12-10T20:00:00Z' } : {}) });
+  await mk('01-769854', 'Marshalls', '11347658', 'planned'); await mk('04-769854', 'Marshalls', '11347658', 'planned');
+  await mk('70-769857', 'TJ Maxx', '11337031', 'planned'); await mk('71-769857', 'TJ Maxx', '11337031', 'shipped');
+  const pg = (await req(base, 'GET', '/admin/outbound', { cookie })).text;
+  const row = (po) => pg.match(new RegExp(`<tr data-sh-q="[^"]*${po}[^"]*" class="([^"]*)"`))?.[1];
+  assert.equal(row('01-769854'), 'ob-intr'); assert.equal(row('70-769857'), '', 'alone in the open list → not tinted');
+});
