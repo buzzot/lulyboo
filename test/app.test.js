@@ -7072,7 +7072,7 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   let rr = await req(base, 'POST', `/admin/whs/${id}/ready`, { cookie: jess, form: { spot_new: 'Dock 2' } });
   assert.equal(db.tables.outbound_orders[0].status, 'ready'); assert.equal(db.tables.outbound_orders[0].spot, 'Dock 2'); assert.ok(db.tables.notifications.some((n) => /ready at Dock 2/.test(n.title)));
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /<h1>PO 385509302<\/h1><div class="sub">S-ORD134310 · pick-up [^<]*<\/div><div class="sub">Load CS0001158524<\/div>/);
-  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /Ready for the driver/); assert.match(pg, /✓ Ready · Dock 2/);
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /class="sh-truck/, 'a PO with its own load # is its own truck'); assert.match(pg, /✓ Ready · Dock 2/);
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /name="spot" value="Dock 2" checked/);
   assert.doesNotMatch(pg, /name="skip"/);
   await post(`/admin/whs/${id}/ready`, { spot: 'Dock 2' }, { staged: 'all.jpg' });
@@ -7380,7 +7380,7 @@ test('shipping: several POs on one truck (same carrier load #) — office groups
   assert.equal(get(A).status, 'planned'); assert.equal(get(Bq).status, 'planned'); assert.equal(get(A).load_no, 'CS9', 'still on the truck'); assert.equal(await db.docs.download(tp), undefined);
   // take one off
   r = await send(`/admin/outbound/${Bq}/offtruck`, {}); assert.equal(get(Bq).load_no, null); assert.equal(get(Bq).bol_file, null);
-  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.doesNotMatch(pg, /class="sh-truck/);
+  pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.equal((pg.match(/class="sh-truck/g) || []).length, 1, 'the PO left on CS9 is still a truck of its own');
 });
 
 test('shipping: scan a BOL — AI reads POs + handwritten pallets, check screen, the order stays as it is (BOL numbers kept to compare), new POs added, all on one truck', async (t) => {
@@ -7878,7 +7878,7 @@ test('shipping: not enough stock — the warehouse reports it, warning + email t
   assert.match((await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text, /Ships short/);
 });
 
-test('outbound list: an open PO whose truck-mates already shipped is not tinted as part of another truck', async (t) => {
+test('outbound list: every load # is its own truck (one PO too) — a PO never looks like part of another truck', async (t) => {
   const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
   const cookie = (await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } })).cookies.map((x) => x.split(';')[0]).join('; ');
   const mk = (po, cust, load, status) => db.insert('outbound_orders', { customer: cust, po_no: po, status, pickup_date: '2026-12-17', load_no: load, plan_ctns: 10, lines: [], pallets: [], load: {}, log: [], ...(status === 'shipped' ? { shipped_at: '2026-12-10T20:00:00Z' } : {}) });
@@ -7886,5 +7886,8 @@ test('outbound list: an open PO whose truck-mates already shipped is not tinted 
   await mk('70-769857', 'TJ Maxx', '11337031', 'planned'); await mk('71-769857', 'TJ Maxx', '11337031', 'shipped');
   const pg = (await req(base, 'GET', '/admin/outbound', { cookie })).text;
   const row = (po) => pg.match(new RegExp(`<tr data-sh-q="[^"]*${po}[^"]*" class="([^"]*)"`))?.[1];
-  assert.equal(row('01-769854'), 'ob-intr'); assert.equal(row('70-769857'), '', 'alone in the open list → not tinted');
+  assert.equal(row('01-769854'), 'ob-intr'); assert.equal(row('04-769854'), 'ob-intr ob-intr-end', 'the last PO closes the truck');
+  assert.match(pg, /Truck · Load 11337031<\/b><\/a> · TJ Maxx · [^—]*— 1 PO ·/); assert.equal(row('70-769857'), 'ob-intr ob-intr-end', 'its own truck');
+  await db.insert('outbound_orders', { customer: 'Ross', po_no: '55', status: 'planned', plan_ctns: 5, lines: [], pallets: [], load: {}, log: [] });
+  assert.equal((await req(base, 'GET', '/admin/outbound', { cookie })).text.match(/<tr data-sh-q="[^"]*55[^"]*" class="([^"]*)"/)?.[1], '', 'no load # → no truck yet');
 });

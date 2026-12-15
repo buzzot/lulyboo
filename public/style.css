@@ -4965,3 +4965,6 @@ tr.ob-intr td{background:#fbfdfb}tr.ob-sel td{background:#fff6f4}
 .chip.c-bad{background:#fdecea;color:#a5302b}
 .ob-short.open{border-color:#f0b4ae;background:#fff8f7}.ob-short .bad{color:#b3261e;font-weight:800}.ob-shimg{width:64px;height:64px;object-fit:cover;border-radius:8px}
 .ob-shdec{display:flex;flex-direction:column;gap:8px;margin-top:8px}.ob-shw{display:flex;gap:8px;flex-wrap:wrap}.ob-shw input{flex:1;min-width:140px}
+/* a truck's POs: tinted, a green bar on the left, closed by a line under its last PO — so the next row is clearly not on it */
+tr.ob-intr td{background:#f2f8f4}tr.ob-intr td:first-child,tr.ob-trh td{box-shadow:inset 4px 0 0 #5f9e78}
+tr.ob-intr-end td{border-bottom:2px solid #9cc7ad}
