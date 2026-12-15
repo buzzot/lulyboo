@@ -4985,3 +4985,5 @@ tr.ob-bshort:not(.ob-sel) td{background:#fff3df}tr.ob-bshort td:first-child{box-
 .sh-s1info{font-size:13px;color:#6b6b6b;margin:4px 0 10px}
 [data-sh-shortn]{color:#8a4a00!important;font-weight:600}
 @media (max-width:760px){.sh-print,.sh-labchk{display:none}}
+
+.sh-miss{color:#8a4a00}
