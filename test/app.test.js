@@ -8006,6 +8006,11 @@ test('outbound list: green when every carton is on pallets; amber when marked Re
   assert.equal((await db.get('outbound_orders', b.id)).status, 'ready', 'all the cartons there are on pallets → Ready by itself');
   await OB.markReady(db, await db.get('outbound_orders', b.id), { spot: 'Dock 2', by: 'Chase' });
   assert.equal((await db.get('outbound_orders', b.id)).status, 'ready');
+  { // the total matches but one item's extra cartons cover another's missing ones → not green, not Ready, a note
+    const two = await db.insert('outbound_orders', { customer: 'TJ Maxx', po_no: '555', status: 'building', pickup_date: '2026-12-28', load_no: 'CS9', plan_ctns: 14, labels_at: '2026-12-14T10:00:00Z', lines: [{ id: 'a', sku: 'AAA 001', qty: 70, upc: 10 }, { id: 'b', sku: 'BBB 001', qty: 70, upc: 10 }], pallets: [{ n: 1, items: [{ line: 'a', ctns: 8 }, { line: 'b', ctns: 6 }], ctns: 14, photo: { path: 'x' } }], load: {}, log: [] });
+    const pg0 = (await req(base, 'GET', '/admin/outbound', { cookie })).text;
+    assert.equal((await db.get('outbound_orders', two.id)).status, 'building');
+    assert.doesNotMatch(pg0.match(/<tr data-sh-q="[^"]*555[^"]*" class="([^"]*)"/)?.[1] || '', /ob-built/); assert.match(pg0, /Wrong item on a pallet\? AAA 001 \+1 · BBB 001 -1/); }
   const full = await mk('444', { status: 'building', pallets: P(1, 20) }); // e.g. 13/13 ctns but still "Building"
   await req(base, 'GET', '/admin/whs', { cookie }); assert.equal((await db.get('outbound_orders', full.id)).status, 'ready', 'the list fixes a full PO still saying Building');
   assert.equal((await db.get('outbound_orders', (await db.list('outbound_orders')).find((x) => x.po_no === '333').id)).status, 'building', 'not full → stays Building');
