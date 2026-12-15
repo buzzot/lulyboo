@@ -58,7 +58,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
   const wpage = (req, res, { title, body, back = '', wide = false }) => { const T = Tq(req);
     res.html(page({ title: T(title), req, nav: adminNav('whs'), flash: takeFlash(req, res), wide, uiLang: T.lang,
       body: html`<div class="wr ${wide ? 'wr-wide' : ''}">${back || L.allowed(req) ? html`<div class="wr-top">${back ? html`<a class="wr-back" href="${back}"><span aria-hidden="true">‹</span> ${T('Back')}</a>` : html`<span></span>`}${L.allowed(req) ? langSw(req, T) : ''}</div>` : ''}${body}</div>` })); };
-  const load = async (id) => { try { return await OB.get(db, id); } catch (e) { if (OB.isMissing(e)) throw new HttpError(400, 'Run supabase/outbound.sql in Supabase first'); throw new HttpError(404, 'Order not found'); } };
+  const load = async (id) => { try { const o = await OB.get(db, id); return OB.complete(o) ? await OB.autoReady(db, o, { config }).catch(() => o) : o; } catch (e) { if (OB.isMissing(e)) throw new HttpError(400, 'Run supabase/outbound.sql in Supabase first'); throw new HttpError(404, 'Order not found'); } };
   const purl = (o, f) => `${B}/photo/${o.id}?path=${encodeURIComponent(f.path)}`;
   const truckUrl = (o) => `${B}/truck/${encodeURIComponent(OB.truckKey(o))}`;
   const palCap = (o, p, T) => { const items = (p.items || []).map((x) => { const l = (o.lines || []).find((y) => y.id === x.line) || {}; return l.sku || l.name || ''; }).filter(Boolean).join(', ');
@@ -104,7 +104,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
   // ── warehouse: list ───────────────────────────────────────────────────────
   router.get(B, G(async (req, res) => {
     const T = Tq(req); const t = la(); let list;
-    try { list = await OB.all(db); } catch (e) { list = []; }
+    try { list = await OB.sweepReady(db, await OB.all(db), config); } catch (e) { list = []; }
     const open0 = list.filter((o) => o.status !== 'shipped');
     // every load # is a truck — one PO or several (same carrier load #) — shown as a truck card
     const trk = OB.trucks(open0).filter((g) => g.key).sort((a, b) => `${a.orders[0].pickup_date || '9'}${a.orders[0].pickup_time || ''}`.localeCompare(`${b.orders[0].pickup_date || '9'}${b.orders[0].pickup_time || ''}`));
@@ -378,8 +378,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const T = Tq(req); const o = await load(req.params.id); const { fields: f, files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 });
     const have = Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('h_')).map(([k, v]) => [k.slice(2), v]));
     try { const n = await OB.reportShort(db, o, { have, reason: f.reason, note: f.note, photo: flat(files?.photo), by: by(req), config });
-      const sm = OB.summary(n); const sc = Object.values(n.short.lines || {}).reduce((a, x) => a + (x.need - x.have), 0);
-      if (sm.pallets && sm.left <= sc && !['ready', 'loading', 'shipped'].includes(n.status)) { await OB.markReady(db, n, { spot: n.spot || '', by: by(req), config }); flash(res, 'warn', T('Reported — all other items are on pallets, the PO is marked Ready. Do not load the truck until the warehouse manager decides.')); }
+      if (OB.complete(n)) { await OB.autoReady(db, n, { by: by(req), config }); flash(res, 'warn', T('Reported — all other items are on pallets, the PO is marked Ready. Do not load the truck until the warehouse manager decides.')); }
       else flash(res, 'warn', T('Reported — the warehouse manager decides: ship short or wait. Do not load the truck yet.')); }
     catch (e) { flash(res, 'warn', /short/.test(e.message) && /column|schema/i.test(e.message) ? 'Run supabase/outbound-short.sql in Supabase first' : T.err(e.message)); }
     res.redirect(`${B}/${o.id}`);
@@ -498,7 +497,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
   </form>`;
   router.get(O, G(async (req, res) => {
     let list; let missing = false;
-    try { list = await db.list(OB.T_, { order: 'pickup_date.asc' }); } catch (e) { if (!OB.isMissing(e)) throw e; list = []; missing = true; }
+    try { list = await OB.sweepReady(db, await db.list(OB.T_, { order: 'pickup_date.asc' }), config); } catch (e) { if (!OB.isMissing(e)) throw e; list = []; missing = true; }
     const nBolw = list.filter((o) => OB.bolWarn(o)).length; const bolw = req.query.bolw === '1';
     if (bolw) list = list.filter((o) => OB.bolWarn(o));
     const t = la();

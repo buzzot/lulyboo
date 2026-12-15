@@ -194,7 +194,24 @@ async function addPallet(db, o, { items = {}, lb, h, photo = [], by = '', config
   await db.update(T_, { id: o.id }, patch);
   const next = { ...o, ...patch };
   if (first) await announce(db, config, next, 'start').catch((e) => console.error('Outbound start notice failed:', e.message));
-  return next;
+  return autoReady(db, next, { by, config });
+}
+/** Every item has all its cartons on pallets (an item reported short: all the cartons there are) → the PO is Ready by itself. */
+function complete(o) {
+  if (!['planned', 'building'].includes(o.status)) return false;
+  const s = summary(o); if (!s.pallets || !s.need) return false;
+  const sh = o.short?.status === 'open' ? o.short.lines || {} : {};
+  return s.lines.every((l) => l.got >= (sh[l.id] ? sh[l.id].have : l.need));
+}
+async function autoReady(db, o, { by = '', config = null } = {}) {
+  if (!complete(o)) return o;
+  return markReady(db, o, { spot: o.spot || '', by: by || 'Auto — all cartons on pallets', config });
+}
+/** Lists: POs whose cartons are all on pallets but still say Building are made Ready. */
+async function sweepReady(db, list, config = null) {
+  const out = [];
+  for (const o of list) out.push(complete(o) ? await autoReady(db, o, { config }).catch((e) => { console.error('Auto ready failed:', e.message); return o; }) : o);
+  return out;
 }
 async function removePallet(db, o, n, by = '') {
   if (o.status === 'shipped') throw new Error('Already shipped');
@@ -738,4 +755,4 @@ async function bolChecked(db, o, by = '') {
 }
 const bolWarn = (o) => (o.bol_check && !o.bol_check.checked ? o.bol_check.real || 0 : 0);
 
-module.exports = { reportShort, decideShort, shortOpen, shortText, SHORT_WHY, closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+module.exports = { complete, autoReady, sweepReady, reportShort, decideShort, shortOpen, shortText, SHORT_WHY, closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };

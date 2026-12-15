@@ -7068,9 +7068,10 @@ test('outbound shipping: office adds an order, warehouse builds pallets (photo e
   await post(`/admin/whs/${id}/pallet`, { [`c_${line}`]: '17', lb: '300' }, { photo: 'p2.jpg' });
   await post(`/admin/whs/${id}/pallet`, { [`c_${line}`]: '16', lb: '300' }, { photo: 'p3.jpg' });
   // ready + spot (chips learn from use); a new pallet after ready → building again
-  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Mark ready/); assert.match(pg, /Labels not printed yet/);
+  assert.equal(db.tables.outbound_orders[0].status, 'ready', 'all cartons on pallets → Ready by itself'); assert.ok(db.tables.outbound_orders[0].ready_at);
+  pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /Add the spot/); assert.match(pg, /Labels not printed yet/);
   let rr = await req(base, 'POST', `/admin/whs/${id}/ready`, { cookie: jess, form: { spot_new: 'Dock 2' } });
-  assert.equal(db.tables.outbound_orders[0].status, 'ready'); assert.equal(db.tables.outbound_orders[0].spot, 'Dock 2'); assert.ok(db.tables.notifications.some((n) => /ready at Dock 2/.test(n.title)));
+  assert.equal(db.tables.outbound_orders[0].status, 'ready'); assert.equal(db.tables.outbound_orders[0].spot, 'Dock 2'); assert.ok(db.tables.notifications.some((n) => /ready/i.test(n.title)), 'the ready notice went out when it became Ready');
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /<h1>PO 385509302<\/h1><div class="sub">S-ORD134310 · pick-up [^<]*<\/div><div class="sub">Load CS0001158524<\/div>/);
   pg = (await req(base, 'GET', '/admin/whs', { cookie: jess })).text; assert.match(pg, /class="sh-truck/, 'a PO with its own load # is its own truck'); assert.match(pg, /✓ Ready · Dock 2/);
   pg = (await req(base, 'GET', `/admin/whs/${id}`, { cookie: jess })).text; assert.match(pg, /name="spot" value="Dock 2" checked/);
@@ -7938,9 +7939,13 @@ test('outbound list: green when every carton is on pallets; amber when marked Re
   // Ready refused while cartons are missing; allowed once those cartons are reported short
   await assert.rejects(OB.markReady(db, await db.get('outbound_orders', b.id), { by: 'x' }), /6 cartons are not on a pallet yet/);
   await OB.reportShort(db, await db.get('outbound_orders', b.id), { have: { l: 14 }, by: 'Chase' });
-  assert.match((await req(base, 'GET', `/admin/whs/${b.id}`, { cookie })).text, /data-open-dialog="sh-rdy">✓ Mark ready/, 'the warehouse can mark it ready');
+  assert.equal((await db.get('outbound_orders', b.id)).status, 'building'); await req(base, 'GET', `/admin/whs/${b.id}`, { cookie });
+  assert.equal((await db.get('outbound_orders', b.id)).status, 'ready', 'all the cartons there are on pallets → Ready by itself');
   await OB.markReady(db, await db.get('outbound_orders', b.id), { spot: 'Dock 2', by: 'Chase' });
   assert.equal((await db.get('outbound_orders', b.id)).status, 'ready');
+  const full = await mk('444', { status: 'building', pallets: P(1, 20) }); // e.g. 13/13 ctns but still "Building"
+  await req(base, 'GET', '/admin/whs', { cookie }); assert.equal((await db.get('outbound_orders', full.id)).status, 'ready', 'the list fixes a full PO still saying Building');
+  assert.equal((await db.get('outbound_orders', (await db.list('outbound_orders')).find((x) => x.po_no === '333').id)).status, 'building', 'not full → stays Building');
   const pg = (await req(base, 'GET', '/admin/outbound', { cookie })).text;
   const cls = (po) => pg.match(new RegExp(`<tr data-sh-q="[^"]*${po}[^"]*" class="([^"]*)"`))?.[1] || '';
   assert.match(cls('111'), /ob-built/); assert.match(cls('222'), /ob-bshort/); assert.doesNotMatch(cls('333'), /ob-built|ob-bshort/);
