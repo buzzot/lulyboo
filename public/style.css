@@ -4978,3 +4978,10 @@ tr.ob-trh.ob-trs td{background:#f1f2f4;color:#2f3540;box-shadow:inset 0 2px 0 #c
 tr.ob-built:not(.ob-sel) td{background:#e8f5ec}tr.ob-built td:first-child{box-shadow:inset 4px 0 0 #2e8b57}
 tr.ob-bshort:not(.ob-sel) td{background:#fff3df}tr.ob-bshort td:first-child{box-shadow:inset 4px 0 0 #d98a1c}
 .ob-rshort{margin-top:4px;font-size:12.5px;font-weight:700;color:#8a4a00}.ob-rshort a{color:#8a4a00}
+
+.sh-nes{display:inline-flex;white-space:nowrap;align-self:flex-start;margin-top:6px;padding:4px 10px;border:1px solid #f0cf9c;border-radius:999px;background:#fff7ea;color:#8a4a00;font-size:13px;font-weight:600;line-height:1.2;cursor:pointer}
+.sh-mixr>span{display:flex;flex-direction:column}
+.sh-itok{color:#2e8b57}
+.sh-s1info{font-size:13px;color:#6b6b6b;margin:4px 0 10px}
+[data-sh-shortn]{color:#8a4a00!important;font-weight:600}
+@media (max-width:760px){.sh-print,.sh-labchk{display:none}}

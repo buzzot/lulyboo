@@ -304,6 +304,9 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const lbPer = one?.kg ? one.kg * 2.20462 : null;
     const spotsList = [...new Set([o.spot, ...(await OB.spots(db))].filter(Boolean))].slice(0, 8);
     const last = (o.pallets || []).length ? o.pallets[o.pallets.length - 1] : null;
+    const shDone = (l) => !!(o.short?.status === 'open' && o.short.lines?.[l.id] && l.got >= o.short.lines[l.id].have);
+    const nesOk = (l) => l.need > 0 && l.got < l.need && !(o.short?.status === 'open' && o.short.lines?.[l.id]);
+    const nesBtn = (l) => (nesOk(l) ? html`<button type="button" class="sh-nes" data-open-dialog="${`sh-s1-${l.id}`}">⚠ ${T('Not enough?')}</button>` : '');
     wpage(req, res, { title: 'Build pallets', back: B, body: html`${head(o, T)}
       ${steps(T, 0)}${tban}${shortBan(o, T, req)}
       ${o.status === 'ready' ? html`<div class="sh-ready"><b>✓ ${T('Ready')}${o.spot ? html` · <span>${o.spot}</span>` : ''}</b><span class="sub">${[o.ready_by, `${T.day(laDay(o.ready_at))} ${tm(o.ready_at)}`].filter(Boolean).join(' · ')}</span><button type="button" class="btn ghost small" data-open-dialog="sh-rdy">${o.spot ? T('Moved?') : T('Add the spot')}</button>${stagedThumbs(o, T)}</div>` : ''}
@@ -312,10 +315,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
       ${o.notes && !L.allowed(req) ? html`<div class="sh-note"><b>${T('Note')}:</b> ${o.notes}</div>` : ''}
       ${!one && s.left > 0 ? html`<p class="sh-hint">${T('Tap an item to build its pallet')}</p>` : ''}
       <div class="wr-items">${s.lines.map((l) => { const st = !l.got ? '' : l.got === l.need ? 'ok' : l.got > l.need ? 'over' : 'part';
-        const tap = !one && l.need - l.got > 0;
+        const tap = !one && l.need - l.got > 0 && !shDone(l);
         return html`<${raw(tap ? 'button type="button"' : 'div')} class="${`wr-it ${st} ${th[l.product_id] ? 'sh-hasimg' : ''} ${tap ? 'sh-tap' : ''}`}" ${tap ? raw(`data-open-dialog="sh-pal" data-sh-line="${l.id}"`) : ''}>${th[l.product_id] ? html`<img class="sh-itimg" src="${th[l.product_id]}" alt="">` : ''}<div class="wr-it-t"><b>${l.sku || l.name}</b>${l.sku && l.name ? html`<span>${l.name}</span>` : ''}<span class="sub">${fmtN(l.qty)} ${T('pcs')}${l.upc ? ` · ${l.upc} ${T('pcs/ctn')}` : ''}</span></div>
           <div class="wr-it-n"><b>${fmtN(l.got)}</b><span>/ ${fmtN(l.need)} ${T('ctns')}</span>${o.short?.status === 'open' && o.short.lines[l.id] ? html`<em class="sh-shortc">−${o.short.lines[l.id].need - o.short.lines[l.id].have} ${T('short')}</em>` : ''}</div>
-          <div class="wr-it-p"><span class="wr-prog sm ${st}"><span style="${`width:${l.need ? Math.min(100, Math.round((l.got / l.need) * 100)) : 0}%`}"></span></span><span class="sub">${l.got > l.need ? html`<b class="wr-over">+${l.got - l.need}</b>` : T('on pallets')}</span></div></${raw(tap ? 'button' : 'div')}>`; })}</div>
+          <div class="wr-it-p"><span class="wr-prog sm ${st}"><span style="${`width:${l.need ? Math.min(100, Math.round((l.got / l.need) * 100)) : 0}%`}"></span></span><span class="sub">${l.got > l.need ? html`<b class="wr-over">+${l.got - l.need}</b>` : l.got && l.got >= (o.short?.status === 'open' && o.short.lines[l.id] ? o.short.lines[l.id].have : l.need) ? html`<b class="sh-itok">✓ ${T('Ready')}</b>` : T('on pallets')}</span></div></${raw(tap ? 'button' : 'div')}>`; })}</div>
       ${s.left > 0 && o.short?.status !== 'open' ? html`<button type="button" class="sh-shortbtn" data-open-dialog="sh-short">⚠ ${T('Not enough stock?')}</button>` : ''}
       <dialog id="sh-short" class="rp-modal wr-sheet" aria-labelledby="sh-short-t"><form method="post" action="${`${B}/${o.id}/short`}" enctype="multipart/form-data" data-shrink data-busy>
         <div class="rp-top"><h2 id="sh-short-t">⚠ ${T('Not enough stock')}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
@@ -330,9 +333,9 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <a class="icon-btn sh-rel" href="${`${B}/${o.id}/labels.pdf?n=${p.n}`}" target="_blank" rel="noopener" aria-label="${T('Print label')} #${p.n}" title="${T('Print label')}">🖨</a>
         <form method="post" action="${`${B}/${o.id}/pallet/${p.n}/remove`}" data-confirm="${T('Remove pallet {n} ({c} ctns)?', { n: p.n, c: p.ctns })}"><button class="icon-btn" aria-label="${T('Remove')}">×</button></form></div>`) : html`<p class="wr-empty">${T('No pallets yet. Tap + Pallet when the first pallet is wrapped and has its sticker.')}</p>`}</div>
       <div style="height:84px"></div>
-      <div class="wr-sticky wr-two">${o.status === 'ready' ? html`<button type="button" class="btn ghost wr-big" data-open-dialog="sh-pal" ${raw(!one ? `data-sh-line="${(s.lines.find((l) => l.need - l.got > 0) || s.lines[0] || {}).id || ''}"` : '')}>+ ${P} #${nx}</button><a class="btn wr-big" href="${`${B}/${o.id}/load`}">${T('Load truck')}</a>`
-        : s.pallets && s.left <= (o.short?.status === 'open' ? Object.values(o.short.lines || {}).reduce((a, x) => a + (x.need - x.have), 0) : 0) ? html`<button type="button" class="btn ghost wr-big" data-open-dialog="sh-pal" ${raw(!one ? `data-sh-line="${(s.lines.find((l) => l.need - l.got > 0) || s.lines[0] || {}).id || ''}"` : '')}>+ ${P} #${nx}</button><button type="button" class="btn wr-big sh-go" data-open-dialog="sh-rdy">✓ ${T('Mark ready')}</button>`
-        : html`<a class="btn ghost wr-big" href="${`${B}/${o.id}/load`}">${T('Load truck')}</a><button type="button" class="btn wr-big" data-open-dialog="sh-pal" ${raw(!one ? `data-sh-line="${(s.lines.find((l) => l.need - l.got > 0) || s.lines[0] || {}).id || ''}"` : '')}>+ ${P} #${nx}</button>`}</div>
+      <div class="wr-sticky wr-two">${o.status === 'ready' ? html`<button type="button" class="btn ghost wr-big" data-open-dialog="sh-pal" ${raw(!one ? `data-sh-line="${(s.lines.find((l) => l.need - l.got > 0 && !shDone(l)) || s.lines[0] || {}).id || ''}"` : '')}>+ ${P} #${nx}</button><a class="btn wr-big" href="${`${B}/${o.id}/load`}">${T('Load truck')}</a>`
+        : s.pallets && s.left <= (o.short?.status === 'open' ? Object.values(o.short.lines || {}).reduce((a, x) => a + (x.need - x.have), 0) : 0) ? html`<button type="button" class="btn ghost wr-big" data-open-dialog="sh-pal" ${raw(!one ? `data-sh-line="${(s.lines.find((l) => l.need - l.got > 0 && !shDone(l)) || s.lines[0] || {}).id || ''}"` : '')}>+ ${P} #${nx}</button><button type="button" class="btn wr-big sh-go" data-open-dialog="sh-rdy">✓ ${T('Mark ready')}</button>`
+        : html`<a class="btn ghost wr-big" href="${`${B}/${o.id}/load`}">${T('Load truck')}</a><button type="button" class="btn wr-big" data-open-dialog="sh-pal" ${raw(!one ? `data-sh-line="${(s.lines.find((l) => l.need - l.got > 0 && !shDone(l)) || s.lines[0] || {}).id || ''}"` : '')}>+ ${P} #${nx}</button>`}</div>
       <dialog id="sh-rdy" class="rp-modal wr-sheet" aria-labelledby="sh-rdy-t"><form method="post" action="${`${B}/${o.id}/ready`}" enctype="multipart/form-data" data-shrink data-busy>
         <div class="rp-top"><h2 id="sh-rdy-t">${o.status === 'ready' ? T('Where are the pallets?') : T('Mark ready')}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
         <p class="sub">${T('{n} pallets, wrapped and labelled.', { n: s.pallets })} ${T('Where are the pallets? (optional)')}</p>
@@ -343,17 +346,25 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <button class="btn wr-big sh-go">${o.status === 'ready' ? T('Save') : `✓ ${T('Mark ready')}`}</button></form></dialog>
       <dialog id="sh-pal" class="rp-modal wr-sheet" aria-labelledby="sh-pal-t"><form method="post" action="${`${B}/${o.id}/pallet`}" enctype="multipart/form-data" data-shrink data-busy data-snap-msg="${T('Add at least one photo of')}" data-snap-and="${T('and')}">
         <div class="rp-top"><h2 id="sh-pal-t">${P} #${nx}${s.plan.plt ? html` <span class="sub">${T('of {n}', { n: Math.max(s.plan.plt, nx) })}</span>` : ''}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
-        ${one ? html`<label class="wr-fld">${T('Cartons of {s}', { s: one.sku || one.name })}<input name="${`c_${one.id}`}" type="number" inputmode="numeric" min="1" max="9999" required class="wr-num" data-wr-num></label>`
+        ${one ? html`<label class="wr-fld">${T('Cartons of {s}', { s: one.sku || one.name })}<input name="${`c_${one.id}`}" type="number" inputmode="numeric" min="1" max="9999" required class="wr-num" data-wr-num></label>${nesBtn(one)}`
         : html`<div class="sh-mix" data-sh-mix><span class="wr-fl">${T('Cartons on this pallet')} <span class="sh-mixtag" data-sh-mixtag hidden>${T('MIXED')}</span></span>
-          ${s.lines.map((l) => html`<div class="sh-mixr" data-sh-row="${l.id}" hidden><span><b>${l.sku || l.name}</b><span class="sub">${T('{n} left', { n: Math.max(0, l.need - l.got) })}</span></span><input name="${`c_${l.id}`}" type="number" inputmode="numeric" min="1" max="9999" required disabled class="wr-num sm"><button type="button" class="icon-btn sh-rm" data-sh-rm aria-label="${T('Remove')}">×</button></div>`)}
+          ${s.lines.map((l) => html`<div class="sh-mixr" data-sh-row="${l.id}" hidden><span><b>${l.sku || l.name}</b><span class="sub">${T('{n} left', { n: Math.max(0, l.need - l.got) })}</span>${nesBtn(l)}</span><input name="${`c_${l.id}`}" type="number" inputmode="numeric" min="1" max="9999" required disabled class="wr-num sm"><button type="button" class="icon-btn sh-rm" data-sh-rm aria-label="${T('Remove')}">×</button></div>`)}
           <div class="sh-add"><button type="button" class="sh-addbtn" data-sh-add>${T('+ Add another item (mixed pallet)')}</button>
-            <div class="sh-addl" data-sh-addl hidden><span class="sub">${T('Best: one item per pallet — mix only a few leftover cartons.')}</span><div class="wr-quick">${s.lines.map((l) => html`<button type="button" class="wr-chip" data-sh-addline="${l.id}" ${l.need - l.got > 0 ? '' : raw('data-sh-done')}>${l.sku || l.name} · ${T('{n} left', { n: Math.max(0, l.need - l.got) })}</button>`)}</div></div></div></div>`}
+            <div class="sh-addl" data-sh-addl hidden><span class="sub">${T('Best: one item per pallet — mix only a few leftover cartons.')}</span><div class="wr-quick">${s.lines.map((l) => html`<button type="button" class="wr-chip" data-sh-addline="${l.id}" ${l.need - l.got > 0 && !shDone(l) ? '' : raw('data-sh-done')}>${l.sku || l.name} · ${T('{n} left', { n: Math.max(0, l.need - l.got) })}</button>`)}</div></div></div></div>`}
         ${L.allowed(req) || ST.isWhMgr(roleOf(req)) ? '' : html`<div class="sh-wt"><label class="wr-fld">${T('Weight')} <span class="sub">${T('lb · optional')}</span><input name="lb" type="number" inputmode="numeric" min="0" max="5000" ${lbPer ? raw(`placeholder="~${Math.round(lbPer * (one.need - one.got > 0 && s.plan.plt > s.pallets ? Math.ceil((one.need - one.got) / (s.plan.plt - s.pallets)) : last?.ctns || 1) + 45)}"`) : ''}></label><label class="wr-fld">${T('Height')} <span class="sub">${T('in · optional')}</span><input name="h" type="number" inputmode="numeric" min="0" max="120"></label></div>`}
         <button type="button" class="btn ghost sh-print" data-sh-print="${`${B}/${o.id}/labels.pdf`}" data-sh-print-need="${T('Enter the cartons first')}">🖨 ${T('Print label')} <span class="sub">${T('with these cartons')}</span></button>
         <div class="sh-labchk"><label><input type="checkbox" required> <span>${T('Pallet label on (2 sides)')}</span></label></div>
         ${snap('photo', 'Photo of the wrapped pallet', 'required', false, true, T, 'The sticker must be readable in the photo')}
         <p class="wr-need" data-snap-need role="status"></p>
-        <button class="btn wr-big" data-snap-go>${T('Save pallet')}</button></form></dialog>` });
+        <button class="btn wr-big" data-snap-go>${T('Save pallet')}</button></form></dialog>
+      ${s.lines.filter(nesOk).map((l) => html`<dialog id="${`sh-s1-${l.id}`}" class="rp-modal wr-sheet" aria-labelledby="${`sh-s1t-${l.id}`}"><form method="post" action="${`${B}/${o.id}/short`}" enctype="multipart/form-data" data-shrink data-busy>
+        <div class="rp-top"><h2 id="${`sh-s1t-${l.id}`}">⚠ ${T('Not enough')} · ${l.sku || l.name}</h2><button type="button" class="icon-btn" data-close-dialog aria-label="${T('Close')}">×</button></div>
+        <p class="sub">${T('order')}: ${fmtN(l.need)} ${T('ctns')} · ${T('on pallets')}: ${fmtN(l.got)}</p>
+        <label class="sh-shrow"><span><b>${T('How many cartons are there in total?')}</b><span class="sub" data-sh-shortn data-need="${l.need}" data-t="${T('{n} short')}"></span></span><input name="${`h_${l.id}`}" type="number" inputmode="numeric" min="${l.got || 0}" max="${l.need - 1}" value="${l.got}" required class="wr-num sm" data-sh-have></label>
+        <div class="sh-spots" role="radiogroup" aria-label="${T('Why')}">${Object.entries(OB.SHORT_WHY).map(([k, v], i) => html`<label class="sh-spot"><input type="radio" name="reason" value="${k}" ${i ? '' : raw('checked')}><span>${T(v)}</span></label>`)}</div>
+        <label class="wr-fld">${T('Note')} <span class="sub">${T('optional')}</span><input name="note" maxlength="300" autocomplete="off"></label>
+        <p class="sh-s1info">${T('If all other items are on pallets, the PO is marked Ready. The warehouse manager is told right away.')}</p>
+        <button class="btn wr-big sh-go">✓ ${T('Confirm and inform')}</button></form></dialog>`)}` });
   }));
   router.post(`${B}/:id/pallet`, G(async (req, res) => {
     const T = Tq(req); const o = await load(req.params.id);
@@ -366,7 +377,10 @@ module.exports = function outboundRoutes(router, { db, config }) {
   router.post(`${B}/:id/short`, G(async (req, res) => {
     const T = Tq(req); const o = await load(req.params.id); const { fields: f, files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 });
     const have = Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('h_')).map(([k, v]) => [k.slice(2), v]));
-    try { await OB.reportShort(db, o, { have, reason: f.reason, note: f.note, photo: flat(files?.photo), by: by(req), config }); flash(res, 'warn', T('Reported — the warehouse manager decides: ship short or wait. Do not load the truck yet.')); }
+    try { const n = await OB.reportShort(db, o, { have, reason: f.reason, note: f.note, photo: flat(files?.photo), by: by(req), config });
+      const sm = OB.summary(n); const sc = Object.values(n.short.lines || {}).reduce((a, x) => a + (x.need - x.have), 0);
+      if (sm.pallets && sm.left <= sc && !['ready', 'loading', 'shipped'].includes(n.status)) { await OB.markReady(db, n, { spot: n.spot || '', by: by(req), config }); flash(res, 'warn', T('Reported — all other items are on pallets, the PO is marked Ready. Do not load the truck until the warehouse manager decides.')); }
+      else flash(res, 'warn', T('Reported — the warehouse manager decides: ship short or wait. Do not load the truck yet.')); }
     catch (e) { flash(res, 'warn', /short/.test(e.message) && /column|schema/i.test(e.message) ? 'Run supabase/outbound-short.sql in Supabase first' : T.err(e.message)); }
     res.redirect(`${B}/${o.id}`);
   }));

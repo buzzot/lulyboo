@@ -227,7 +227,9 @@ async function reportShort(db, o, { have = {}, reason = 'stock', note = '', phot
   }
   if (!Object.keys(lines).length) throw new Error('Enter how many cartons there are of the item that is short (fewer than the order)');
   const ph = await store(db, o.id, photo, 'short');
-  const short = { status: 'open', reason: SHORT_WHY[reason] ? reason : 'other', note: String(note || '').trim().slice(0, 300), lines, photos: ph, at: now(), by };
+  const prev = o.short?.status === 'open' ? o.short : null;
+  const nt = String(note || '').trim().slice(0, 300);
+  const short = { status: 'open', reason: SHORT_WHY[reason] ? reason : 'other', note: prev?.note && nt ? `${prev.note} · ${nt}` : nt || prev?.note || '', lines: { ...(prev?.lines || {}), ...lines }, photos: [...(prev?.photos || []), ...ph], at: prev?.at || now(), by: prev?.by || by };
   const next = { ...o, short };
   await db.update(T_, { id: o.id }, { short, log: log(o, by, `Not enough stock (${SHORT_WHY[short.reason]}): ${shortText(next)}${short.note ? ` — ${short.note}` : ''}`), updated_at: now() });
   await shortNotice(db, config, next, 'report').catch((e) => console.error('Short notice failed:', e.message));

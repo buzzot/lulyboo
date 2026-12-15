@@ -7899,6 +7899,33 @@ test('outbound list: every load # is its own truck (one PO too) — a PO never l
   assert.match(p2, /Not on a truck yet · no load #<\/b> — 1 PO/); assert.ok(p2.indexOf('Not on a truck yet') < p2.indexOf('Truck · Load'), 'its own section, first');
 });
 
+test('shipping: "Not enough?" on one item from the pallet popup — reports it, adds to an open report, marks the PO Ready when everything else is on pallets', async (t) => {
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Carlos', username: 'wk2', email: 'wk2@x.com', role: 'warehouse', password: 'temp-pass-1234' } });
+  const l = ck(await req(base, 'POST', '/admin/login', { form: { username: 'wk2', password: 'temp-pass-1234' } }));
+  const wk = ck(await req(base, 'POST', '/admin/profile/password', { cookie: l, form: { password: 'wk2-pass-56789', confirm: 'wk2-pass-56789' } }));
+  const o = await db.insert('outbound_orders', { customer: 'Burlington', po_no: '1', status: 'building', plan_ctns: 13, labels_at: '2026-12-14T10:00:00Z',
+    lines: [{ id: 'l1', sku: 'BBT 001', qty: 48, upc: 12 }, { id: 'l2', sku: 'BTB 001', qty: 60, upc: 12 }, { id: 'l3', sku: 'CT 001', qty: 48, upc: 12 }],
+    pallets: [{ n: 1, items: [{ line: 'l1', ctns: 4 }], ctns: 4, at: '2026-12-15T10:00:00Z' }, { n: 2, items: [{ line: 'l2', ctns: 4 }, { line: 'l3', ctns: 2 }], ctns: 6, at: '2026-12-15T10:00:00Z' }], load: {}, log: [] });
+  let pg = (await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text;
+  assert.match(pg, /data-open-dialog="sh-s1-l2"/); assert.match(pg, /data-open-dialog="sh-s1-l3"/); assert.doesNotMatch(pg, /data-open-dialog="sh-s1-l1"/);
+  assert.match(pg, /id="sh-s1-l2"[\s\S]*?name="h_l2"[^>]*value="4"/); assert.match(pg, /Confirm and inform/);
+  assert.match(pg, /class="sh-print"|sh-print/); assert.match(pg, /sh-labchk/); // hidden on phones by CSS
+  // BTB short: still CT missing → not Ready
+  const post = async (f) => { const fd = new FormData(); for (const [k, v] of Object.entries(f)) fd.append(k, v); return fetch(`${base}/admin/whs/${o.id}/short`, { method: 'POST', headers: { cookie: wk }, body: fd, redirect: 'manual' }); };
+  assert.equal((await post({ h_l2: '4', reason: 'stock' })).status, 303);
+  let O = await db.get('outbound_orders', o.id); assert.equal(O.status, 'building'); assert.deepEqual(Object.keys(O.short.lines), ['l2']);
+  pg = (await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text; assert.doesNotMatch(pg, /data-open-dialog="sh-s1-l2"/);
+  assert.match(pg, /data-sh-line="l3"/); assert.doesNotMatch(pg, /data-sh-line="l2"/); // the short item with all there is on pallets can't be tapped
+  // CT short too: added to the open report; now everything there is on pallets → Ready
+  assert.equal((await post({ h_l3: '2', reason: 'damaged', note: 'wet' })).status, 303);
+  O = await db.get('outbound_orders', o.id); assert.deepEqual(Object.keys(O.short.lines).sort(), ['l2', 'l3']); assert.equal(O.short.status, 'open');
+  assert.equal(O.status, 'ready'); assert.ok(O.ready_at);
+  pg = (await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text; assert.match(pg, /✓ Ready/); assert.match(pg, /do not load the truck/);
+});
+
 test('outbound list: green when every carton is on pallets; amber when marked Ready but cartons are short — Ready is allowed for the short cartons only', async (t) => {
   const OB = require('../src/outbound');
   const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());

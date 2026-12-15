@@ -3884,3 +3884,11 @@
   try { d.showModal(); } catch (e) { /* ignore */ }
   d.addEventListener('cancel', function () { location.href = location.pathname; });
 })();
+
+// Shipping: on phones the print button and the 2-sides label check are hidden (no printer there); "not enough" popup shows the cartons short live
+(function () {
+  if (window.matchMedia && window.matchMedia('(max-width:760px)').matches) document.querySelectorAll('.sh-labchk input[required]').forEach(function (i) { i.required = false; });
+  function upd(inp) { var f = inp.form; var t = f && f.querySelector('[data-sh-shortn]'); if (!t) return; var n = Number(t.getAttribute('data-need')) - Number(inp.value || 0); t.textContent = inp.value !== '' && n > 0 ? '→ ' + t.getAttribute('data-t').replace('{n}', n) : ''; }
+  document.querySelectorAll('[data-sh-have]').forEach(upd);
+  document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-sh-have]')) upd(e.target); });
+})();
