@@ -7852,6 +7852,11 @@ test('shipping: not enough stock — the warehouse reports it, warning + email t
   const wk = await user('wkr', 'warehouse', 'wkr@lulyboo.com'); const mg = await user('mgr', 'whmanager', 'mgr@lulyboo.com'); await user('lead', 'whlead', 'lead@lulyboo.com');
   const o = await db.insert('outbound_orders', { customer: 'Burlington', po_no: '385509301', status: 'planned', pickup_date: '2026-12-16', plan_ctns: 26, labels_at: '2026-12-14T10:00:00Z', lines: [{ id: 'l1', sku: 'SGNB 001', qty: 240, upc: 24 }, { id: 'l2', sku: 'BT 001', qty: 160, upc: 10 }], pallets: [], load: {}, log: [] });
   assert.match((await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text, /Not enough stock\?/);
+  { // the dialog lists only items not fully on pallets; button is "Confirm and inform"
+    await db.update('outbound_orders', { id: o.id }, { pallets: [{ n: 1, items: [{ line: 'l2', ctns: 16 }], ctns: 16, at: '2026-12-15T10:00:00Z', by: 'wkr' }] });
+    const pg = (await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text; const dlg = pg.slice(pg.indexOf('id="sh-short"'), pg.indexOf('</dialog>', pg.indexOf('id="sh-short"')));
+    assert.match(dlg, /name="h_l1"[^>]*max="10"/); assert.doesNotMatch(dlg, /name="h_l2"/); assert.match(dlg, /Confirm and inform/);
+    await db.update('outbound_orders', { id: o.id }, { pallets: [] }); }
   // the warehouse reports: SGNB 6 of 10 cartons
   const fd = new FormData(); fd.append('h_l1', '6'); fd.append('h_l2', ''); fd.append('reason', 'stock'); fd.append('note', 'only 6 on the shelf');
   assert.equal((await fetch(`${base}/admin/whs/${o.id}/short`, { method: 'POST', headers: { cookie: wk }, body: fd, redirect: 'manual' })).status, 303);
