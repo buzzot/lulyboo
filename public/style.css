@@ -5035,3 +5035,4 @@ tr.wh-short td{background:#fffaf3}tr.wh-short td:first-child{box-shadow:inset 4p
 .rv-wm{background:#fde8e6;color:#b3261e;font-weight:700;border-radius:999px;padding:3px 10px;font-size:13px}
 .rv-wa{display:flex;align-items:center;gap:8px;justify-content:flex-end}.rv-wa .iv-btn{margin-left:0}
 @media (max-width:760px){.rv-wl li{grid-template-columns:44px minmax(0,1fr);}.rv-wn,.rv-wa{grid-column:2;justify-content:flex-start}}
+.ob-poc,.ob-poc a,.ob-poc b{white-space:nowrap}
