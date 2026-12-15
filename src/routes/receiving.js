@@ -427,7 +427,7 @@ module.exports = function receivingRoutes(router, { db, config }) {
     const ivDlg = (l) => { const v = ivs[l.id]; if (!v) return ''; const { k, d } = v; const id = `iv-${l.id}`; const act = `${A}/${rc.id}/inv/${l.id}`;
       const opts = [...(wm ? [] : [['sup', 'Supplier', 'email']]), ['mgr', 'WH manager + lead', 'email'], ['team', 'Warehouse team', 'message']];
       const att = (a) => html`<div class="iv-att">${a}</div>`;
-      return html`<dialog id="${id}" class="rp-modal iv-dlg" aria-labelledby="${`${id}-t`}"><div class="iv-in">
+      return html`<dialog id="${id}" class="rp-modal iv-dlg" ${String(req.query.iv || '') === String(l.id) ? raw('data-autoopen') : ''} aria-labelledby="${`${id}-t`}"><div class="iv-in">
         <div class="rp-top"><h2 id="${`${id}-t`}">Investigate · ${l.sku || l.name} · ${k.missing} carton${k.missing === 1 ? '' : 's'} missing</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>
         <div class="iv-seg" role="radiogroup" aria-label="Who to ask">${opts.map(([v, t, s2], i) => html`<label><input type="radio" name="${`${id}-who`}" value="${v}" ${i ? '' : raw('checked')}><span>${t}<small>${s2}</small></span></label>`)}</div>
         ${wm ? '' : html`<form method="post" action="${act}" class="iv-p iv-sup" data-busy><input type="hidden" name="to" value="sup">
@@ -459,7 +459,9 @@ module.exports = function receivingRoutes(router, { db, config }) {
         ${live ? kpi(fmtN(s.lines.reduce((a, l) => a + Math.max(0, l.expected - l.got), 0)), 'cartons to go', `${s.lines.length - s.started} item${s.lines.length - s.started === 1 ? '' : 's'} not started`) : kpi(short ? sign(short) : '0', 'short', short ? `${s.diffs.filter((l) => l.diff < 0).length} item(s)` : 'nothing missing', short ? 'bad' : 'ok')}
         ${live ? kpi(rc.arrival?.time || tm(rc.started_at), 'arrived', rc.seal_no ? `seal ${rc.seal_no}` : '') : kpi(over ? sign(over) : '0', 'over', over ? `${s.diffs.filter((l) => l.diff > 0).length} item(s)` : 'no extras', over ? 'warn' : 'ok')}
       </div>
-      ${!live && s.diffs.length ? html`<div class="rv-alert"><b>${s.diffs.length} item${s.diffs.length > 1 ? 's' : ''} different from the packing list.</b> Check the notes and photos below before you mark it delivered — shortages are noted on the supplier's record.</div>` : ''}
+      ${!live && s.diffs.length ? (() => { const sl = s.lines.filter((l) => l.expected > l.got); const miss = sl.reduce((a, l) => a + (l.expected - l.got), 0);
+        return html`<div class="rv-alert" id="iv"><b>${miss ? `${fmtN(miss)} carton${miss === 1 ? '' : 's'} missing — ` : ''}${s.diffs.length} item${s.diffs.length > 1 ? 's' : ''} different from the packing list.</b> Check the notes and photos${sl.length && Object.keys(ivs).length ? ', and investigate' : ' below'} before you mark it delivered — shortages are noted on the supplier's record.
+        ${sl.length ? html`<div class="rv-its">${sl.map((l) => html`<div class="rv-iti"><span><b>${l.sku || l.name}</b> <span class="sub">${l.sku ? l.name : ''}${l.po ? ` · PO ${l.po}` : ''}</span></span><span class="rv-itn">−${fmtN(l.expected - l.got)}</span>${ivs[l.id] ? html`<button type="button" class="iv-btn" data-open-dialog="${`iv-${l.id}`}">🔍 Investigate</button>` : ''}</div>`)}</div>` : ''}</div>`; })() : ''}
       ${rc.seal_off ? html`<div class="rv-alert bad"><b>Seal number doesn't match.</b> The warehouse read ${rc.seal_no}, the shipping documents say ${es}. Check the container photos.</div>` : ''}
       <div class="rv-grid"><div class="rv-maincol">
         <section class="card rv-items"><div class="rv-sh"><h2 class="sec">Count by item</h2><span class="sub">${s.lines.length} item${s.lines.length === 1 ? '' : 's'} · ${fmtN(s.expected)} cartons on the packing list</span></div>

@@ -3892,3 +3892,6 @@
   document.querySelectorAll('[data-sh-have]').forEach(upd);
   document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('[data-sh-have]')) upd(e.target); });
 })();
+
+// Receiving review: ?iv=<line> opens that item's Investigate popup (from the Warehouse page)
+(function () { var d = document.querySelector('dialog.iv-dlg[data-autoopen]'); if (d && d.showModal) { try { d.showModal(); } catch (e) { /* ignore */ } } })();

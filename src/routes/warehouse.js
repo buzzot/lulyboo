@@ -134,7 +134,13 @@ module.exports = function warehouseRoutes(router, { db, config }) {
     const kWeek = open.filter((x) => x.d.date && x.d.date <= wkEnd && x.d.date >= today);
     const risk = open.filter((x) => x.risk); const docs = rows.filter((x) => x.state === 'docs');
     const lastResp = rows.map((x) => x.d).filter((d) => d.resp_email).sort((a, b) => String(b.log?.at(-1)?.at || '').localeCompare(String(a.log?.at(-1)?.at || '')))[0] || {};
-    const groups = [['Today', (x) => x.d.date === today], ['Tomorrow', (x) => x.d.date === tmr], ['This week', (x) => x.d.date > tmr && x.d.date <= wkEnd], ['Later', (x) => x.d.date > wkEnd], ['Past due — not delivered', (x) => x.d.date && x.d.date < today], ['Delivery not booked yet', (x) => !x.d.date]];
+    // the warehouse submitted its count → delivered in fact, waiting for the office to review (and maybe investigate)
+    const sub = (x) => rcOf(x)?.status === 'submitted';
+    const fmtN = (n) => Number(n || 0).toLocaleString('en-US');
+    const shortOf = (x) => { const rc = rcOf(x); if (!rc) return []; return RV.summary(rc).lines.filter((l) => l.expected > l.got).map((l) => ({ ...l, miss: l.expected - l.got })); };
+    const ivBtn = (x) => { const sl = shortOf(x); if (!sl.length) return '';
+      const rc = rcOf(x); return html`<a class="btn small wh-iv" href="${`/admin/warehouse/receipts/${rc.id}${sl.length === 1 ? `?iv=${encodeURIComponent(sl[0].id)}` : '#iv'}`}">🔍 Investigate</a>`; };
+    const groups = [['Unloaded — count to review', sub], ['Today', (x) => x.d.date === today], ['Tomorrow', (x) => x.d.date === tmr], ['This week', (x) => x.d.date > tmr && x.d.date <= wkEnd], ['Later', (x) => x.d.date > wkEnd], ['Past due — not delivered', (x) => x.d.date && x.d.date < today], ['Delivery not booked yet', (x) => !x.d.date]].map(([g, fn], i) => [g, i ? (x) => !sub(x) && fn(x) : fn]);
     const STATE = { to_confirm: ['To confirm', 'warn'], confirmed: ['Confirmed', 'ok'], planned: ['Planned', 'bk'], unplanned: ['Not booked', ''] };
     const lfdTag = (x) => (x.lfd ? html`<span class="wh-lfd ${x.r.delivered ? '' : x.lfdLeft < 0 ? 'bad' : x.lfdLeft <= 1 ? 'bad' : x.lfdLeft <= 3 ? 'warn' : ''}" title="Last free day at the port">LFD ${sh(x.lfd)}${x.r.delivered ? '' : x.lfdLeft < 0 ? ` · ${-x.lfdLeft}d over` : x.lfdLeft === 0 ? ' · today' : ` · ${x.lfdLeft}d`}</span>` : html`<span class="sub">LFD —</span>`);
     // POD: the arrival photos from the warehouse count — container (number + seal) and the driver's signed papers — in the photo viewer
@@ -184,6 +190,16 @@ module.exports = function warehouseRoutes(router, { db, config }) {
       return html`<div class="wh-cl"><a class="wh-cm" href="${ru || shpUrl(x)}" title="${ru ? `Warehouse receiving · ${ref}` : `Shipment ${ref}`}"><b>${ref}</b></a><span class="sub"> · ${x.r.c.box || ''}</span>${ru ? html`<a class="wh-shp" href="${shpUrl(x)}" title="${`Shipment ${ref} — documents, customs, costs`}" aria-label="${`Open shipment ${ref}`}">${require('../views/icons').icon('ship', 14)}</a>` : ''}
         ${cno(x) && ref.replace(/\s/g, '') === cno(x) ? '' : html`<div class="wh-cno">${cno(x) ? html`<span class="cu-mono">${fmtC(cno(x))}</span>` : html`<span class="sub">no container no. yet</span>`}</div>`}</div>`; };
     const row = (x) => { const s = STATE[x.state] || STATE.unplanned; const c = x.r.c;
+      if (sub(x)) { const rc = rcOf(x); const sm = RV.summary(rc); const sl = shortOf(x); const miss = sl.reduce((a, l) => a + l.miss, 0);
+        return html`<tr id="${`c-${c.id}`}" class="${sl.length ? 'wh-short' : ''}">
+        <td class="wh-when">${x.d.date ? html`<b>${wk(x.d.date)} ${sh(x.d.date)}</b><div class="sub">${x.d.time || ''}</div>` : html`<span class="sub">—</span>`}</td>
+        <td>${contCell(x)}</td>
+        <td class="r wh-nw">${fmtN(sm.got)}<span class="sub"> / ${fmtN(sm.expected)} ctns</span><div class="sub">${sm.pallets} pallet${sm.pallets === 1 ? '' : 's'}${sm.lines.some((l) => (l.pallets || []).some((p) => p.loose)) ? ' + loose' : ''}</div></td>
+        <td>Unloaded ${sh(rc.started_at)}<div class="sub">${hm(rc.started_at)} – ${hm(rc.submitted_at)} · by ${rc.submitted_by || rc.started_by || '—'}</div></td>
+        <td><span class="cp-tag info">Delivered · to review</span>${miss ? html`<div class="wh-miss">⚠ ${fmtN(miss)} carton${miss === 1 ? '' : 's'} missing · ${sl.map((l) => l.sku || l.name).slice(0, 3).join(', ')}${sl.length > 3 ? ` +${sl.length - 3}` : ''}</div>` : ''}${sm.diffs.some((l) => l.diff > 0) ? html`<div class="sub">+${fmtN(sm.diffs.filter((l) => l.diff > 0).reduce((a, l) => a + l.diff, 0))} over</div>` : ''}</td>
+        <td>${docTiles(x)}</td>
+        <td class="sub">${x.d.resp_name || x.d.resp_email || '—'}</td>
+        <td class="r wh-act">${ivBtn(x)}${rcCell(x)}</td></tr>`; }
       return html`<tr id="${`c-${c.id}`}" class="${x.risk ? 'risk' : ''}">
         <td class="wh-when">${x.d.date ? html`<b>${wk(x.d.date)} ${sh(x.d.date)}</b><div class="sub">${x.d.time || 'time tbc'}</div>` : html`<span class="sub">—</span>`}</td>
         <td>${contCell(x)}</td>
@@ -229,7 +245,7 @@ module.exports = function warehouseRoutes(router, { db, config }) {
             <form method="post" action="${`${BASE}/inbox/${m.id}/dismiss`}" class="inline"><button class="link small">Not a delivery</button></form></div>`)}</section>` : ''}
         <section class="card"><div class="in-sh"><h3 class="in-h">Deliveries</h3><span class="sub">CC <b>${WH.inbox()}</b> on trucker emails — read and filed automatically · Telegram 7:00 today, 15:00 tomorrow</span></div>
           ${open.length ? html`<div class="ss-wrap"><table class="ss-t wh-t"><thead><tr><th>Delivery</th><th>Container</th><th class="r">Cargo</th><th>Port</th><th>Plan</th><th>Documents</th><th>Receives</th><th></th></tr></thead>
-            ${groups.map(([g, fn]) => { const xs = open.filter(fn).sort((a, b) => String(a.d.date || a.r.eta || '').localeCompare(String(b.d.date || b.r.eta || '')) || String(a.d.time || '').localeCompare(String(b.d.time || ''))); return xs.length ? html`<tbody><tr class="wh-grp"><th colspan="8">${g} <span class="sub">${xs.length}</span></th></tr>${xs.map(row)}</tbody>` : ''; })}</table></div>` : html`<p class="d-empty">Nothing on its way to the warehouse.</p>`}</section>
+            ${groups.map(([g, fn]) => { const xs = open.filter(fn).sort((a, b) => String(a.d.date || a.r.eta || '').localeCompare(String(b.d.date || b.r.eta || '')) || String(a.d.time || '').localeCompare(String(b.d.time || ''))); return xs.length ? html`<tbody><tr class="${`wh-grp ${g.startsWith('Unloaded') ? 'wh-grp-rv' : ''}`}"><th colspan="8">${g} <span class="sub">${xs.length}</span></th></tr>${xs.map(row)}</tbody>` : ''; })}</table></div>` : html`<p class="d-empty">Nothing on its way to the warehouse.</p>`}</section>
         ${docs.length ? html`<section class="card"><div class="in-sh"><h3 class="in-h">Documents to collect</h3><span class="sub">Delivered — POD and warehouse receipt still missing</span></div>${docs.map(docRow)}</section>` : ''}
         ${done.length ? html`<section class="card"><div class="in-sh"><h3 class="in-h">Received · last 3 weeks</h3><span class="sub">The container opens the warehouse count · ${require('../views/icons').icon('ship', 13)} opens the shipment</span></div>
           <div class="ss-wrap"><table class="ss-t wh-t wh-rt"><thead><tr><th>Received</th><th>Container</th><th class="r">Cargo</th><th>Unloading</th><th>Count</th><th>Documents</th><th>Received by</th><th></th></tr></thead>

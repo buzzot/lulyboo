@@ -6151,6 +6151,13 @@ test('receiving: 🔍 Investigate missing cartons — email the supplier (packin
   assert.match(pg, /name="mail_to" value="sales@nb-baby\.com"/); assert.match(pg, /value="PO 600023 — 4 cartons of WTA 001 missing"/); assert.match(pg, /📎 Packing list · PL-600023\.pdf/);
   assert.match(pg, /name="mail_to" value="diego@lulyboo\.com, ana@lulyboo\.com"/); assert.match(pg, /value="jess@lulyboo\.com"/); assert.match(pg, /MSCU7734120 — 4 cartons of WTA 001 missing, please check/); assert.match(pg, /Item photo · WTA 001/);
   assert.match(pg, /Warehouse team — carlos/);
+  { // Warehouse page: submitted count → its own group, Delivered · to review, what's missing, Investigate straight to the popup
+    const wh = (await req(base, 'GET', '/admin/warehouse', { cookie: owner })).text;
+    assert.match(wh, /Unloaded — count to review/); assert.match(wh, /Delivered · to review/); assert.match(wh, /⚠ 4 cartons missing · WTA 001/);
+    assert.match(wh, new RegExp(`href="/admin/warehouse/receipts/${rc.id}\\?iv=${a.id}">🔍 Investigate`)); assert.ok(wh.indexOf('Unloaded — count to review') < wh.indexOf('MSCU'), 'listed there');
+    assert.doesNotMatch(wh.slice(wh.indexOf('Past due')), /MSCU7734120/, 'not under Past due');
+    const rv = (await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}?iv=${a.id}`, { cookie: owner })).text;
+    assert.match(rv, /4 cartons missing — 1 item different/); assert.match(rv, /class="rv-iti"/); assert.match(rv, /class="rp-modal iv-dlg" data-autoopen/); }
   const act = `/admin/warehouse/receipts/${rc.id}/inv/${a.id}`;
   // supplier: email with the packing list, cc marsel@
   assert.equal((await req(base, 'POST', act, { cookie: owner, form: { to: 'sup', mail_to: 'sales@nb-baby.com', cc: 'marsel@lulyboo.com', subject: 'PO 600023 — 4 cartons of WTA 001 missing', body: 'Hello, PO 600023 — 4 cartons missing.' } })).status, 303);
