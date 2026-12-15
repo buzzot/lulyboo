@@ -6157,7 +6157,7 @@ test('receiving: 🔍 Investigate missing cartons — email the supplier (packin
     assert.match(wh, new RegExp(`href="/admin/warehouse/receipts/${rc.id}\\?iv=${a.id}">🔍 Investigate`)); assert.ok(wh.indexOf('Unloaded — count to review') < wh.indexOf('MSCU'), 'listed there');
     assert.doesNotMatch(wh.slice(wh.indexOf('Past due')), /MSCU7734120/, 'not under Past due');
     const rv = (await req(base, 'GET', `/admin/warehouse/receipts/${rc.id}?iv=${a.id}`, { cookie: owner })).text;
-    assert.match(rv, /4 cartons missing — 1 item different/); assert.match(rv, /class="rv-iti"/); assert.match(rv, /class="rp-modal iv-dlg" data-autoopen/); }
+    assert.match(rv, /<b>4 cartons missing<\/b>/); assert.match(rv, /1 item different from the packing list/); assert.match(rv, /class="rv-wl"/); assert.match(rv, /class="rv-wm">−4/); assert.match(rv, /class="rp-modal iv-dlg" data-autoopen/); }
   const act = `/admin/warehouse/receipts/${rc.id}/inv/${a.id}`;
   // supplier: email with the packing list, cc marsel@
   assert.equal((await req(base, 'POST', act, { cookie: owner, form: { to: 'sup', mail_to: 'sales@nb-baby.com', cc: 'marsel@lulyboo.com', subject: 'PO 600023 — 4 cartons of WTA 001 missing', body: 'Hello, PO 600023 — 4 cartons missing.' } })).status, 303);
@@ -6171,6 +6171,7 @@ test('receiving: 🔍 Investigate missing cartons — email the supplier (packin
   // the warehouse team: a card in their Receiving app, no PO / supplier
   await req(base, 'POST', act, { cookie: owner, form: { to: 'team', body: 'Container MSCU7734120: 4 cartons of WTA 001 are missing — counted 113 of 117.' } });
   let home = (await req(base, 'GET', '/admin/wh', { cookie: wk })).text;
+  assert.match(home, /class="wr-misslbl">⚠ 4 cartons missing · 1 item/, 'warning label on the submitted card');
   assert.match(home, /<b>WTA 001<\/b><span class="iv-miss">4 cartons missing/); assert.match(home, /Container<\/span><b>MSCU7734120/); assert.match(home, /Counted<\/span><b>113 of 117/); assert.match(home, /Note from the office/, 'own words → a note'); assert.match(home, /product-images\/img\/wta\.jpg/); assert.doesNotMatch(home, /600023|Ningbo Babycare/);
   const inv = (await db.get('wh_receipts', rc.id)).lines[0].inv; assert.equal(inv.length, 3); assert.deepEqual(inv.map((x) => x.to), ['sup', 'mgr', 'team']);
   assert.equal((await req(base, 'POST', `/admin/wh/inv/${rc.id}/${a.id}/2`, { cookie: wk, form: { ans: 'found', note: 'on pallet #4 of LB-SB-01' } })).status, 303);

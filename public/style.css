@@ -5018,3 +5018,20 @@ tr.wh-short td{background:#fffaf3}tr.wh-short td:first-child{box-shadow:inset 4p
 .wh-iv{border:1px solid #f0cf9c!important;background:#fff7ea!important;color:#8a4a00!important;margin-right:6px}
 .rv-its{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.rv-iti{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #f0d9bb;border-radius:10px;padding:6px 6px 6px 12px}.rv-itn{color:#b3261e;font-weight:700}.rv-iti .iv-btn{margin-left:0}
 .cp-tag.info{background:#e7eefb;color:#1d3a8a}
+
+.wr-misslbl{display:inline-flex;align-self:flex-start;margin-top:8px;background:#fde8e6;color:#b3261e;border-radius:999px;padding:4px 11px;font-size:14px;font-weight:700}
+
+/* receiving review: missing cartons warning */
+.rv-warn{border:1px solid #f1cfa6;background:#fffaf3;border-radius:14px;overflow:hidden;margin:0 0 18px}
+.rv-wh{display:flex;gap:14px;align-items:flex-start;padding:16px 18px;background:linear-gradient(90deg,#fff1df,#fff8ef)}
+.rv-wi{flex:none;width:36px;height:36px;border-radius:50%;background:#fde3c4;color:#b45d00;display:grid;place-items:center;font-size:18px;font-weight:700}
+.rv-wh b{display:block;font-size:17px;color:#8a2a00;margin-bottom:2px}.rv-wh span{font-size:13.5px;color:#7a5a3a}
+.rv-wl{list-style:none;margin:0;padding:4px 18px 10px}
+.rv-wl li{display:grid;grid-template-columns:44px minmax(0,1fr) 140px minmax(150px,380px);gap:14px;align-items:center;padding:10px 0;border-top:1px solid #f3e4cf}
+.rv-wl li:first-child{border-top:0}
+.rv-wl img,.rv-wimg{width:44px;height:44px;border-radius:9px;object-fit:cover;background:#fff;border:1px solid #f0e3d0;display:grid;place-items:center;font-size:20px}
+.rv-wt{min-width:0}.rv-wt b{font-size:15px;margin-right:6px}.rv-wt span{font-size:13px;color:#666}.rv-wt em{display:block;font-style:normal;font-size:12px;color:#999;margin-top:1px}
+.rv-wn{display:flex;align-items:center;justify-content:flex-end;gap:10px}.rv-wc{font-size:14px;font-weight:600}.rv-wc i{font-style:normal;color:#999;font-weight:400}
+.rv-wm{background:#fde8e6;color:#b3261e;font-weight:700;border-radius:999px;padding:3px 10px;font-size:13px}
+.rv-wa{display:flex;align-items:center;gap:8px;justify-content:flex-end}.rv-wa .iv-btn{margin-left:0}
+@media (max-width:760px){.rv-wl li{grid-template-columns:44px minmax(0,1fr);}.rv-wn,.rv-wa{grid-column:2;justify-content:flex-start}}
