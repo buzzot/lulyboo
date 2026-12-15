@@ -8011,6 +8011,13 @@ test('outbound list: green when every carton is on pallets; amber when marked Re
     const pg0 = (await req(base, 'GET', '/admin/outbound', { cookie })).text;
     assert.equal((await db.get('outbound_orders', two.id)).status, 'building');
     assert.doesNotMatch(pg0.match(/<tr data-sh-q="[^"]*555[^"]*" class="([^"]*)"/)?.[1] || '', /ob-built/); assert.match(pg0, /Wrong item on a pallet\? AAA 001 \+1 · BBB 001 -1/); }
+  { // the PO number typed in the spot box isn't a spot
+    const OB2 = require('../src/outbound'); const x = await mk('385448809', { status: 'building', pallets: P(1, 20) });
+    assert.equal((await db.get('outbound_orders', x.id)).status, 'building');
+    const r1 = await OB2.markReady(db, await db.get('outbound_orders', x.id), { spot: 'PO 385448809', by: 'x' }); assert.equal(r1.spot, null);
+    await db.update('outbound_orders', { id: x.id }, { spot: 'PO 385448809' });
+    assert.doesNotMatch((await req(base, 'GET', '/admin/outbound', { cookie })).text, /Ready · PO 385448809/);
+    assert.equal(OB2.poSpot({ po_no: '385448809' }, 'Dock 2'), false); await db.update('outbound_orders', { id: x.id }, { status: 'shipped' }); }
   const full = await mk('444', { status: 'building', pallets: P(1, 20) }); // e.g. 13/13 ctns but still "Building"
   await req(base, 'GET', '/admin/whs', { cookie }); assert.equal((await db.get('outbound_orders', full.id)).status, 'ready', 'the list fixes a full PO still saying Building');
   assert.equal((await db.get('outbound_orders', (await db.list('outbound_orders')).find((x) => x.po_no === '333').id)).status, 'building', 'not full → stays Building');

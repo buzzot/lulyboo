@@ -330,7 +330,8 @@ async function markReady(db, o, { spot = '', photos = [], by = '', config = null
   // cartons reported "not enough stock" don't hold Ready back (the PO shows Ready with a warning; loading waits for the decision)
   const shortCt = o.short?.status === 'open' ? Object.values(o.short.lines || {}).reduce((a, x) => a + (x.need - x.have), 0) : 0;
   if (sm.left > shortCt) throw new Error(`${sm.left - shortCt} cartons are not on a pallet yet`);
-  const sp = String(spot || '').trim().replace(/\s+/g, ' ').slice(0, 40) || null;
+  let sp = String(spot || '').trim().replace(/\s+/g, ' ').slice(0, 40) || null;
+  if (sp && poSpot(o, sp)) sp = null;   // the PO number typed as the spot — not a place
   const again = o.status === 'ready';
   const ph = await store(db, o.id, photos, 'staged');
   const patch = { status: 'ready', spot: sp, ...(ph.length ? { load: { ...(o.load || {}), staged: [...(o.load?.staged || []), ...ph] } } : {}), ...(again ? {} : { ready_at: now(), ready_by: by }), log: log(o, by, again ? (sp !== o.spot ? `Moved to ${sp || 'no spot'}` : `Added ${ph.length} photo${ph.length === 1 ? '' : 's'} of the pallets`) : `Ready — ${sm.pallets} pallets${sp ? ` at ${sp}` : ''}`), updated_at: now() };
@@ -340,8 +341,16 @@ async function markReady(db, o, { spot = '', photos = [], by = '', config = null
   return next;
 }
 /** Spots used before (most recent first) — the chips on the phone. */
+/** A "spot" that is really a PO / SO number (typed in the spot box by mistake) — not a place. */
+const dig = (v) => String(v || '').replace(/\D/g, '');
+function poSpot(o, spot) {
+  const s = String(spot || ''); const d = dig(s); if (!s.trim()) return false;
+  if (/^\s*(po|so|s-ord)\b/i.test(s)) return true;
+  return d.length >= 5 && [o?.po_no, o?.so_no].some((x) => dig(x) && (dig(x).includes(d) || d.includes(dig(x))));
+}
+const spotOf = (o) => (o?.spot && !poSpot(o, o.spot) ? o.spot : null);
 async function spots(db, n = 8) {
-  const list = (await all(db).catch(() => [])).filter((o) => o.spot).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  const list = (await all(db).catch(() => [])).filter((o) => spotOf(o)).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
   return [...new Set(list.map((o) => o.spot))].slice(0, n);
 }
 /** Office: labels printed (or not). */
@@ -760,4 +769,4 @@ async function bolChecked(db, o, by = '') {
 }
 const bolWarn = (o) => (o.bol_check && !o.bol_check.checked ? o.bol_check.real || 0 : 0);
 
-module.exports = { lineGaps, complete, autoReady, sweepReady, reportShort, decideShort, shortOpen, shortText, SHORT_WHY, closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+module.exports = { poSpot, spotOf, lineGaps, complete, autoReady, sweepReady, reportShort, decideShort, shortOpen, shortText, SHORT_WHY, closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };

@@ -5036,3 +5036,4 @@ tr.wh-short td{background:#fffaf3}tr.wh-short td:first-child{box-shadow:inset 4p
 .rv-wa{display:flex;align-items:center;gap:8px;justify-content:flex-end}.rv-wa .iv-btn{margin-left:0}
 @media (max-width:760px){.rv-wl li{grid-template-columns:44px minmax(0,1fr);}.rv-wn,.rv-wa{grid-column:2;justify-content:flex-start}}
 .ob-poc,.ob-poc a,.ob-poc b{white-space:nowrap}
+.ob-tbl td.ob-plan{min-width:250px}.ob-tbl td.ob-plan>.sub{white-space:nowrap}.ob-tbl .ob-stc{width:170px;max-width:190px}.ob-tbl td.ob-stc .ob-rshort{font-size:12px}
