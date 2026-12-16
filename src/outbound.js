@@ -478,12 +478,56 @@ async function announce(db, config, o, phase, truck = null) {
   try {
     const { sendEmail, layout, esc } = require('./email');
     const to = [...new Set([...require('./projects').ownerEmails(), 'jess@lulyboo.com'])];
-    const subject = truck ? `${o.customer || 'Truck'} — truck shipped with ${truck.length} POs${truck.some((x) => summary(x).diffs.length) ? ', different from the routing' : ''}` : title;
-    const text = truck ? `${subject}.\n\nLoad ${o.load_no || '—'}${o.load?.trailer ? ` · trailer ${o.load.trailer}` : ''}${o.shipped_by ? ` · ${o.shipped_by}` : ''}\n\n${truck.map((x) => { const t = summary(x); return `PO ${x.po_no || x.so_no}: ${t.pallets} plt · ${t.got} ctns${t.lb ? ` · ${t.lb} lb` : ''} — routing ${t.plan.ctns || '—'} ctns · ${t.plan.plt || '—'} plt${t.diffs.length ? ` ⚠ ${t.diffs.join('; ')}` : ' ✓'}\n${process.env.PUBLIC_URL || ''}/admin/outbound/${x.id}`; }).join('\n\n')}`
-      : `${title}.\n\n${facts}\n\nPhotos and the signed BOL:\n${process.env.PUBLIC_URL || ''}${link}`;
-    await sendEmail(config, { to, subject, text,
-      html: layout({ english: true, preheader: truck ? subject : facts.split('\n')[0], body: `<tr><td style="padding:24px 0 30px;">${esc(text).split(/\n{2,}/).map((x) => `<p style="margin:0 0 12px;font-size:15px;line-height:24px;">${x.replace(/\n/g, '<br>')}</p>`).join('')}</td></tr>` }) });
+    const m = shippedEmail(o, truck);
+    await sendEmail(config, { to, subject: m.subject, text: m.text, html: m.html });
   } catch (e) { console.error('Outbound shipped email failed:', e.message); }
+}
+
+/** The "truck shipped" email to the owners + Jess: date, load and customer up top, one row per PO against the routing. */
+function shippedEmail(o, truck = null) {
+  const { layout, esc } = require('./email');
+  const base = (process.env.PUBLIC_URL || 'https://lulyboo.space').replace(/\/$/, '');
+  const os = truck && truck.length ? truck : [o]; const many = os.length > 1;
+  const rows = os.map((x) => ({ x, s: summary(x) })); const off = rows.some((r) => r.s.diffs.length);
+  const at = o.shipped_at || new Date().toISOString();
+  const dayTxt = new Date(at).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric' });
+  const tot = rows.reduce((a, r) => ({ plt: a.plt + r.s.pallets, ctns: a.ctns + r.s.got, lb: a.lb + (r.s.lb || 0) }), { plt: 0, ctns: 0, lb: 0 });
+  const fN = (n) => Number(n || 0).toLocaleString('en-US');
+  const cust = o.customer || 'Customer';
+  const subject = `${off ? '⚠ ' : ''}${cust} · Load ${o.load_no || '—'} shipped ${dayTxt}${many ? ` · ${os.length} POs` : ` · PO ${o.po_no || o.so_no || ''}`}${off ? ' — different from the routing' : ''}`;
+  const link = (x) => `${base}/admin/outbound/${x.id}`;
+  const open = many && truckKey(o) ? `${base}/admin/outbound/truck/${encodeURIComponent(truckKey(o))}` : link(o);
+  // text version
+  const text = [`${cust} — truck shipped ${dayTxt} ${tm(at)}`, `Load ${o.load_no || '—'}${o.bol_no ? ` · BOL ${o.bol_no}` : ''}${o.load?.trailer ? ` · trailer ${o.load.trailer}` : ''}${o.shipped_by ? ` · loaded by ${o.shipped_by}` : ''}`,
+    off ? 'Different from the routing — check the rows marked ⚠.' : 'Everything matches the routing ✓', '',
+    ...rows.map(({ x, s }) => `PO ${x.po_no || x.so_no}: ${s.pallets} plt · ${fN(s.got)} ctns${s.lb ? ` · ${fN(s.lb)} lb` : ''} | routing ${s.plan.plt || '—'} plt · ${fN(s.plan.ctns)} ctns${s.diffs.length ? ` ⚠ ${s.diffs.join('; ')}` : ' ✓'}\n${link(x)}`),
+    '', `Total: ${tot.plt} plt · ${fN(tot.ctns)} ctns${tot.lb ? ` · ${fN(tot.lb)} lb` : ''}`, '', `Photos and the signed BOL: ${open}`].join('\n');
+  // html
+  const F = "font-size:11px;line-height:16px;letter-spacing:.06em;text-transform:uppercase;color:#858990;";
+  const fact = (k, v) => `<td style="padding:12px 14px;vertical-align:top;width:33%;"><div style="${F}">${k}</div><div style="margin-top:3px;font-size:16px;line-height:22px;font-weight:700;color:#292c30;">${v}</div></td>`;
+  const sub = [o.bol_no ? `BOL ${esc(o.bol_no)}` : '', o.load?.trailer ? `Trailer ${esc(o.load.trailer)}` : '', o.load?.seal ? `Seal ${esc(o.load.seal)}` : '', o.shipped_by ? `Loaded by ${esc(o.shipped_by)}` : ''].filter(Boolean).join(' &nbsp;·&nbsp; ');
+  const badge = off ? `<span style="display:inline-block;padding:5px 11px;border-radius:999px;background:#fff1df;color:#8a4a00;font-size:13px;font-weight:700;">⚠ Different from the routing</span>`
+    : `<span style="display:inline-block;padding:5px 11px;border-radius:999px;background:#e8f5ec;color:#1f6b43;font-size:13px;font-weight:700;">✓ Matches the routing</span>`;
+  const th = (t, al = 'left') => `<th align="${al}" style="padding:9px 10px;${F}border-bottom:1px solid #e8e9eb;font-weight:400;">${t}</th>`;
+  const row = ({ x, s }) => { const bad = s.diffs.length;
+    return `<tr><td style="padding:11px 10px;border-bottom:1px solid #f0f1f2;vertical-align:top;"><a href="${esc(link(x))}" style="color:#c0564a;font-weight:700;font-size:15px;text-decoration:none;">PO ${esc(x.po_no || x.so_no || '')}</a>${x.so_no && x.po_no ? `<div style="font-size:12px;color:#858990;">${esc(x.so_no)}</div>` : ''}</td>
+<td align="right" style="padding:11px 10px;border-bottom:1px solid #f0f1f2;vertical-align:top;font-size:14px;white-space:nowrap;"><b>${s.pallets}</b> plt · <b>${fN(s.got)}</b> ctns${s.lb ? `<div style="font-size:12px;color:#858990;">${fN(s.lb)} lb</div>` : ''}</td>
+<td align="right" style="padding:11px 10px;border-bottom:1px solid #f0f1f2;vertical-align:top;font-size:14px;color:#62676e;white-space:nowrap;">${s.plan.plt || '—'} plt · ${fN(s.plan.ctns)} ctns</td>
+<td align="center" style="padding:11px 6px;border-bottom:1px solid #f0f1f2;vertical-align:top;font-size:15px;color:${bad ? '#b45d00' : '#1f6b43'};">${bad ? '⚠' : '✓'}</td></tr>${bad ? `<tr><td colspan="4" style="padding:0 10px 11px;border-bottom:1px solid #f0f1f2;"><div style="padding:7px 10px;background:#fff7ea;border-radius:6px;font-size:13px;color:#8a4a00;">${esc(s.diffs.join(' · '))}</div></td></tr>` : ''}`; };
+  const html = layout({ english: true, label: 'OUTBOUND · TRUCK SHIPPED', foot: 'Lulyboo · Outbound shipments — sent when the warehouse closes a truck with the signed BOL.', preheader: `${cust} · Load ${o.load_no || '—'} · ${dayTxt} · ${tot.plt} plt · ${fN(tot.ctns)} ctns`,
+    body: `<tr><td style="padding:28px 0 0;"><div style="font-size:13px;color:#858990;">${esc(dayTxt)} · ${esc(tm(at))}</div>
+<h1 style="margin:4px 0 10px;font-size:26px;line-height:33px;font-weight:700;">${esc(cust)} — truck shipped</h1>${badge}</td></tr>
+<tr><td style="padding:20px 0 0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f7f7f5;border:1px solid #ebebe7;border-radius:8px;"><tr>
+${fact('Shipped', esc(dayTxt))}${fact('Load #', esc(o.load_no || '—'))}${fact('Customer', esc(cust))}</tr>
+${sub ? `<tr><td colspan="3" style="padding:0 14px 12px;font-size:13px;color:#62676e;">${sub}</td></tr>` : ''}</table></td></tr>
+<tr><td style="padding:22px 0 0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+<tr>${th(many ? `${os.length} POs` : 'PO')}${th('Shipped', 'right')}${th('Routing', 'right')}${th('', 'center')}</tr>
+${rows.map(row).join('')}
+${many ? `<tr><td style="padding:11px 10px;font-size:14px;font-weight:700;">Total</td><td align="right" style="padding:11px 10px;font-size:14px;white-space:nowrap;"><b>${tot.plt}</b> plt · <b>${fN(tot.ctns)}</b> ctns${tot.lb ? `<div style="font-size:12px;color:#858990;">${fN(tot.lb)} lb</div>` : ''}</td><td align="right" style="padding:11px 10px;font-size:14px;color:#62676e;white-space:nowrap;">${rows.reduce((a, r) => a + (r.s.plan.plt || 0), 0)} plt · ${fN(rows.reduce((a, r) => a + (r.s.plan.ctns || 0), 0))} ctns</td><td></td></tr>` : ''}
+</table></td></tr>
+<tr><td style="padding:24px 0 30px;"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td align="center" bgcolor="#de7367" style="border-radius:6px;">
+<a href="${esc(open)}" target="_blank" style="display:inline-block;padding:13px 22px;border-radius:6px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Open ${many ? 'the truck' : 'the order'} — photos &amp; signed BOL</a></td></tr></table></td></tr>` });
+  return { subject, text, html };
 }
 
 /** 4×6 pallet labels: one per pallet (built, or the routed count before they're built). */
@@ -769,4 +813,4 @@ async function bolChecked(db, o, by = '') {
 }
 const bolWarn = (o) => (o.bol_check && !o.bol_check.checked ? o.bol_check.real || 0 : 0);
 
-module.exports = { poSpot, spotOf, lineGaps, complete, autoReady, sweepReady, reportShort, decideShort, shortOpen, shortText, SHORT_WHY, closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+module.exports = { shippedEmail, poSpot, spotOf, lineGaps, complete, autoReady, sweepReady, reportShort, decideShort, shortOpen, shortText, SHORT_WHY, closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };

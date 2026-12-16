@@ -8034,3 +8034,16 @@ test('outbound list: green when every carton is on pallets; amber when marked Re
   // loading still waits for the decision
   await assert.rejects(OB.ship(db, await db.get('outbound_orders', b.id), { by: 'x' }), /decides first/);
 });
+
+test('outbound: "truck shipped" email — date, load and customer up top, one row per PO against the routing', () => {
+  const OB = require('../src/outbound');
+  const P = (n, c) => Array.from({ length: n }, (_, i) => ({ n: i + 1, items: [{ line: 'l', ctns: c }], ctns: c, lb: 200 }));
+  const a = { id: 'a1', customer: 'Burlington', po_no: '385509101', so_no: 'S-ORD134315', load_no: 'CS0001172219', bol_no: '42896407', shipped_at: '2026-12-16T22:05:00Z', shipped_by: 'Chase', plan_ctns: 260, plan_plt: 13, lines: [{ id: 'l', sku: 'X', qty: 2600, upc: 10 }], pallets: P(13, 20), load: { trailer: 'TRLU1' } };
+  const b = { ...a, id: 'b1', po_no: '385509102', so_no: 'S-ORD134313', plan_ctns: 100, plan_plt: 7, lines: [{ id: 'l', sku: 'Y', qty: 1000, upc: 10 }], pallets: P(5, 20) };
+  const m = OB.shippedEmail(a, [a, b]);
+  assert.equal(m.subject, '⚠ Burlington · Load CS0001172219 shipped Wed, Dec 16 · 2 POs — different from the routing');
+  assert.match(m.html, /OUTBOUND · TRUCK SHIPPED/); assert.match(m.html, /Burlington — truck shipped/); assert.match(m.html, />CS0001172219</); assert.match(m.html, /BOL 42896407/);
+  assert.match(m.html, /PO 385509102/); assert.match(m.html, /5 pallets, routed 7/); assert.match(m.html, /Total/); assert.match(m.html, /\/admin\/outbound\/truck\/CS0001172219/);
+  assert.match(m.text, /PO 385509101: 13 plt · 260 ctns/);
+  const one = OB.shippedEmail(a, null); assert.match(one.subject, /^Burlington · Load CS0001172219 shipped Wed, Dec 16 · PO 385509101$/); assert.match(one.html, /✓ Matches the routing/);
+});

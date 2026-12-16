@@ -41,7 +41,7 @@ const siteUrl = () => (process.env.PUBLIC_URL || (process.env.RAILWAY_PUBLIC_DOM
 const FONT = "Arial,'Microsoft YaHei','PingFang SC',sans-serif";
 
 /** Shared layout: brand header, body rows, footer. `preheader` is the hidden inbox preview text. */
-const layout = ({ preheader, body, admin = false, english = false }) => `<!doctype html>
+const layout = ({ preheader, body, admin = false, english = false, label = '', foot = '' }) => `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lulyboo</title></head>
 <body style="margin:0;padding:0;background-color:#ffffff;font-family:${FONT};color:#292c30;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(preheader)}</div>
@@ -50,9 +50,9 @@ const layout = ({ preheader, body, admin = false, english = false }) => `<!docty
 <tr><td style="padding:0 0 22px;border-bottom:1px solid #e8e9eb;"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
 <td style="padding:0 12px 0 0;vertical-align:middle;"><img src="${siteUrl()}/static/email-logo.png" width="48" height="46" alt="" style="display:block;border:0;width:48px;height:46px;"></td>
 <td style="vertical-align:middle;"><span style="color:#de7367;font-size:28px;line-height:32px;font-weight:700;">Lulyboo</span>
-<div style="margin-top:3px;font-size:12px;line-height:16px;color:#73777d;">${admin ? 'ADMIN NOTIFICATION' : english ? 'SUPPLIER PORTAL' : 'SUPPLIER PORTAL · 供应商平台'}</div></td></tr></table></td></tr>
+<div style="margin-top:3px;font-size:12px;line-height:16px;color:#73777d;">${label ? esc(label) : admin ? 'ADMIN NOTIFICATION' : english ? 'SUPPLIER PORTAL' : 'SUPPLIER PORTAL · 供应商平台'}</div></td></tr></table></td></tr>
 ${body}
-<tr><td style="border-top:1px solid #e8e9eb;padding:22px 0 0;">${admin ? `<p style="margin:0;font-size:11px;line-height:19px;color:#858990;">Sent to Lulyboo owners (REQUEST_CC) by the supplier portal.</p>
+<tr><td style="border-top:1px solid #e8e9eb;padding:22px 0 0;">${foot ? `<p style="margin:0;font-size:11px;line-height:19px;color:#858990;">${esc(foot)}</p>` : admin ? `<p style="margin:0;font-size:11px;line-height:19px;color:#858990;">Sent to Lulyboo owners (REQUEST_CC) by the supplier portal.</p>
 <p style="margin:19px 0 0;font-size:11px;line-height:19px;color:#858990;">Lulyboo · Admin</p>` : `<p style="margin:0;font-size:11px;line-height:19px;color:#858990;">If you weren't expecting this email, you can ignore it.</p>
 ${english ? '' : '<p style="margin:4px 0 0;font-size:11px;line-height:19px;color:#858990;" lang="zh-CN">如果您未预期收到此邮件，请忽略本邮件。</p>'}
 <p style="margin:19px 0 0;font-size:11px;line-height:19px;color:#858990;">Lulyboo · Supplier Portal${english ? '' : ' / 供应商平台'}</p>`}</td></tr>
