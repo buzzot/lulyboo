@@ -546,10 +546,12 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <div class="ob-acts"><a class="btn ghost" href="${`${B}/bol`}">📷 Scan a BOL</a><form method="post" action="${`${O}/new`}"><button class="btn ghost">+ Type an order</button></form></div></div>
       ${missing ? html`<div class="flash warn">Run <code>supabase/outbound.sql</code> in Supabase first.</div>` : ''}
       <div class="ob-add">${dropBox()}<div class="ob-box"><h3>Next 7 days</h3>${wk.length} pick-up${wk.length === 1 ? '' : 's'} · ${fmtN(sm.reduce((a, s) => a + (s.plan.ctns || 0), 0))} cartons · ${sm.reduce((a, s) => a + (s.plan.plt || 0), 0)} pallets<br><span class="sub">${open.filter((o) => o.status !== 'planned').length} in progress · ${open.filter((o) => !o.load_no).length} without a load #</span></div></div>
-      ${list.length ? searchBox((x) => x) : ''}${nBolw || bolw ? html`<p class="ob-bolf">${bolw ? html`Showing <b>BOL warnings</b> only · <a href="${O}">Show all</a>` : html`<a href="${`${O}?bolw=1`}">⚠ ${nBolw} order${nBolw === 1 ? '' : 's'} closed with a BOL warning</a>`}</p>` : ''}
-      <section data-sh-grp>${open.length ? tbl('open') : html`<p class="empty" data-sh-hide>No open orders. Paste the next orders from the order system above.</p>`}</section>
-      ${shipped.length ? html`<section data-sh-grp><h2 class="sec-h">Shipped</h2>${tbl(shipped)}</section>` : ''}
-      ${older.length ? html`<section data-sh-grp data-sh-old hidden><h2 class="sec-h">Older shipped</h2>${tbl(older)}</section>` : ''}
+      ${list.length ? html`<div class="ob-findbar">${searchBox((x) => x)}<div class="ob-view-seg" role="tablist" aria-label="Show">${[['open', 'Open', open.length], ['shipped', 'Shipped', shipped.length + older.length], ['all', 'All', list.length]].map(([v, t, n]) => html`<button type="button" role="tab" data-ob-view="${v}" aria-selected="${v === 'open' ? 'true' : 'false'}">${t} <span>${fmtN(n)}</span></button>`)}</div></div>` : ''}${nBolw || bolw ? html`<p class="ob-bolf">${bolw ? html`Showing <b>BOL warnings</b> only · <a href="${O}">Show all</a>` : html`<a href="${`${O}?bolw=1`}">⚠ ${nBolw} order${nBolw === 1 ? '' : 's'} closed with a BOL warning</a>`}</p>` : ''}
+      <div class="ob-views" data-ob-v="${bolw ? 'all' : 'open'}">
+      <section data-sh-grp class="ob-sec-open">${open.length ? tbl('open') : html`<p class="empty" data-sh-hide>No open orders. Paste the next orders from the order system above.</p>`}</section>
+      ${shipped.length ? html`<section data-sh-grp class="ob-sec-shp"><h2 class="sec-h">Shipped</h2>${tbl(shipped)}</section>` : ''}
+      ${older.length ? html`<section data-sh-grp data-sh-old hidden class="ob-sec-shp"><h2 class="sec-h">Older shipped</h2>${tbl(older)}</section>` : ''}
+      </div>
       ${open.length ? html`<div class="ob-tbar" data-ob-tbar hidden><span data-ob-tcnt></span><button type="button" class="btn" data-open-dialog="ob-truckd">🚚 Put on one truck</button></div>
       <dialog id="ob-truckd" class="rp-modal ob-trd" aria-labelledby="ob-truckd-t"><form id="ob-truck" method="post" action="${`${O}/truck`}" enctype="multipart/form-data" data-busy>
         <div class="rp-top"><h2 id="ob-truckd-t">🚚 Put on one truck</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close">×</button></div>

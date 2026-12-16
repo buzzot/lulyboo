@@ -8018,6 +8018,10 @@ test('outbound list: green when every carton is on pallets; amber when marked Re
     await db.update('outbound_orders', { id: x.id }, { spot: 'PO 385448809' });
     assert.doesNotMatch((await req(base, 'GET', '/admin/outbound', { cookie })).text, /Ready · PO 385448809/);
     assert.equal(OB2.poSpot({ po_no: '385448809' }, 'Dock 2'), false); await db.update('outbound_orders', { id: x.id }, { status: 'shipped' }); }
+  { // Open / Shipped / All switch, opens on Open; the BOL-warning link shows All
+    const pv = (await req(base, 'GET', '/admin/outbound', { cookie })).text;
+    assert.match(pv, /class="ob-view-seg"/); assert.match(pv, /data-ob-view="open" aria-selected="true">Open <span>/); assert.match(pv, /data-ob-view="shipped"/); assert.match(pv, /class="ob-views" data-ob-v="open"/);
+    assert.match((await req(base, 'GET', '/admin/outbound?bolw=1', { cookie })).text, /class="ob-views" data-ob-v="all"/); }
   const full = await mk('444', { status: 'building', pallets: P(1, 20) }); // e.g. 13/13 ctns but still "Building"
   await req(base, 'GET', '/admin/whs', { cookie }); assert.equal((await db.get('outbound_orders', full.id)).status, 'ready', 'the list fixes a full PO still saying Building');
   assert.equal((await db.get('outbound_orders', (await db.list('outbound_orders')).find((x) => x.po_no === '333').id)).status, 'building', 'not full → stays Building');

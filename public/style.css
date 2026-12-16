@@ -5038,3 +5038,12 @@ tr.wh-short td{background:#fffaf3}tr.wh-short td:first-child{box-shadow:inset 4p
 .ob-poc,.ob-poc a,.ob-poc b{white-space:nowrap}
 .ob-tbl td.ob-plan{min-width:250px}.ob-tbl td.ob-plan>.sub{white-space:nowrap}.ob-tbl .ob-stc{width:170px;max-width:190px}.ob-tbl td.ob-stc .ob-rshort{font-size:12px}
 .ob-tbl tbody tr:not(.ob-trh) td{border-bottom:1px solid #d9d4cc}.ob-tbl tr.ob-built td,.ob-tbl tr.ob-bshort td{border-bottom-color:#cfc7ba}
+
+/* outbound: Open / Shipped / All */
+.ob-findbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.ob-findbar .sh-search{flex:1 1 380px;max-width:640px}
+.ob-view-seg{display:inline-flex;background:#efece7;border-radius:12px;padding:4px;gap:2px}
+.ob-view-seg button{border:0;background:none;border-radius:9px;padding:9px 16px;font:inherit;font-size:14px;font-weight:600;color:#666;cursor:pointer}
+.ob-view-seg button span{font-weight:500;color:#999;margin-left:3px}
+.ob-view-seg button[aria-selected=true]{background:#fff;color:#222;box-shadow:0 1px 3px rgba(0,0,0,.12)}.ob-view-seg button[aria-selected=true] span{color:#777}
+.ob-views[data-ob-v=open]:not([data-ob-q]) .ob-sec-shp,.ob-views[data-ob-v=shipped]:not([data-ob-q]) .ob-sec-open{display:none}
+.ob-views[data-ob-v=shipped]:not([data-ob-q]) .ob-sec-shp .sec-h{margin-top:0}

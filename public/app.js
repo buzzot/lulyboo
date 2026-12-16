@@ -3895,3 +3895,14 @@
 
 // Receiving review: ?iv=<line> opens that item's Investigate popup (from the Warehouse page)
 (function () { var d = document.querySelector('dialog.iv-dlg[data-autoopen]'); if (d && d.showModal) { try { d.showModal(); } catch (e) { /* ignore */ } } })();
+
+// Outbound list: Open / Shipped / All (remembered; a search looks everywhere)
+(function () {
+  var seg = document.querySelector('.ob-view-seg'); var box = document.querySelector('.ob-views'); if (!seg || !box) return;
+  function set(v) { box.setAttribute('data-ob-v', v); seg.querySelectorAll('[data-ob-view]').forEach(function (b) { b.setAttribute('aria-selected', b.getAttribute('data-ob-view') === v ? 'true' : 'false'); });
+    var old = box.querySelector('[data-sh-old]'); if (old && !box.hasAttribute('data-ob-q')) old.hidden = v === 'open'; }
+  var saved = null; try { saved = localStorage.getItem('ob-view'); } catch (e) { /* ignore */ }
+  if (box.getAttribute('data-ob-v') === 'open' && saved && /^(open|shipped|all)$/.test(saved)) set(saved);
+  seg.addEventListener('click', function (e) { var b = e.target.closest('[data-ob-view]'); if (!b) return; var v = b.getAttribute('data-ob-view'); set(v); try { localStorage.setItem('ob-view', v); } catch (err) { /* ignore */ } });
+  var q = document.querySelector('[data-sh-search] input'); if (q) q.addEventListener('input', function () { if (q.value.trim()) box.setAttribute('data-ob-q', ''); else { box.removeAttribute('data-ob-q'); set(box.getAttribute('data-ob-v')); } });
+})();
