@@ -29,7 +29,9 @@ const TOOL = {
 // The model sometimes returns nested arrays as JSON text or single strings: make the shape safe to render.
 const arr = (v) => {
   if (Array.isArray(v)) return v;
-  if (typeof v === 'string') { const t = v.trim(); if (t.startsWith('[')) { try { const j = JSON.parse(t); if (Array.isArray(j)) return j; } catch {} } return t ? t.split(/\n+/).map((x) => x.replace(/^[-•*]\s*/, '').trim()).filter(Boolean) : []; }
+  if (typeof v === 'string') { const t = v.trim(); if (t.startsWith('[')) { try { const j = JSON.parse(t); if (Array.isArray(j)) return j; } catch {}
+    // broken JSON from the model (e.g. a stray "}]" at the end): take the quoted strings
+    const q = [...t.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((x) => { try { return JSON.parse(`"${x[1]}"`); } catch { return x[1]; } }).filter((x) => x.trim()); if (q.length) return q; } return t ? t.split(/\n+/).map((x) => x.replace(/^[-•*]\s*/, '').trim()).filter(Boolean) : []; }
   return v && typeof v === 'object' ? [v] : [];
 };
 const str = (v) => (v == null ? '' : typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : Array.isArray(v) ? v.map(str).join(', ') : JSON.stringify(v));

@@ -58,6 +58,9 @@ const pill = (st) => html`<span class="pill ${st === 'Complete' ? 's-selected' :
 const MAX_FILE = 20 * 1024 * 1024;
 const safeName = (n) => String(n || 'file').replace(/[^\w.\-()\u4e00-\u9fff]+/g, '_').slice(-100) || 'file';
 
+const EXT_TYPE = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic' };
+const attType = (a) => { const t = String(a?.content_type || '').toLowerCase(); if (t && t !== 'application/octet-stream') return t; return EXT_TYPE[String(a?.filename || '').toLowerCase().split('.').pop()] || 'application/octet-stream'; };
+
 module.exports = function requestRoutes(router, { db, config }) {
   const G = (fn) => guard(config, fn);
 
@@ -315,7 +318,11 @@ module.exports = function requestRoutes(router, { db, config }) {
     for (const m of msgs) (m.attachments || []).forEach((a, i) => { if (a.bucket === 'docs' && a.path) urls[a.path] = `/admin/request-files/${m.id}/${i}`; });
     const aiPending = RS.ensureSummaries(db, msgs, { request: r, supplierName: supplier?.name });
     const KIND = { out: ['Sent to supplier', 'out'], in: ['Reply from supplier', 'in'], note: ['Internal note', 'note'] };
-    const files = (m) => (m.attachments || []).length ? html`<div class="clog-files">${m.attachments.map((a) => (a.path && urls[a.path] ? html`<a class="att-chip" href="${urls[a.path]}" download="${a.filename}">📎 ${a.filename}</a>` : html`<span class="att-chip off">📎 ${a.filename}${a.error ? ` (${a.error})` : ''}</span>`))}</div>` : '';
+    // attachments: images and PDFs open in the preview popup (← → between this message's files); others download
+    const files = (m) => (m.attachments || []).length ? html`<div class="clog-files">${m.attachments.map((a, i) => { if (!a.path || !urls[a.path]) return html`<span class="att-chip off">📎 ${a.filename}${a.error ? ` (${a.error})` : ''}</span>`;
+      const t = attType(a); const isImg = /^image\//.test(t); const fu = `/admin/request-files/${m.id}/${i}`;
+      return isImg || t === 'application/pdf' ? html`<a class="att-chip" href="${`${fu}?inline=1`}" data-preview="${`${fu}?inline=1`}" data-type="${isImg ? 'image' : 'pdf'}" data-dl="${fu}" data-gallery="${`att-${m.id}`}" data-cap="${isImg ? a.filename : ''}" title="${`Preview ${a.filename}`}">${isImg ? '🖼' : '📄'} ${a.filename}</a>`
+        : html`<a class="att-chip" href="${urls[a.path]}" download="${a.filename}">📎 ${a.filename}</a>`; })}</div>` : '';
     const fallback = (t) => { const paras = String(t || '').trim().split(/\n{2,}/).filter(Boolean); return html`<div class="clog-text ${String(t || '').length > 480 ? 'clamp' : ''}">${paras.map((x) => html`<p>${x}</p>`)}</div>${String(t || '').length > 480 ? html`<button type="button" class="link small" data-more>Show more</button>` : ''}`; };
     // One odd message must never break the whole page: fall back to its plain text.
     const safeEntry = (m) => { try { return logEntry(m); } catch (e) { console.error('Log entry render failed', m.id, e.message); return html`<li class="clog-item"><div class="clog-head"><span class="clog-kind">${m.direction || 'note'}</span>${when(m.created_at)}</div>${fallback(m.original || m.body)}</li>`; } };
@@ -401,11 +408,16 @@ module.exports = function requestRoutes(router, { db, config }) {
   router.get('/admin/request-files/:msgId/:idx', G(async (req, res) => {
     const m = await db.get('info_request_messages', req.params.msgId);
     const a = (m?.attachments || [])[Number(req.params.idx)];
-    if (!a || !a.path || a.bucket !== 'docs') throw new HttpError(404, 'File not found');
-    const buf = await db.docs.download(a.path);
+    if (!a || !a.path) throw new HttpError(404, 'File not found');
+    const buf = await (a.bucket === 'docs' ? db.docs : db.storage).download(a.path);
+    if (!buf) throw new HttpError(404, 'File not found');
     const name = String(a.filename || 'file').replace(/["\r\n]/g, '_');
-    const inline = req.query.inline === '1' && /^(image\/|application\/pdf)/.test(a.content_type || '');
-    res.writeHead(200, { 'Content-Type': a.content_type || 'application/octet-stream', 'Content-Length': buf.length, 'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    const type = attType(a);
+    const inline = req.query.inline === '1' && /^(image\/|application\/pdf)/.test(type);
+    const head = { 'Content-Type': type, 'Content-Length': buf.length, 'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(name)}`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' };
+    // shown in the preview popup (same site): allow framing for PDFs; images sandboxed
+    if (inline) Object.assign(head, { 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': type === 'application/pdf' ? "frame-ancestors 'self'" : "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; frame-ancestors 'self'" });
+    res.writeHead(200, head);
     res.end(buf);
   }));
   // AI draft of our next email, answering the supplier's latest reply (JSON for the popup).

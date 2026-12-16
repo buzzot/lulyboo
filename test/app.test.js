@@ -676,10 +676,12 @@ test('information requests: ticked products → email with CC and reference → 
   assert.equal(db.tables.info_requests[0].status, 'Replied');
   const detail2 = await req(base, 'GET', ok.location, { cookie });
   assert.match(detail2.text, /Dieline attached/); assert.match(detail2.text, /dieline\.pdf/);
-  const fileLink = (detail2.text.match(/href="(\/admin\/request-files\/[^"]+)" download="dieline\.pdf"/) || [])[1];
+  const fileLink = (detail2.text.match(/data-dl="(\/admin\/request-files\/[^"]+)"[^>]*>📄 dieline\.pdf/) || [])[1];
+  assert.match(detail2.text, /data-preview="\/admin\/request-files\/[^"]+\?inline=1" data-type="pdf"/, 'a PDF opens in the preview popup');
   assert.ok(fileLink, 'attachment stored and linked');
   const dl = await fetch(base + fileLink, { headers: { cookie } });
   assert.equal(dl.status, 200); assert.match(dl.headers.get('content-disposition'), /dieline\.pdf/);
+  { const pv = await fetch(base + fileLink + '?inline=1', { headers: { cookie } }); assert.equal(pv.status, 200); assert.match(pv.headers.get('content-disposition'), /^inline/); assert.equal(pv.headers.get('x-frame-options'), 'SAMEORIGIN'); }
   assert.notEqual((await fetch(base + fileLink, { redirect: 'manual' })).status, 200);   // not without signing in
   // list + status + manual log
   assert.match((await req(base, 'GET', '/admin/requests', { cookie })).text, /LB-1001/);

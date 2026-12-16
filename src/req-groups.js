@@ -37,8 +37,9 @@ function group(rows, msgs, names, { today = new Date().toISOString().slice(0, 10
     g.latest = m.map((x) => x.repliedAt || x.r.updated_at || x.r.created_at).sort().pop();
     m.sort((a, b) => (b.replied - a.replied) || String(b.repliedAt || '').localeCompare(String(a.repliedAt || '')) || a.supplier.localeCompare(b.supplier));
   }
-  // needing action first (late, then waiting), then the newest
-  return groups.sort((a, b) => (b.open - a.open) || (b.late - a.late) || String(b.lastSent).localeCompare(String(a.lastSent)));
+  // open first, then the newest activity (last sent or last reply) — a new RFQ is at the top, not under older late ones
+  const act = (g) => [g.lastSent, day(g.members.map((x) => x.repliedAt).filter(Boolean).sort().pop())].sort().pop() || '';
+  return groups.sort((a, b) => (b.open - a.open) || act(b).localeCompare(act(a)) || (b.late - a.late));
 }
 
 /** Facts from each supplier's latest reply (AI summary), side by side: { labels, cols: [{ mem, facts: {label: value} }] }. */
