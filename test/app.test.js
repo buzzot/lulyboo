@@ -2590,7 +2590,7 @@ test('shipping documents: request on the loading date, reply by email read by AI
   assert.deepEqual(db.tables.plan_files.filter((f) => f.shipment_id === sc.id).map((f) => f.kind).sort(), ['Invoice', 'Packing list', 'Warehouse receipt']);
   assert.deepEqual(sc.missing, ['Bill of lading']);
   assert.ok(!db.tables.plan_orders.find((x) => x.id === o.id).shipped, 'loaded, but the booked container has not sailed: the line stays with it');
-  assert.ok(sent.slice(before).some((m) => /\[Shipping documents\] Huanger/.test(m.subject)));
+  assert.ok(sent.slice(before).some((m) => /^Huanger[^·]* · PO .* — /.test(m.subject) && /SHIPPING DOCUMENTS/.test(m.html || '')), 'owner email: supplier · PO — status');
   assert.equal((await SD.handleShipEmail({ db, config, from: 'x@y.cn', subject: 'RE: LBS-ZZZZZ', text: '' })).matched, false);
 
   // follow-up for the B/L: not before ETD + 3 (Dec 7) and 2 days after the reply; photos are optional, never chased
@@ -8046,4 +8046,15 @@ test('outbound: "truck shipped" email — date, load and customer up top, one ro
   assert.match(m.html, /PO 385509102/); assert.match(m.html, /5 pallets, routed 7/); assert.match(m.html, /Total/); assert.match(m.html, /\/admin\/outbound\/truck\/CS0001172219/);
   assert.match(m.text, /PO 385509101: 13 plt · 260 ctns/);
   const one = OB.shippedEmail(a, null); assert.match(one.subject, /^Burlington · Load CS0001172219 shipped Wed, Dec 16 · PO 385509101$/); assert.match(one.html, /✓ Matches the routing/);
+});
+
+test('shipping documents email: status badge, PO / container / loaded, received vs still missing, supplier summary', () => {
+  const SD = require('../src/shipdocs');
+  const sc = { pos: ['100011'], missing: ['Bill of lading', 'Packing list'], container_no: 'TGHU8812376', loaded_on: '2026-12-14', facts: { loaded: true, cartons: 612, invoice_total: 21865, summary: 'B/L follows after departure.' } };
+  const m = SD.docsEmail({ sc, supplier: 'Luckibuy Imp & Exp. CO., Ltd', note: 'Reply received', kinds: ['Packing list', 'Invoice'], link: 'https://x/y' });
+  assert.equal(m.subject, 'Luckibuy Imp & Exp. CO., Ltd · PO 100011 — shipped · missing Bill of lading');
+  assert.match(m.html, /SHIPPING DOCUMENTS/); assert.match(m.html, /✓ Confirmed shipped/); assert.match(m.html, />TGHU8812376</); assert.match(m.html, /✓ Packing list/); assert.match(m.html, /○ Bill of lading/);
+  assert.doesNotMatch(m.html, /○ Packing list/, 'what came in is not missing'); assert.match(m.html, /\$21,865/); assert.match(m.html, /B\/L follows after departure/); assert.doesNotMatch(m.html, /REQUEST_CC/);
+  const d = SD.docsEmail({ sc: { pos: ['100012'], facts: { new_date: '2026-12-28' } }, supplier: 'S', note: 'x', delayed: true, link: 'https://x' });
+  assert.match(d.subject, /— delay reported$/); assert.match(d.html, /⏳ Delayed — new date/);
 });

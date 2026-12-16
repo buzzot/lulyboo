@@ -443,17 +443,52 @@ async function receive(db, config, sc, { from = '', text = '', files = [], form 
   await db.update('ship_confirmations', { id: sc.id }, patch);
   // confirmed → the PO lines are shipped
   if (!delayed && (facts.loaded || facts.container_no)) await shipLines(db, sc.order_ids || []);
-  if (!quiet) await tellOwner(db, config, { ...sc, ...patch }, note);
+  if (!quiet) await tellOwner(db, config, { ...sc, ...patch }, note, { kinds: [...new Set(kept.map((f) => f.kind))], delayed: !!delayed, by });
   return { matched: true, id: sc.id, delayed: !!delayed, files: stored.length };
 }
 
-async function tellOwner(db, config, sc, note) {
+/** The owners' email when a supplier answers the documents request: what came in, what's still missing, the key facts. */
+function docsEmail({ sc, supplier = 'Supplier', note = '', kinds = [], delayed = false, by = null, link }) {
+  const { layout, esc } = require('./email');
+  const f = sc.facts || {}; const pos = (sc.pos || []).join(', ');
+  const fN = (n) => Number(n || 0).toLocaleString('en-US');
+  const day = (d) => (d ? PL.short(String(d).slice(0, 10)) : '');
+  const missing = (sc.missing || []).filter((k) => !kinds.includes(k));
+  const state = delayed ? ['amber', `⏳ Delayed — new date ${day(f.new_date || sc.new_date)}`] : (f.loaded || sc.container_no) ? ['green', '✓ Confirmed shipped'] : kinds.length ? ['blue', '📄 Documents received'] : ['blue', '✉ Reply received'];
+  const TONE = { green: ['#e8f5ec', '#1f6b43'], amber: ['#fff1df', '#8a4a00'], blue: ['#e7eefb', '#1d3a8a'] };
+  const head = delayed ? 'delay reported' : (f.loaded || sc.container_no) ? 'shipped' : kinds.length ? 'documents received' : 'replied';
+  const subject = `${supplier} · PO ${pos} — ${head}${missing.length && !delayed ? ` · missing ${missing.join(', ')}` : ''}`;
+  const F = 'font-size:11px;line-height:16px;letter-spacing:.06em;text-transform:uppercase;color:#858990;';
+  const cell = (k, v, w = '33%') => `<td style="padding:12px 14px;vertical-align:top;width:${w};"><div style="${F}">${k}</div><div style="margin-top:3px;font-size:16px;line-height:22px;font-weight:700;color:#292c30;">${v}</div></td>`;
+  const container = sc.container_no || f.container_no;
+  const sub = [delayed && (f.loaded_on || sc.loaded_on) ? `Loaded ${day(f.loaded_on || sc.loaded_on)}` : '', sc.bl_no || f.bl_no ? `B/L ${esc(sc.bl_no || f.bl_no)}` : '', sc.seal_no || f.seal_no ? `Seal ${esc(sc.seal_no || f.seal_no)}` : '', f.vessel ? `Vessel ${esc(f.vessel)}` : ''].filter(Boolean).join(' &nbsp;·&nbsp; ');
+  const figs = [f.cartons ? ['Cartons', fN(f.cartons)] : null, f.gross_kg ? ['Gross weight', `${fN(f.gross_kg)} kg`] : null, f.cbm ? ['Volume', `${f.cbm} m³`] : null, f.invoice_total ? ['Invoice', `$${fN(f.invoice_total)}`] : null].filter(Boolean);
+  const chip = (t, ok) => `<span style="display:inline-block;margin:0 6px 6px 0;padding:5px 10px;border-radius:6px;font-size:13px;font-weight:600;${ok ? 'background:#e8f5ec;color:#1f6b43;' : 'background:#fff1df;color:#8a4a00;'}">${ok ? '✓' : '○'} ${esc(t)}</span>`;
+  const text = [`${supplier} — PO ${pos}: ${head}`, `${state[1]}`, container ? `Container ${container}` : '', sub.replace(/&nbsp;/g, ' ').replace(/<[^>]+>/g, ''),
+    kinds.length ? `Received: ${kinds.join(', ')}` : '', missing.length ? `Still missing: ${missing.join(', ')}` : '', f.summary ? `\n${f.summary}` : '', `\n${by ? `${by} · ` : ''}${note}`, `\nReview: ${link}`].filter(Boolean).join('\n');
+  const html = layout({ english: true, label: 'SHIPPING DOCUMENTS', foot: 'Lulyboo · Shipping documents — sent when a supplier answers the documents request.', preheader: `${state[1]} · ${kinds.join(', ') || note}`,
+    body: `<tr><td style="padding:28px 0 0;"><div style="font-size:13px;color:#858990;">${esc(new Date().toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric' }))}${by ? ` · uploaded by ${esc(by)}` : ' · reply from the supplier'}</div>
+<h1 style="margin:4px 0 10px;font-size:25px;line-height:32px;font-weight:700;">${esc(supplier)}</h1>
+<span style="display:inline-block;padding:5px 11px;border-radius:999px;background:${TONE[state[0]][0]};color:${TONE[state[0]][1]};font-size:13px;font-weight:700;">${esc(state[1])}</span></td></tr>
+<tr><td style="padding:20px 0 0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f7f7f5;border:1px solid #ebebe7;border-radius:8px;"><tr>
+${cell('PO', esc(pos || '—'))}${cell('Container', esc(container || '—'))}${cell(delayed ? 'New date' : 'Loaded', esc(delayed ? day(f.new_date || sc.new_date) : day(f.loaded_on || sc.loaded_on) || '—'))}</tr>
+${sub ? `<tr><td colspan="3" style="padding:0 14px 12px;font-size:13px;color:#62676e;">${sub}</td></tr>` : ''}
+${figs.length ? `<tr><td colspan="3" style="padding:0;border-top:1px solid #ebebe7;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>${figs.map(([k, v]) => cell(k, esc(v), `${Math.floor(100 / figs.length)}%`)).join('')}</tr></table></td></tr>` : ''}</table></td></tr>
+${kinds.length || missing.length ? `<tr><td style="padding:20px 0 0;">${kinds.length ? `<div style="${F}margin-bottom:6px;">Received</div><div>${kinds.map((k) => chip(k, true)).join('')}</div>` : ''}${missing.length ? `<div style="${F}margin:${kinds.length ? 10 : 0}px 0 6px;">Still missing</div><div>${missing.map((k) => chip(k, false)).join('')}</div>` : ''}</td></tr>` : ''}
+${f.summary ? `<tr><td style="padding:16px 0 0;"><div style="padding:13px 15px;background:#faf6f5;border-left:3px solid #de7367;border-radius:4px;"><div style="${F}margin-bottom:4px;">What the supplier says</div><div style="font-size:14px;line-height:22px;color:#3d4247;">${esc(f.summary)}</div></div></td></tr>` : ''}
+<tr><td style="padding:24px 0 30px;"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td align="center" bgcolor="#de7367" style="border-radius:6px;">
+<a href="${esc(link)}" target="_blank" style="display:inline-block;padding:13px 22px;border-radius:6px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Review shipping documents</a></td></tr></table></td></tr>` });
+  return { subject, text, html };
+}
+
+async function tellOwner(db, config, sc, note, { kinds = [], delayed = false, by = null } = {}) {
   const P = require('./projects');
   const sup = await db.get('suppliers', sc.supplier_id).catch(() => null);
   const po = (sc.pos || [])[0];
   const link = po ? `${config.publicUrl}/admin/orders/view?supplier=${sc.supplier_id}&po=${encodeURIComponent(po)}#shipment` : `${config.publicUrl}/admin/orders/shipping`;
   const title = `${sup?.name || 'Supplier'} — PO ${(sc.pos || []).join(', ')}`;
-  await P.notifyOwner(config, `[Shipping documents] ${title}`, `${note}\n\n${link}`, { title: 'Shipping documents', intro: note, project: title, button: sc.status === 'received' ? 'Review' : 'Open', link });
+  try { const to = P.ownerEmails(); if (to.length) { const m = docsEmail({ sc, supplier: sup?.name || 'Supplier', note, kinds, delayed, by, link }); await require('./email').sendEmail(config, { to, subject: m.subject, text: m.text, html: m.html }); } }
+  catch (e) { console.error('Shipping documents email failed:', e.message); }
   try {
     const tg = require('./telegram');
     const st = (await db.list('settings', { limit: 1 }).catch(() => []))[0];
@@ -555,4 +590,4 @@ function supplierStats(rows) {
   return Object.fromEntries(Object.entries(by).map(([k, s]) => [k, { n: s.n, days: avg(s.days), vol: avg(s.vol), kg: s.kg, cbm: s.cbm }]));
 }
 
-module.exports = { covers, coveredBy, kindsFor, COMBO, cleanNo, mergeInto, adopt, isSignatureImage, MODES, REMIND_AFTER, FOLLOW_AFTER, draftParts, checklistOf, nextFollowup, missingKinds, filesOf, blFrom, CLOSING, factsOf, CODE_RE, REQUIRED, required, STATUS, stateOf, chinaNow, loadingDate, docsAddress, composeEmail, sendRequest, syncScheduled, runShipConfirmations, readDocs, factsFrom, receive, handleShipEmail, matchLines, accept, createFor, supplierStats, kindOf, daysBetween, LEAD_DAYS };
+module.exports = { docsEmail, covers, coveredBy, kindsFor, COMBO, cleanNo, mergeInto, adopt, isSignatureImage, MODES, REMIND_AFTER, FOLLOW_AFTER, draftParts, checklistOf, nextFollowup, missingKinds, filesOf, blFrom, CLOSING, factsOf, CODE_RE, REQUIRED, required, STATUS, stateOf, chinaNow, loadingDate, docsAddress, composeEmail, sendRequest, syncScheduled, runShipConfirmations, readDocs, factsFrom, receive, handleShipEmail, matchLines, accept, createFor, supplierStats, kindOf, daysBetween, LEAD_DAYS };
