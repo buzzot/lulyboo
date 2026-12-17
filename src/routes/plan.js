@@ -65,7 +65,7 @@ module.exports = function planRoutes(router, { db, config }) {
     const j = e.journey; const st = j?.stage || 'production'; const idx = STG.findIndex((s) => s[0] === st);
     const dates = { production: j?.line?.created_at ? sh(j.line.created_at) : '', ready: j?.ready ? sh(j.ready) : '', booked: j?.c ? (j.c.name || j.c.container_no || '') : '', sailed: j?.etd ? sh(j.etd) : '', arrived: j?.eta ? sh(j.eta) : '', received: j?.wh ? sh(j.wh) : '' };
     const moved = j?.wh && e.bc && j.wh !== e.bc ? PN.days(e.bc, j.wh) : 0;
-    return html`<span class="or-pc-card pl-poc" data-wide><b>PO ${e.doc} · ${e.party || 'Supplier'} · ${fN(e.supply)} pcs</b>
+    return html`<span class="or-pc-card pl-poc" data-wide><b>PO ${e.doc} · ${fN(e.supply)} pcs</b><span class="sub">${j?.c?.fwd?.booking_no ? html`Shipping order (S/O) <b>${j.c.fwd.booking_no}</b>` : j?.c ? 'Shipping order (S/O) not in the portal yet' : 'Not on a shipping order yet'}</span>
       <span class="pl-tl">${STG.map(([k, l], i) => html`<span class="${i <= idx ? 'on' : ''}"><i></i>${l}<small>${dates[k] || ''}</small></span>`)}</span>
       <span class="pl-pcv">${j ? html`${PN.stageLabel(st)} · in the warehouse ${j.basis === 'received' ? '' : '≈ '}<b>${sh(j.wh || e.date)}</b>${j.basis ? ` (${j.basis})` : ''}` : html`Not in the portal yet — Business Central date <b>${sh(e.bc)}</b>`}</span>
       ${moved ? html`<span class="${`pl-pcn ${moved > 0 ? 'warn' : ''}`}">${moved > 0 ? `⚠ ${moved} days later than Business Central's date (${sh(e.bc)})` : `${-moved} days earlier than Business Central's date (${sh(e.bc)})`}</span>` : ''}

@@ -8106,7 +8106,7 @@ test('planning: Business Central Planning Availability upload → overview, cust
   assert.equal((await up(xlsx)).status, 303); assert.equal(db.tables.plan_snapshots.length, 1);
   // the portal knows where PO 200014 really is: on a container with ETA D(20) → in the warehouse ≈ D(25)
   const s = await db.insert('suppliers', { name: 'Ningbo Benno Childcare Products' });
-  const c = await db.insert('plan_containers', { name: 'NB0029', box: '40HQ', status: 'shipped', container_no: 'TGHU1234567', fwd: { etd: D(-5), atd: D(-5), eta: D(20) } });
+  const c = await db.insert('plan_containers', { name: 'NB0029', box: '40HQ', status: 'shipped', container_no: 'TGHU1234567', fwd: { etd: D(-5), atd: D(-5), eta: D(20), booking_no: 'NGB2612345' } });
   const l = await db.insert('plan_orders', { supplier_id: s.id, po: '200014', sku: 'BCM 001', product: 'Basic Baby Car Mirror', qty: 8808, unit_price: 1.25, units_per_carton: 48, cbm: 30, container_id: c.id, shipped: true, created_at: D(-70) });
   await db.insert('ship_confirmations', { supplier_id: s.id, pos: ['200014'], status: 'complete', container_no: 'TGHU1234567' });
   await db.insert('po_payments', { supplier_id: s.id, po: '200014', no: 1, of_n: 2, pct: 30, trigger: 'po', status: 'paid', paid_amount: 3303, paid_at: D(-60) });
@@ -8130,6 +8130,7 @@ test('planning: Business Central Planning Availability upload → overview, cust
   // item, PO and order journeys
   pg = (await req(base, 'GET', `/admin/plan/item/${encodeURIComponent('BCM 001')}`, { cookie: owner })).text;
   assert.match(pg, /Projected balance/); assert.match(pg, /<svg/); assert.match(pg, /ignored/, 'placeholder line shown greyed');
+  assert.match((await req(base, 'GET', '/admin/plan/item/BCM%20001', { cookie: owner })).text, /<b>PO 200014 · 8,808 pcs<\/b><span class="sub">Shipping order \(S\/O\) <b>NGB2612345<\/b>/);
   pg = (await req(base, 'GET', '/admin/plan/po/200014', { cookie: owner })).text;
   assert.match(pg, /PO 200014/); assert.match(pg, /On the water/); assert.match(pg, /NB0029/); assert.match(pg, /\$3,450/, 'freight from the forwarder invoice'); assert.match(pg, /Paid/); assert.match(pg, /S-ORD135318/);
   pg = (await req(base, 'GET', '/admin/plan/so/S-ORD135318', { cookie: owner })).text;
