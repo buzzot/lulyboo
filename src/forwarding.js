@@ -291,6 +291,47 @@ function checks(c, facts, ctx, { box = {}, day = PL.today() } = {}) {
   return out.sort((a, b) => rank[a.level] - rank[b.level]);
 }
 
+/** The owners' email for a new forwarder update: shipment, document type, the dates and numbers read, the summary. */
+function fwdEmail({ facts = {}, c = null, from = '', files = [], link }) {
+  const { layout, esc } = require('./email');
+  const d = (v) => (v ? new Date(`${String(v).slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '');
+  const doc = DOC_TYPES[facts.doc_type] || 'Forwarder update';
+  const ship = c ? c.name || c.container_no || 'Shipment' : null;
+  const route = c ? `${portName(c.port)} → LA · ${c.box === 'LCL' ? 'LCL' : c.box || 'container'}` : '';
+  const fw = facts.forwarder || (from ? String(from).replace(/<.*>/, '').trim() : '');
+  const key = [['etd', 'ETD'], ['eta', 'ETA'], ['atd', 'Sailed'], ['ata', 'Arrived'], ['cy_cutoff', 'CY cut-off'], ['si_cutoff', 'SI cut-off'], ['cfs_cutoff', 'CFS cut-off'], ['free_until', 'Last free day'],
+    ['container_no', 'Container'], ['booking_no', 'Booking'], ['hbl_no', 'House B/L'], ['mbl_no', 'Master B/L'], ['vessel', 'Vessel'], ['ocean_usd', 'Ocean freight']]
+    .filter(([k]) => facts[k]).map(([k, l]) => [l, DATES.includes(k) ? d(facts[k]) : k === 'ocean_usd' ? `$${Number(facts[k]).toLocaleString('en-US')}` : k === 'vessel' && facts.voyage ? `${facts.vessel} ${facts.voyage}` : String(facts[k])]).slice(0, 6);
+  const subject = `${ship ? `${ship} · ` : ''}${doc}${fw ? ` — ${fw}` : ''}${facts.eta ? ` · ETA ${d(facts.eta)}` : ''}${ship ? '' : ' · not matched'}`;
+  const F = 'font-size:11px;line-height:16px;letter-spacing:.06em;text-transform:uppercase;color:#858990;';
+  const cell = (k, v) => `<td style="padding:12px 14px;vertical-align:top;width:33%;"><div style="${F}">${esc(k)}</div><div style="margin-top:3px;font-size:16px;line-height:22px;font-weight:700;color:#292c30;">${esc(v)}</div></td>`;
+  const grid = []; for (let i = 0; i < key.length; i += 3) grid.push(`<tr>${key.slice(i, i + 3).map(([k, v]) => cell(k, v)).join('')}${'<td></td>'.repeat(3 - key.slice(i, i + 3).length)}</tr>`);
+  const pill = (t, bg, fg) => `<span style="display:inline-block;margin:0 6px 0 0;padding:5px 11px;border-radius:999px;background:${bg};color:${fg};font-size:13px;font-weight:700;">${esc(t)}</span>`;
+  // "What the forwarder says": the summary as points — open items (pending / will advise) marked, "not confirmed" as chips
+  const parts = String(facts.summary || '').split(/(?<=[.!?])\s+(?=[A-Z0-9])/).flatMap((x) => x.split(/;\s+/)).map((x) => x.trim().replace(/[.;]+$/, '')).filter(Boolean);
+  const notConf = []; const pts = [];
+  for (const p of parts) {
+    const m = p.match(/^(?:the (?:reply|email|update) )?(?:does not|doesn't|did not) confirm\s+(.+)$/i) || p.match(/^not (?:yet )?confirmed(?: yet)?\s*:?\s*(.+)$/i);
+    if (m) notConf.push(...m[1].split(/,\s*|\s+or\s+|\s+and\s+/).map((x) => x.replace(/^(or|and)\s+/i, '').trim()).filter(Boolean));
+    else pts.push({ t: p.replace(/^(Reply|Email) from [^:]+?(?: on [^:]+)?:\s*/i, ''), open: /\b(pending|still|waiting|will advise|to follow|tbc|not yet)\b/i.test(p) });
+  }
+  const dot = (open) => `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${open ? '#d98a1c' : '#9aa0a6'};margin:0 10px 1px 0;"></span>`;
+  const sayHtml = facts.summary ? `<tr><td style="padding:16px 0 0;"><div style="padding:14px 16px;background:#faf8f6;border:1px solid #efe9e4;border-radius:8px;"><div style="${F}margin-bottom:8px;">What the forwarder says</div>
+${pts.map((p) => `<div style="padding:5px 0;font-size:14px;line-height:21px;color:#3d4247;">${dot(p.open)}${esc(p.t.charAt(0).toUpperCase() + p.t.slice(1))}${p.open ? ' <span style="font-size:11px;font-weight:700;color:#8a4a00;background:#fff1df;border-radius:999px;padding:1px 7px;margin-left:4px;">OPEN</span>' : ''}</div>`).join('')}
+${notConf.length ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid #efe9e4;"><div style="${F}margin-bottom:6px;">Not confirmed yet</div>${notConf.map((x) => `<span style="display:inline-block;margin:0 6px 6px 0;padding:4px 10px;border-radius:6px;background:#fff1df;color:#8a4a00;font-size:13px;font-weight:600;">${esc(x)}</span>`).join('')}</div>` : ''}</div></td></tr>` : '';
+  const text = [`${ship || 'Not matched to a shipment yet'}${route ? ` · ${route}` : ''}`, `${doc}${fw ? ` from ${fw}` : ''}`, ...key.map(([k, v]) => `${k}: ${v}`), facts.summary ? `\n${facts.summary}` : '', files.length ? `\nFiles: ${files.map((f) => f.name).join(', ')}` : '', `\nReview: ${link}`].filter(Boolean).join('\n');
+  const html = layout({ english: true, label: 'FORWARDER UPDATE', foot: 'Lulyboo · Forwarder updates — read by AI from the forwarder\'s email; nothing changes on the shipment until you review it.', preheader: `${doc}${fw ? ` · ${fw}` : ''}${facts.eta ? ` · ETA ${d(facts.eta)}` : ''}`,
+    body: `<tr><td style="padding:28px 0 0;"><div style="font-size:13px;color:#858990;">${esc(new Date().toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric' }))}${fw ? ` · from ${esc(fw)}` : ''}</div>
+<h1 style="margin:4px 0 2px;font-size:25px;line-height:32px;font-weight:700;">${esc(ship || 'Not matched to a shipment')}</h1>${route ? `<div style="font-size:14px;color:#62676e;margin-bottom:10px;">${esc(route)}</div>` : '<div style="height:8px"></div>'}
+${pill(doc, '#e7eefb', '#1d3a8a')}${ship ? '' : pill('Pick the shipment when you review', '#fff1df', '#8a4a00')}</td></tr>
+${grid.length ? `<tr><td style="padding:20px 0 0;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f7f7f5;border:1px solid #ebebe7;border-radius:8px;">${grid.join('')}</table></td></tr>` : ''}
+${sayHtml}
+${files.length ? `<tr><td style="padding:14px 0 0;font-size:13px;color:#62676e;">📎 ${files.map((f) => esc(f.name)).join(' &nbsp;·&nbsp; ')}</td></tr>` : ''}
+<tr><td style="padding:24px 0 30px;"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td align="center" bgcolor="#de7367" style="border-radius:6px;">
+<a href="${esc(link)}" target="_blank" style="display:inline-block;padding:13px 22px;border-radius:6px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Review the update</a></td></tr></table></td></tr>` });
+  return { subject, text, html };
+}
+
 /**
  * New forwarder update: files stored, AI read, matched, saved as "pending", owner told.
  * containerId: when you drop it on a shipment. text: email body or pasted text.
@@ -313,7 +354,8 @@ async function createUpdate(db, config, { source = 'email', from = '', subject =
     const what = `${DOC_TYPES[facts.doc_type] || 'Forwarder update'}${facts.hbl_no ? ` · HBL ${facts.hbl_no}` : ''}${facts.eta ? ` · ETA ${PL.short(facts.eta)}` : ''}`;
     const link = `${config.publicUrl}/admin/orders/shipping#forwarder`;
     const where = c ? `${portName(c.port)} · ${c.box === 'LCL' ? 'LCL shipment' : 'container'}` : 'not matched to a shipment yet';
-    await P.notifyOwner(config, `[Forwarder update] ${what}`, `${where}\n${facts.summary || ''}\n\n${link}`, { title: 'Forwarder update to review', intro: `${what} — ${where}. ${facts.summary || ''}`, button: 'Review', link }).catch(() => null);
+    try { const to = P.ownerEmails(); if (to.length) { const e = fwdEmail({ facts, c, from, files: stored, link }); await require('./email').sendEmail(config, { to, subject: e.subject, text: e.text, html: e.html }); } }
+    catch (e) { console.error('Forwarder update email failed:', e.message); }
     await telegram(db, `🚢 <b>Forwarder update</b>`, `${what}\n${where}`, link);
   }
   return row;
@@ -440,4 +482,4 @@ async function logOnly(db, upd, { containerId = null, by = null } = {}) {
 
 async function dismiss(db, upd, by = null) { await db.update('fwd_updates', { id: upd.id }, { status: 'dismissed', decided_by: by, decided_at: now() }); }
 
-module.exports = { portFix, healShipped, boxOf, context, checks, logOnly, settle, quoteIsBooked, FIELDS, DATES, DOC_TYPES, STAGES, TOOL, shipmentsAddress, read, factsFrom, stageOf, stageLabel, trackUrl, storeFiles, match, diff, createUpdate, handleFwdEmail, accept, dismiss };
+module.exports = { fwdEmail, portFix, healShipped, boxOf, context, checks, logOnly, settle, quoteIsBooked, FIELDS, DATES, DOC_TYPES, STAGES, TOOL, shipmentsAddress, read, factsFrom, stageOf, stageLabel, trackUrl, storeFiles, match, diff, createUpdate, handleFwdEmail, accept, dismiss };

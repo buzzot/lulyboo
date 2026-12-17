@@ -3258,7 +3258,7 @@ test('forwarder shipment data: quote-thread booking, shipments@ shipping advice 
   assert.ok(r1.forwarder); assert.ok(r1.matched);
   const u1 = db.tables.fwd_updates[0];
   assert.equal(u1.container_id, c.id); assert.equal(u1.status, 'pending'); assert.match(u1.match_reason, /LBQ-AB123/); assert.equal(u1.files.length, 1);
-  assert.ok(sent.some((m) => /\[Forwarder update\] Booking confirmation/.test(m.subject)));
+  assert.ok(sent.some((m) => /Booking confirmation/.test(m.subject) && /FORWARDER UPDATE/.test(m.html || '')));
   assert.equal(C().fwd, undefined);                                                             // nothing saved until accepted
 
   // Shipping documents page shows it for review; accept → booked
@@ -8057,4 +8057,16 @@ test('shipping documents email: status badge, PO / container / loaded, received 
   assert.doesNotMatch(m.html, /○ Packing list/, 'what came in is not missing'); assert.match(m.html, /\$21,865/); assert.match(m.html, /B\/L follows after departure/); assert.doesNotMatch(m.html, /REQUEST_CC/);
   const d = SD.docsEmail({ sc: { pos: ['100012'], facts: { new_date: '2026-12-28' } }, supplier: 'S', note: 'x', delayed: true, link: 'https://x' });
   assert.match(d.subject, /— delay reported$/); assert.match(d.html, /⏳ Delayed — new date/);
+});
+
+test('forwarder update email: shipment + route, document type, key dates, the summary as points with open items and "not confirmed yet"', () => {
+  const FW = require('../src/forwarding');
+  const facts = { doc_type: 'other', forwarder: 'Affinity Shipping', eta: '2027-01-06', cy_cutoff: '2026-12-17',
+    summary: 'Reply from Oscar Tsai on booking NB0032: cut-off is 12/17 and ISF details are still pending from overseas; forwarder will advise when received. Office closed Dec 25, 2026 and Jan 1, 2027. The reply does not confirm cargo received, vessel/voyage, ETD, draft B/L, or carton/CBM figures.' };
+  const e = FW.fwdEmail({ facts, c: { name: 'NB0032', port: 'CNNGB', box: '40HQ' }, link: 'https://x' });
+  assert.equal(e.subject, 'NB0032 · Forwarder document — Affinity Shipping · ETA Jan 6');
+  assert.match(e.html, /FORWARDER UPDATE/); assert.match(e.html, />NB0032</); assert.match(e.html, /CY cut-off/); assert.match(e.html, />Dec 17</);
+  assert.match(e.html, /Cut-off is 12\/17 and ISF details are still pending from overseas.{0,400}OPEN/); assert.doesNotMatch(e.html, /Reply from Oscar Tsai on booking/);
+  for (const c of ['cargo received', 'vessel/voyage', 'ETD', 'draft B/L', 'carton/CBM figures']) assert.match(e.html, new RegExp(`>${c.replace('/', '\\/')}</span>`));
+  const u = FW.fwdEmail({ facts: { doc_type: 'arrival_notice' }, c: null, link: 'https://x' }); assert.match(u.subject, /not matched$/); assert.match(u.html, /Pick the shipment when you review/);
 });
