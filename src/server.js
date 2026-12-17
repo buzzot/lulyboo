@@ -86,6 +86,7 @@ function createApp({ db, config }) {
   require('./routes/quick')(router, { db, config });
   require('./routes/api')(router, { db, config });
   require('./routes/staff')(router, { db, config });
+  require('./routes/plan')(router, { db, config });
 
   const imgOrigin = config.supabaseUrl ? new URL(config.supabaseUrl).origin : '';
 

@@ -8070,3 +8070,81 @@ test('forwarder update email: shipment + route, document type, key dates, the su
   for (const c of ['cargo received', 'vessel/voyage', 'ETD', 'draft B/L', 'carton/CBM figures']) assert.match(e.html, new RegExp(`>${c.replace('/', '\\/')}</span>`));
   const u = FW.fwdEmail({ facts: { doc_type: 'arrival_notice' }, c: null, link: 'https://x' }); assert.match(u.subject, /not matched$/); assert.match(u.html, /Pick the shipment when you review/);
 });
+
+test('planning: Business Central Planning Availability upload → overview, customer order forecast, shortages & restock, item, PO and order journeys, expenses', async (t) => {
+  const { zip } = require('../src/lib/zip');
+  const PN = require('../src/plan');
+  const T = PN.today(); const D = (n) => require('../src/planning').addDays(T, n);
+  const us = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(2, 4)}`;
+  const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const col = (i) => String.fromCharCode(65 + i);
+  const sheet = (rows) => `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => (v === '' || v == null ? '' : typeof v === 'number' ? `<c r="${col(ci)}${ri + 1}"><v>${v}</v></c>` : `<c r="${col(ci)}${ri + 1}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`)).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  const H = ['Date', 'Supplier Name', 'Customer Name', 'Gross Requirement', 'Planned Receipts', 'Scheduled Receipts', 'Projected Balance', 'Document Type', 'Document No.'];
+  const rows = [['Planning Availability', '', '', '', '', '', '', '', '', '', '', 'December 17, 2026'], [], ['LULYBOO LLC'], [],
+    ['', 'BCM 001', '   Basic Baby Car Mirror'], ['', 'Available Inventory', 2353], H,
+    [us(D(18)), '', 'Ross Procurement, Inc.', 4800, 0, 0, -2447, 'Sales Order', 'S-ORD135318'],
+    [us(D(21)), 'Ningbo Benno Childcare Products', '', 0, 0, 8808, 6361, 'Purchase Order', '200014'],
+    [us(D(40)), '', 'Burlington', 1200, 0, 0, 5161, 'Sales Order', 'S-ORD136286'],
+    [us(D(120)), '', 'PROJECTIONS-BURLINGTON', 9000, 0, 0, -3839, 'Sales Order', 'S-ORD102834'],
+    ['01/01/30', '', 'PROJECTION SHOPIFY', 1, 0, 0, -3840, 'Sales Order', 'S-ORD123662'],
+    ['', 'IFSP 001', '   Infant Feeder- Set of 2 - Pink'], ['', 'Available Inventory', 500], H,
+    [us(D(6)), '', 'TJ Maxx', 300, 0, 0, 200, 'Sales Order', 'S-ORD136795'],
+    [us(D(6)), '', 'TJ Maxx', 480, 0, 0, -280, 'Sales Order', 'S-ORD136797'],
+    ['', 'HHHP 001', '   Heart Hook - Pink'], ['', 'Available Inventory', -503], H];
+  const xlsx = zip([{ name: 'xl/workbook.xml', data: '<workbook><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>' }, { name: 'xl/_rels/workbook.xml.rels', data: '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>' }, { name: 'xl/worksheets/sheet1.xml', data: sheet(rows) }], { paths: true });
+  const parsed = PN.parseFile(xlsx);
+  assert.equal(parsed.report_date, '2026-12-17'); assert.deepEqual(parsed.items.map((i) => i.sku), ['BCM 001', 'IFSP 001', 'HHHP 001']);
+  assert.equal(parsed.items[0].rows[1].supplier, 'Ningbo Benno Childcare Products'); assert.equal(parsed.items[0].rows[1].scheduled, 8808);
+
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  // empty state, then the upload
+  assert.match((await req(base, 'GET', '/admin/plan', { cookie: owner })).text, /Start with the report/);
+  const up = async (buf) => { const fd = new FormData(); fd.append('file', new Blob([buf]), 'CBR_Planning_Availability.xlsx'); return fetch(`${base}/admin/plan/upload`, { method: 'POST', body: fd, headers: { cookie: owner }, redirect: 'manual' }); };
+  assert.equal((await up(Buffer.from('not a workbook'))).status, 303); assert.equal((db.tables.plan_snapshots || []).length, 0);
+  assert.equal((await up(xlsx)).status, 303); assert.equal(db.tables.plan_snapshots.length, 1);
+  // the portal knows where PO 200014 really is: on a container with ETA D(20) → in the warehouse ≈ D(25)
+  const s = await db.insert('suppliers', { name: 'Ningbo Benno Childcare Products' });
+  const c = await db.insert('plan_containers', { name: 'NB0029', box: '40HQ', status: 'shipped', container_no: 'TGHU1234567', fwd: { etd: D(-5), atd: D(-5), eta: D(20) } });
+  const l = await db.insert('plan_orders', { supplier_id: s.id, po: '200014', sku: 'BCM 001', product: 'Basic Baby Car Mirror', qty: 8808, unit_price: 1.25, units_per_carton: 48, cbm: 30, container_id: c.id, shipped: true, created_at: D(-70) });
+  await db.insert('ship_confirmations', { supplier_id: s.id, pos: ['200014'], status: 'complete', container_no: 'TGHU1234567' });
+  await db.insert('po_payments', { supplier_id: s.id, po: '200014', no: 1, of_n: 2, pct: 30, trigger: 'po', status: 'paid', paid_amount: 3303, paid_at: D(-60) });
+  c.record = { files: [{ name: 'inv.pdf', ai: { type: 'invoice', facts: { ocean_usd: 2800, charges: [{ name: 'Drayage', usd: 650 }] } } }] }; await db.update('plan_containers', { id: c.id }, { record: c.record });
+  await db.insert('outbound_orders', { so_no: 'S-ORD135318', po_no: '52062249', customer: 'Ross', status: 'building', pallets: [{ n: 1 }], lines: [], load: {}, log: [] });
+
+  let pg = (await req(base, 'GET', '/admin/plan', { cookie: owner })).text;
+  assert.match(pg, /Plan · Buy · Ship · Store · Deliver/); assert.match(pg, /items short on customer orders/); assert.match(pg, /PO lines on a container/);
+  assert.match(pg, /IFSP 001 — restock|can&#39;t ship complete|can’t ship complete/); assert.match(pg, /Goods \(PO value\)/); assert.match(pg, /\$11,010/, 'PO value 8,808 × $1.25');
+  // customer orders: Ross waits for PO 200014 (arrives D(25) by the container ETA, not BC's D(21)) → complete late; TJ Maxx short with no PO
+  pg = (await req(base, 'GET', '/admin/plan/orders', { cookie: owner })).text;
+  assert.match(pg, /Ross Procurement, Inc\./); assert.match(pg, /PO 52062249 · S-ORD135318/, 'customer PO from Outbound');
+  assert.match(pg, /⏱ Complete [A-Z][a-z]{2} \d+ · 7 days late/); assert.match(pg, /in the warehouse ≈ <b>/); assert.match(pg, /4 days later than Business Central/);
+  assert.match(pg, /S-ORD136797/); assert.match(pg, /✕ Can’t ship complete/); assert.match(pg, /−280<\/b>, no PO open/);
+  assert.match((await req(base, 'GET', '/admin/plan/orders?view=order', { cookie: owner })).text, /pl-ord/);
+  assert.match((await req(base, 'GET', '/admin/plan/orders?view=item&q=bcm', { cookie: owner })).text, /BCM 001/);
+  // shortages & restock: BCM is short on Ross (timing), restock for the forecast, negative stock to count, placeholder ignored
+  pg = (await req(base, 'GET', '/admin/plan/cockpit', { cookie: owner })).text;
+  assert.match(pg, /Short on customer orders/); assert.match(pg, /Move pick-up to/); assert.match(pg, /Restock advice/);
+  assert.match(pg, /3,840 pcs/, 'BCM restock: 3,839 short rounded up to 80 full cartons of 48'); assert.match(pg, /Negative stock/); assert.match(pg, /HHHP 001/);
+  // item, PO and order journeys
+  pg = (await req(base, 'GET', `/admin/plan/item/${encodeURIComponent('BCM 001')}`, { cookie: owner })).text;
+  assert.match(pg, /Projected balance/); assert.match(pg, /<svg/); assert.match(pg, /ignored/, 'placeholder line shown greyed');
+  pg = (await req(base, 'GET', '/admin/plan/po/200014', { cookie: owner })).text;
+  assert.match(pg, /PO 200014/); assert.match(pg, /On the water/); assert.match(pg, /NB0029/); assert.match(pg, /\$3,450/, 'freight from the forwarder invoice'); assert.match(pg, /Paid/); assert.match(pg, /S-ORD135318/);
+  pg = (await req(base, 'GET', '/admin/plan/so/S-ORD135318', { cookie: owner })).text;
+  assert.match(pg, /Open in Outbound/); assert.match(pg, /1 built/);
+  // expenses
+  assert.equal((await req(base, 'POST', '/admin/plan/expense', { cookie: owner, form: { scope: 'po', ref: '200014', category: 'inspection', amount: '298', vendor: 'QIMA', note: 'final inspection' } })).status, 303);
+  pg = (await req(base, 'GET', '/admin/plan/po/200014', { cookie: owner })).text; assert.match(pg, /Inspection · QIMA/); assert.match(pg, /\$14,758/, 'total 11,010 + 3,450 + 298');
+  await req(base, 'POST', '/admin/plan/expense', { cookie: owner, form: { scope: 'so', ref: 'S-ORD135318', category: 'trucking', amount: '120.5' } });
+  assert.match((await req(base, 'GET', '/admin/plan/so/S-ORD135318', { cookie: owner })).text, /Trucking \/ drayage/);
+  // roles: a manager sees planning but no costs and can't add expenses; the warehouse can't open it
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Mia', username: 'mia', email: 'mia@x.com', role: 'manager', password: 'temp-pass-1234' } });
+  const ml = ck(await req(base, 'POST', '/admin/login', { form: { username: 'mia', password: 'temp-pass-1234' } })); const mg = ck(await req(base, 'POST', '/admin/profile/password', { cookie: ml, form: { password: 'mia-pass-56789', confirm: 'mia-pass-56789' } }));
+  pg = (await req(base, 'GET', '/admin/plan/po/200014', { cookie: mg })).text; assert.match(pg, /PO 200014/); assert.doesNotMatch(pg, /Goods \(PO value\)|Add an expense/);
+  assert.equal((await req(base, 'POST', '/admin/plan/expense', { cookie: mg, form: { scope: 'po', ref: '200014', amount: '5' } })).status, 403);
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Wk', username: 'wkp', email: 'w@x.com', role: 'warehouse', password: 'temp-pass-1234' } });
+  const wl = ck(await req(base, 'POST', '/admin/login', { form: { username: 'wkp', password: 'temp-pass-1234' } })); const wk = ck(await req(base, 'POST', '/admin/profile/password', { cookie: wl, form: { password: 'wkp-pass-56789', confirm: 'wkp-pass-56789' } }));
+  assert.equal((await req(base, 'GET', '/admin/plan', { cookie: wk })).status, 403);
+});
