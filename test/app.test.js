@@ -8130,7 +8130,7 @@ test('planning: Business Central Planning Availability upload → overview, cust
   // item, PO and order journeys
   pg = (await req(base, 'GET', `/admin/plan/item/${encodeURIComponent('BCM 001')}`, { cookie: owner })).text;
   assert.match(pg, /Projected balance/); assert.match(pg, /<svg/); assert.match(pg, /ignored/, 'placeholder line shown greyed');
-  assert.match((await req(base, 'GET', '/admin/plan/item/BCM%20001', { cookie: owner })).text, /<b>PO 200014 · 8,808 pcs<\/b><span class="sub">Shipping order \(S\/O\) <b>NGB2612345<\/b>/);
+  assert.match((await req(base, 'GET', '/admin/plan/item/BCM%20001', { cookie: owner })).text, /<b><a href="\/admin\/orders\/view\?supplier=[^"&]+&amp;po=200014">PO 200014<\/a> · 8,808 pcs<\/b><span class="sub">Shipping order \(S\/O\) <b>NGB2612345<\/b>/);
   pg = (await req(base, 'GET', '/admin/plan/po/200014', { cookie: owner })).text;
   assert.match(pg, /PO 200014/); assert.match(pg, /On the water/); assert.match(pg, /NB0029/); assert.match(pg, /\$3,450/, 'freight from the forwarder invoice'); assert.match(pg, /Paid/); assert.match(pg, /S-ORD135318/);
   pg = (await req(base, 'GET', '/admin/plan/so/S-ORD135318', { cookie: owner })).text;
