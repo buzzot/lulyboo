@@ -5105,3 +5105,4 @@ tr.wh-short td{background:#fffaf3}tr.wh-short td:first-child{box-shadow:inset 4p
 
 .pl-chart .pl-dot{cursor:pointer;outline:none}.pl-chart .pl-dot circle.d{transition:r .12s}.pl-chart .pl-dot:hover circle.d,.pl-chart .pl-dot:focus circle.d{r:6.5}
 .pop-card .pos{color:#2e8b57}.pop-card .neg{color:#c0453c}
+.pl-tbl.pl-fix{table-layout:fixed}.pl-tbl.pl-fix td{overflow-wrap:anywhere}

@@ -172,7 +172,7 @@ module.exports = function planRoutes(router, { db, config }) {
     } else if (view === 'order') {
       const ph = await photos(X.ctx, [...new Set(list.flatMap((o) => o.lines.map((l) => l.sku)))]);
       body = list.map((o) => html`<section class="card pl-ord"><div class="pl-oh">${who(o)}${fc(o)}<span class="pl-due"><b>Ships ${sh(o.date)}</b>${inDays(t, o.date)}</span></div>
-        <table class="pl-tbl"><tr><th>Item</th><th class="r">Ordered</th><th class="r">From stock</th><th>Rest</th><th>Coverage</th></tr>
+        <table class="pl-tbl pl-fix"><colgroup><col><col style="width:110px"><col style="width:120px"><col style="width:250px"><col style="width:300px"></colgroup><tr><th>Item</th><th class="r">Ordered</th><th class="r">From stock</th><th>Rest</th><th>Coverage</th></tr>
         ${o.lines.map((l) => { const g = l.qty ? Math.floor((l.fromStock / l.qty) * 100) : 100; return html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(l.sku)}`}">${pic(ph, l.sku)}<span><b>${l.sku}</b><small>${l.name}</small></span></a></td><td class="r"><b>${fN(l.qty)}</b></td><td class="r">${fN(l.fromStock)}</td>
           <td>${l.status === 'ok' ? '—' : l.via.length ? l.via.slice(0, 3).map((e, i) => html`${i ? ' ' : ''}${poLink(e, t)}`) : html`<b class="neg">−${fN(l.short)}</b> no PO`}</td>
           <td><span class="pl-bar"><i style="${`width:${g}%`}" class="g"></i><i style="${`width:${100 - g}%`}" class="${l.status === 'late' ? 'b' : l.status === 'none' ? 'r' : 'g'}"></i></span><span class="sub">${l.status === 'ok' ? 'from stock' : l.status === 'late' ? `complete ${sh(l.when)}` : 'short'}</span></td></tr>`; })}</table></section>`);
