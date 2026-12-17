@@ -8134,6 +8134,10 @@ test('planning: Business Central Planning Availability upload → overview, cust
   assert.match(pg, /PO 200014/); assert.match(pg, /On the water/); assert.match(pg, /NB0029/); assert.match(pg, /\$3,450/, 'freight from the forwarder invoice'); assert.match(pg, /Paid/); assert.match(pg, /S-ORD135318/);
   pg = (await req(base, 'GET', '/admin/plan/so/S-ORD135318', { cookie: owner })).text;
   assert.match(pg, /Open in Outbound/); assert.match(pg, /1 built/);
+  // By item: hover cards on customer orders (customer PO from Outbound) and incoming supplier POs
+  const bi = (await req(base, 'GET', '/admin/plan/orders?view=item&all=1', { cookie: owner })).text;
+  assert.match(bi, /BCM 001 · 2 customer orders · 6,000 pcs/); assert.match(bi, /S-ORD135318/); assert.match(bi, /S-ORD135318<\/small><\/span><span class="sub">[^<]+<\/span><span class="r">−4,800<\/span><span class="r"><span class="pl-chip amb">/);
+  assert.match(bi, /BCM 001 · 1 supplier PO · 8,808 pcs/); assert.match(bi, /href="\/admin\/plan\/po\/200014"/);
   // on hand next to the item; From stock hover card walks on hand → earlier orders → free → left after
   assert.match(pg, /2,353 on hand/); assert.match(pg, /Free for this order<\/span><span>2,353/); assert.match(pg, /Left after this order<\/span><span><b class="neg">-2,447/); assert.match(pg, /Next incoming: PO 200014 \+8,808/);
   const bu = (await req(base, 'GET', '/admin/plan/so/S-ORD136286', { cookie: owner })).text;
