@@ -8120,7 +8120,10 @@ test('planning: Business Central Planning Availability upload → overview, cust
   pg = (await req(base, 'GET', '/admin/plan/orders', { cookie: owner })).text;
   assert.match(pg, /Ross Procurement, Inc\./); assert.match(pg, /PO 52062249 · S-ORD135318/, 'customer PO from Outbound');
   assert.match(pg, /⏱ Complete [A-Z][a-z]{2} \d+ · 7 days late/); assert.match(pg, /in the warehouse ≈ <b>/); assert.match(pg, /4 days later than Business Central/);
-  assert.match(pg, /S-ORD136797/); assert.match(pg, /✕ Can’t ship complete/); assert.match(pg, /−280<\/b>, no PO open/);
+  assert.match(pg, /S-ORD136797/); assert.match(pg, /✕ Can’t ship complete/); assert.match(pg, /−280 short<\/b>, no PO open/);
+  // where pieces come from: Burlington (D40) gets all 1,200 from PO 200014 (in the warehouse ≈ D25) — 15 days before, not "from stock"
+  assert.match(pg, /✓ On time · depends on 1 PO/); assert.match(pg, /1,200 on <span class="pl-po"[^]*?15 days before/); assert.match(pg, /2,353 from stock/);
+  assert.match(pg, /1 from stock · 1 on incoming POs/);
   assert.match((await req(base, 'GET', '/admin/plan/orders?view=order', { cookie: owner })).text, /pl-ord/);
   assert.match((await req(base, 'GET', '/admin/plan/orders?view=item&q=bcm', { cookie: owner })).text, /BCM 001/);
   // shortages & restock: BCM is short on Ross (timing), restock for the forecast, negative stock to count, placeholder ignored
@@ -8132,6 +8135,8 @@ test('planning: Business Central Planning Availability upload → overview, cust
   assert.match(pg, /Projected balance/); assert.match(pg, /<svg/); assert.match(pg, /ignored/, 'placeholder line shown greyed');
   assert.match((await req(base, 'GET', '/admin/plan/item/BCM%20001', { cookie: owner })).text, /<b><a href="\/admin\/orders\/view\?supplier=[^"&]+&amp;po=200014">PO 200014<\/a> · 8,808 pcs<\/b><span class="sub">Shipping order \(S\/O\) <b>NGB2612345<\/b>/);
   pg = (await req(base, 'GET', '/admin/plan/po/200014', { cookie: owner })).text;
+  assert.match(pg, /Customer orders waiting for this PO/); assert.match(pg, /depend on 3,647 pcs of this PO/); assert.match(pg, /7 days late/); assert.match(pg, /15 days spare/);
+  assert.match(pg, /Plan back from the first order/); assert.match(pg, /Ross Procurement, Inc\. S-ORD135318: move pick-up to/);
   assert.match(pg, /PO 200014/); assert.match(pg, /On the water/); assert.match(pg, /NB0029/); assert.match(pg, /\$3,450/, 'freight from the forwarder invoice'); assert.match(pg, /Paid/); assert.match(pg, /S-ORD135318/);
   pg = (await req(base, 'GET', '/admin/plan/so/S-ORD135318', { cookie: owner })).text;
   assert.match(pg, /Open in Outbound/); assert.match(pg, /1 built/);

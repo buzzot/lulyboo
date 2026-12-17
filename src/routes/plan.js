@@ -75,8 +75,8 @@ module.exports = function planRoutes(router, { db, config }) {
   // the real PO in Orders (supplier + PO), when the portal has it
   const realPo = (e) => (e.supplierId ? `/admin/orders/view?supplier=${enc(e.supplierId)}&po=${enc(e.doc)}` : '');
   // "From stock" with a hover card: on hand today → what earlier orders take → free for this order → left after it
-  const fsCell = (l) => { const k = l.stock; if (!k) return fN(l.fromStock);
-    return html`<span class="or-pc" tabindex="0" data-popcard>${fN(l.fromStock)}<span class="or-pc-card"><b>${l.sku} · stock for this order</b>
+  const fsCell = (l, shown = l.fromStock) => { const k = l.stock; if (!k) return fN(shown);
+    return html`<span class="or-pc" tabindex="0" data-popcard>${fN(shown)}<span class="or-pc-card"><b>${l.sku} · stock for this order</b>
       <span class="pl-kv"><span>On hand today</span><span>${fN(k.avail)}</span></span>
       ${k.prevQty ? html`<span class="pl-kv"><span>Earlier orders take (${k.prevN})</span><span>−${fN(k.prevQty)}</span></span>` : ''}
       ${k.inBefore ? html`<span class="pl-kv"><span>Arriving before this order</span><span class="pos">+${fN(k.inBefore)}</span></span>` : ''}
@@ -86,6 +86,22 @@ module.exports = function planRoutes(router, { db, config }) {
       ${k.next ? html`<span class="sub">Next incoming: PO ${k.next.doc} +${fN(k.next.qty)} · ${sh(k.next.date)}</span>` : ''}</span></span>`; };
   const onHand = (l) => (l.stock ? html`<em class="pl-oh2">${fN(l.stock.avail)} on hand</em>` : '');
   const poLink = (e, t) => html`<span class="pl-po" tabindex="0" data-popcard>PO ${e.doc}${poCard(e, t)}</span>`;
+
+  // ── Where an order line's pieces come from: stock today · a PO arriving in time · a PO arriving late · short ──
+  const dd = (n) => `${fN(n)} day${Math.abs(n) === 1 ? '' : 's'}`;
+  const stg = (e) => (e?.journey ? PN.stageLabel(e.journey.stage).toLowerCase() : 'not in the portal yet');
+  const lateQ = (l) => l.fromPos.filter((f) => f.late).reduce((a, f) => a + f.qty, 0);
+  const bar3 = (qty, stock, onPo, late) => { const pc = (v) => (qty ? Math.max(0, (v / qty) * 100) : 0); const a = pc(stock); const b = pc(onPo); const c = pc(late);
+    return html`<span class="pl-bar"><i class="g" style="${`width:${a}%`}"></i><i class="b" style="${`width:${b}%`}"></i><i class="a" style="${`width:${c}%`}"></i><i class="r" style="${`width:${Math.max(0, 100 - a - b - c)}%`}"></i></span>`; };
+  const lineBar = (l) => bar3(l.qty, l.fromStock, l.onTime - l.fromStock, lateQ(l));
+  const srcOf = (l, t) => html`<span class="pl-from">${l.fromStock ? html`<span>${fN(l.fromStock)} from stock</span>` : ''}${l.fromPos.map((f) => (f.late
+    ? html`<span>${fN(f.qty)} on ${poLink(f.e, t)} · ${stg(f.e)} · in the warehouse ≈ ${sh(f.date)}, <b class="amb">${dd(-f.spare)} late</b></span>`
+    : html`<span>${fN(f.qty)} on ${poLink(f.e, t)} · ${stg(f.e)} · ${f.e.late ? html`<b class="neg">past its date, not received</b>` : html`in the warehouse ≈ ${sh(f.date)}, <b class="${f.spare <= 3 ? 'amb' : ''}">${dd(f.spare)} before</b>`}</span>`))}${l.short ? html`<span><b class="neg">−${fN(l.short)} short</b>, no PO open</span>` : ''}</span>`;
+  const lineChip = (l) => (l.status === 'none' ? html`<span class="pl-chip red">Short ${fN(l.short)}</span>` : l.status === 'late' ? html`<span class="pl-chip amb">Complete ${sh(l.when)}</span>`
+    : l.risk ? html`<span class="pl-chip amb">At risk · ${l.overdue ? 'PO past its date' : `${dd(l.spare)} spare`}</span>` : l.dep ? html`<span class="pl-chip blu">Covered by incoming PO</span>` : html`<span class="pl-chip grn">From stock</span>`);
+  const lineAct = (l, p) => (l.status === 'none' ? html`${p?.restock ? html`<a class="pl-act" href="${`${B}/item/${enc(l.sku)}#restock`}">+ Order ${p.restock.ctns ? `${fN(p.restock.ctns)} ctns` : `${fN(p.restock.qty)} pcs`} more</a>` : ''}<span class="pl-act">Split / ask customer</span>`
+    : l.status === 'late' ? html`<span class="pl-act">Expedite PO ${l.via[0]?.doc || ''}</span>` : l.risk ? html`<span class="pl-act">${l.overdue ? 'Check' : 'Watch'} PO ${(l.overdue ? l.fromPos.find((f) => !f.late && f.e.late) : l.fromPos.find((f) => !f.late && f.spare === l.spare))?.doc || ''}</span>` : '');
+  const ctnTxt = (upc, q) => (upc ? `${Number.isInteger(q / upc) ? fN(q / upc) : (q / upc).toFixed(1)} ctns` : '');
 
   // ── Overview ─────────────────────────────────────────────────────────────────
   router.get(B, G(async (req, res) => {
@@ -168,11 +184,13 @@ module.exports = function planRoutes(router, { db, config }) {
     const ok = os.filter((o) => o.status === 'ok').length; const late = os.filter((o) => o.status === 'late').length; const none = os.filter((o) => o.status === 'none').length;
     const pct = os.length ? Math.round((ok / os.length) * 100) : 100;
     const plans = Object.fromEntries(X.plans.map((p) => [p.sku, p]));
-    const bar = (o) => { const g = o.qty ? Math.floor((o.ready / o.qty) * 100) : 100; return html`<span class="pl-bar"><i style="${`width:${g}%`}" class="g"></i><i style="${`width:${100 - g}%`}" class="${o.status === 'late' ? 'b' : 'r'}"></i></span><span class="sub">${g}% ready on the ship date</span>`; };
-    const fc = (o) => (o.status === 'ok' ? html`<span class="pl-chip grn">✓ Ships complete on time</span>` : o.status === 'late' ? html`<span class="pl-chip amb">⏱ Complete ${sh(o.complete)} · ${PN.days(o.date, o.complete)} day${PN.days(o.date, o.complete) === 1 ? '' : 's'} late</span>` : html`<span class="pl-chip red">✕ Can’t ship complete</span>`);
-    const why = (o) => { const bad = o.lines.filter((l) => l.status !== 'ok'); if (!bad.length) return html`<div class="sub">${o.lines.length > 1 ? `all ${o.lines.length} items from stock` : 'from stock'}</div>`;
-      return html`<div class="pl-why">${bad.map((l) => html`<span><a href="${`${B}/item/${enc(l.sku)}`}">${l.sku}</a> ${fN(l.fromStock)} of ${fN(l.qty)} on hand${l.via.length ? html` · rest on ${l.via.slice(0, 2).map((e, i) => html`${i ? ', ' : ''}${poLink(e, t)}`)}` : html` · <b class="neg">−${fN(l.short)}</b>, no PO open`}</span>`)}</div>`; };
-    const opts = (o) => (o.status === 'ok' ? '' : o.status === 'late' ? html`<span class="pl-act">Move pick-up to ${sh(PL.addDays(o.complete, 1))}</span>${o.ready ? html`<span class="pl-act">Ship partial now</span>` : ''}` : html`<span class="pl-act">Ship without ${o.lines.filter((l) => l.status === 'none').map((l) => l.sku).join(', ')}</span>`);
+    const bar = (o) => { const lq = o.lines.reduce((a, l) => a + lateQ(l), 0); const p = (v) => (o.qty ? Math.round((v / o.qty) * 100) : 0); const a = p(o.inStock); const b = p(o.ready - o.inStock);
+      return html`${bar3(o.qty, o.inStock, o.ready - o.inStock, lq)}<span class="sub">${b ? `${a}% in the warehouse · ${b}% arriving in time` : `${a}% in the warehouse today`}</span>`; };
+    const fc = (o) => (o.status === 'ok' ? (o.risk ? html`<span class="pl-chip amb">⚠ At risk · ${o.overdue ? 'PO past its date' : `${dd(o.spare)} spare`}</span>` : o.dep ? html`<span class="pl-chip blu">✓ On time · depends on ${o.pos.length} PO${o.pos.length === 1 ? '' : 's'}</span>` : html`<span class="pl-chip grn">✓ Ships complete · from stock</span>`) : o.status === 'late' ? html`<span class="pl-chip amb">⏱ Complete ${sh(o.complete)} · ${PN.days(o.date, o.complete)} day${PN.days(o.date, o.complete) === 1 ? '' : 's'} late</span>` : html`<span class="pl-chip red">✕ Can’t ship complete</span>`);
+    const why = (o) => { const bad = o.lines.filter((l) => l.status !== 'ok' || l.dep); const rest = o.lines.length - bad.length;
+      if (!bad.length) return html`<div class="sub">${o.lines.length > 1 ? `all ${o.lines.length} items from stock` : 'from stock'}</div>`;
+      return html`<div class="pl-why">${bad.map((l) => html`<span class="pl-wl"><a href="${`${B}/item/${enc(l.sku)}`}">${l.sku}</a> ${srcOf(l, t)}</span>`)}${rest ? html`<span class="sub">${rest} other item${rest === 1 ? '' : 's'} from stock</span>` : ''}</div>`; };
+    const opts = (o) => (o.status === 'ok' ? (o.risk ? html`<span class="pl-act">Watch ${o.lines.filter((l) => l.risk).map((l) => `PO ${(l.overdue ? l.fromPos.find((f) => !f.late && f.e.late) : l.fromPos.find((f) => !f.late && f.spare === l.spare))?.doc}`).filter((x, i, a) => a.indexOf(x) === i).join(', ')}</span>` : '') : o.status === 'late' ? html`<span class="pl-act">Move pick-up to ${sh(PL.addDays(o.complete, 1))}</span>${o.ready ? html`<span class="pl-act">Ship partial now</span>` : ''}` : html`<span class="pl-act">Ship without ${o.lines.filter((l) => l.status === 'none').map((l) => l.sku).join(', ')}</span>`);
     const who = (o) => html`<a href="${`${B}/so/${enc(o.no)}`}"><b>${o.customer}</b></a><div class="sub">${o.outbound?.po_no ? `PO ${o.outbound.po_no} · ` : ''}${o.no}</div>`;
     let body;
     if (view === 'forecast') {
@@ -184,11 +202,13 @@ module.exports = function planRoutes(router, { db, config }) {
       body = html`<div class="card pl-flush"><table class="pl-tbl"><tr><th>Customer · order</th><th class="r">Order</th><th>On the ship date</th><th>Forecast</th><th class="r">Options</th></tr>${rows}</table></div>`;
     } else if (view === 'order') {
       const ph = await photos(X.ctx, [...new Set(list.flatMap((o) => o.lines.map((l) => l.sku)))]);
-      body = list.map((o) => html`<section class="card pl-ord"><div class="pl-oh">${who(o)}${fc(o)}<span class="pl-due"><b>Ships ${sh(o.date)}</b>${inDays(t, o.date)}</span></div>
-        <table class="pl-tbl pl-fix"><colgroup><col><col style="width:110px"><col style="width:120px"><col style="width:250px"><col style="width:300px"></colgroup><tr><th>Item</th><th class="r">Ordered</th><th class="r">From stock</th><th>Rest</th><th>Coverage</th></tr>
-        ${o.lines.map((l) => { const g = l.qty ? Math.floor((l.fromStock / l.qty) * 100) : 100; return html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(l.sku)}`}">${pic(ph, l.sku)}<span><b>${l.sku}</b>${onHand(l)}<small>${l.name}</small></span></a></td><td class="r"><b>${fN(l.qty)}</b></td><td class="r">${fsCell(l)}</td>
-          <td>${l.status === 'ok' ? '—' : l.via.length ? l.via.slice(0, 3).map((e, i) => html`${i ? ' ' : ''}${poLink(e, t)}`) : html`<b class="neg">−${fN(l.short)}</b> no PO`}</td>
-          <td><span class="pl-bar"><i style="${`width:${g}%`}" class="g"></i><i style="${`width:${100 - g}%`}" class="${l.status === 'late' ? 'b' : l.status === 'none' ? 'r' : 'g'}"></i></span><span class="sub">${l.status === 'ok' ? 'from stock' : l.status === 'late' ? `complete ${sh(l.when)}` : 'short'}</span></td></tr>`; })}</table></section>`);
+      const nextIn = (sku) => (plans[sku]?.ev || []).find((e) => e.supply && !e.placeholder && !e.forecast && (e.date >= t || e.late));
+      body = list.map((o) => html`<section class="card pl-ord"><div class="pl-oh">${who(o)}${fc(o)}<span class="sub">${o.lines.length} item${o.lines.length === 1 ? '' : 's'} · ${fN(o.qty)} pcs</span><span class="pl-due"><b>Ships ${sh(o.date)}</b>${inDays(t, o.date)}</span></div>
+        <table class="pl-tbl pl-fix"><colgroup><col><col style="width:96px"><col style="width:96px"><col style="width:150px"><col style="width:34%"><col style="width:190px"></colgroup><tr><th>Item</th><th class="r">Ordered</th><th class="r">In stock</th><th class="r">Incoming</th><th>Coverage</th><th></th></tr>
+        ${o.lines.map((l) => { const p = plans[l.sku]; const upc = p ? PN.upcOf(X.ctx, p) : 0; const nx = nextIn(l.sku);
+          return html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(l.sku)}`}">${pic(ph, l.sku)}<span><b>${l.sku}</b><small>${l.name}</small></span></a></td><td class="r"><b>${fN(l.qty)}</b>${upc ? html`<div class="sub">${ctnTxt(upc, l.qty)}</div>` : ''}</td><td class="r">${fsCell(l, l.stock ? l.stock.avail : l.fromStock)}</td>
+          <td class="r">${nx ? html`${fN(nx.supply)}<div class="sub">${poLink(nx, t)} · ${nx.late ? html`<b class="neg">past due</b>` : sh(nx.date)}</div>` : '—'}</td>
+          <td>${lineBar(l)}${l.status === 'ok' && !l.dep ? html`<span class="sub">From stock</span>` : srcOf(l, t)}</td><td class="r pl-acol">${l.status === 'ok' && !l.dep ? '' : lineChip(l)}${lineAct(l, p)}</td></tr>`; })}</table></section>`);
     } else {
       // by item: demand in the window vs stock and incoming
       const rows = X.plans.map((p) => { const ev = p.ev.filter((e) => !e.placeholder && e.date <= end); const dem = ev.filter((e) => !e.forecast).reduce((a, e) => a + e.demand, 0); const fcd = ev.filter((e) => e.forecast).reduce((a, e) => a + e.demand, 0); const inc = ev.reduce((a, e) => a + e.supply, 0); return { p, dem, fcd, inc, net: p.avail + inc - dem }; })
@@ -211,11 +231,11 @@ module.exports = function planRoutes(router, { db, config }) {
         ${rows.slice(0, 300).map((r) => html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(r.p.sku)}`}">${pic(ph, r.p.sku)}<span><b>${r.p.sku}</b><small>${r.p.name}</small></span></a></td><td class="r">${fN(r.p.avail)}</td><td class="r">${demCard(r)}</td><td class="r">${incCard(r)}</td><td class="${`r ${r.net < 0 ? 'neg' : ''}`}"><b>${fN(r.net)}</b></td><td class="r sub">${fN(r.fcd)}</td><td>${r.p.firstFirm ? html`<span class="pl-chip red">${sh(r.p.firstFirm.date)}</span>` : r.p.restock ? html`<span class="pl-chip amb">restock by ${sh(r.p.restock.by)}</span>` : html`<span class="sub">—</span>`}</td></tr>`)}</table></div>`;
     }
     pg(req, res, 'Customer orders', html`${head(X, 'Customer orders', 'Will every customer order ship complete on its date? Firm orders only — forecasts don’t count here.')}
-      <div class="pl-kpis"><div class="pl-k"><b>${os.length}</b><span>customer orders</span><em>${within > 60 ? 'all open' : 'shipping in the next 60 days'}</em></div><div class="pl-k ok"><b>${ok} · ${pct}%</b><span>ship complete on time</span><em>on hand or arriving before</em></div><div class="pl-k warn"><b>${late}</b><span>complete, but late</span><em>waiting for a supplier PO</em></div><div class="pl-k bad"><b>${none}</b><span>can’t ship complete</span><em>short with no PO open</em></div></div>
+      <div class="pl-kpis"><div class="pl-k"><b>${os.length}</b><span>customer orders</span><em>${within > 60 ? 'all open' : 'shipping in the next 60 days'}</em></div><div class="pl-k ok"><b>${ok} · ${pct}%</b><span>ship complete on time</span><em>${os.filter((o) => o.status === 'ok' && !o.dep).length} from stock · ${os.filter((o) => o.status === 'ok' && o.dep).length} on incoming POs${os.some((o) => o.risk) ? ` · ${os.filter((o) => o.risk).length} at risk` : ''}</em></div><div class="pl-k warn"><b>${late}</b><span>complete, but late</span><em>waiting for a supplier PO</em></div><div class="pl-k bad"><b>${none}</b><span>can’t ship complete</span><em>short with no PO open</em></div></div>
       <form class="pl-bar2" method="get"><nav class="pl-seg">${[['forecast', 'Fulfillment forecast'], ['order', 'By order'], ['item', 'By item']].map(([k, l]) => html`<a href="${`${B}/orders?view=${k}${within > 60 ? '&all=1' : ''}${q ? `&q=${enc(q)}` : ''}`}" class="${view === k ? 'on' : ''}">${l}</a>`)}</nav>
         <nav class="pl-seg">${[['', 'Next 60 days'], ['1', 'All open']].map(([k, l]) => html`<a href="${`${B}/orders?view=${view}${k ? '&all=1' : ''}${q ? `&q=${enc(q)}` : ''}`}" class="${(within > 60 ? '1' : '') === k ? 'on' : ''}">${l}</a>`)}</nav>
         <input type="hidden" name="view" value="${view}">${within > 60 ? html`<input type="hidden" name="all" value="1">` : ''}<input type="search" name="q" value="${req.query.q || ''}" placeholder="Search customer, SO, PO, SKU…" aria-label="Search"></form>
-      <p class="pl-leg">Coverage: <i class="g"></i>on hand <i class="b"></i>on a supplier PO (arrives later) <i class="r"></i>short · hover a PO for its journey</p>
+      <p class="pl-leg">Coverage: <i class="g"></i>in the warehouse today <i class="b"></i>on a supplier PO arriving before the ship date <i class="a"></i>on a PO arriving after it <i class="r"></i>short · stock goes to the earliest ship date first · hover a PO for its journey</p>
       ${list.length ? body : html`<p class="muted">No customer orders${q ? ' match' : ''}.</p>`}`, 'plan-orders');
   }));
 
@@ -279,7 +299,33 @@ module.exports = function planRoutes(router, { db, config }) {
       ['In the warehouse', first?.wh ? `${first.basis === 'received' ? '' : '≈ '}${sh(first.wh)}` : '', first?.basis === 'received'],
     ];
     const cs = costs(req) ? PN.poCosts(ctx, po) : null;
-    const feeds = X ? X.orders.filter((o) => o.lines.some((l) => l.via.some((e) => PL.normPo(e.doc) === k))) : [];
+    const peg = X ? PN.pegOf(X.orders, po) : { rows: [] };
+    const pegHtml = peg.rows.length ? (() => {
+      const real = first?.wh || evs.map((e) => e.date).sort()[0]; const behind = real && peg.plan ? PN.days(peg.plan.wh, real) : 0; const st = first?.stage || 'production';
+      const overdue = real && real < t && first?.basis !== 'received';
+      const poQty = lines.reduce((a, l) => a + Number(l.qty || 0), 0) || evs.reduce((a, e) => a + e.supply, 0);
+      const acts = [];
+      if (!lines.length) acts.push(['', 'Not in the portal', `This PO is only in Business Central${overdue ? `, and its date (${sh(real)}) has passed` : ''}. Add it in Orders to track production, inspection and shipping.`]);
+      if (lines.length && ['production', 'ready'].includes(st) && !ins.some((i) => ['passed', 'scheduled', 'booked', 'confirmed'].includes(i.status))) acts.push(['amb', 'Inspection', `Book the inspection by ${sh(peg.plan.ready)}${peg.plan.ready < t ? ' — that date has passed' : ''}.`]);
+      if (lines.length && ['production', 'ready', 'shipped'].includes(st) && !first?.c) acts.push(['amb', 'Shipping', `Book the shipping order (S/O) so it leaves China by ${sh(peg.plan.etd)}${behind > 0 ? ` — it's ${dd(behind)} behind now; every day it waits pushes ${peg.rows[0].o.customer} back` : ''}.`]);
+      if (lines[0] && !first?.c) {
+        const cbm = (ls) => ls.reduce((a, l) => a + Number(l.cbm || 0), 0); const mineCbm = cbm(lines);
+        const others = new Map(); for (const l of ctx.lines) if (l.supplier_id === lines[0].supplier_id && PL.normPo(l.po) !== k && !l.container_id && !l.shipped && !l.received_at) { const a = others.get(PL.normPo(l.po)) || []; a.push(l); others.set(PL.normPo(l.po), a); }
+        for (const ls of others.values()) { const r = PN.journeyOf(ctx, ls[0]).ready; const near = r && first?.ready ? Math.abs(PN.days(first.ready, r)) <= 10 : false; const c2 = cbm(ls);
+          if (near && mineCbm && c2) { const tot = mineCbm + c2; acts.push(['blu', 'Consolidate', `PO ${ls[0].po} (same supplier) is ready ${sh(r)} with ${fN(c2)} CBM. Together ${fN(tot)} CBM ≈ ${tot <= 25 ? 'one 20GP' : tot <= 58 ? 'one 40HQ' : `${Math.ceil(tot / 58)} × 40HQ`}.`]); } }
+        const urgent = peg.rows.filter((r) => r.f.late || r.f.spare <= 3); const uq = urgent.reduce((a, r) => a + r.f.qty, 0);
+        if (urgent.length && uq < poQty * 0.5) { const uc = urgent.reduce((a, r) => { const ln = lines.find((x) => PN.nsku(x.sku) === PN.nsku(r.l.sku)); return a + (ln && Number(ln.qty) ? (Number(ln.cbm || 0) * r.f.qty) / Number(ln.qty) : 0); }, 0);
+          acts.push(['blu', 'Split', `Only ${[...new Set(urgent.map((r) => r.o.customer))].join(', ')} need${urgent.length === 1 ? 's' : ''} it early: ${urgent.map((r) => `${fN(r.f.qty)} pcs ${r.l.sku}`).join(', ')}${uc ? `, ≈ ${uc.toFixed(1)} CBM` : ''}. Option: LCL or air for that part, the rest on the container.`]); }
+      }
+      for (const r of peg.rows.filter((x) => x.f.late)) acts.push(['grn', 'Deliver', `${r.o.customer} ${r.o.no}: move pick-up to ${sh(PL.addDays(r.f.date, 1))}, or ship without ${r.l.sku}.`]);
+      const stp = [['Inspection by', peg.plan.ready, 'ready + inspected'], ['Leave China (ETD) by', peg.plan.etd, `${PN.TO_ETD} days after ready`], ['Arrive port (ETA) by', peg.plan.eta, `${PN.TRANSIT} days transit`], ['In the warehouse by', peg.plan.wh, `needed for ${sh(peg.need)}`]];
+      return html`<section class="card"><h2>Customer orders waiting for this PO</h2><p class="sub">Customer orders depend on ${fN(peg.qty)} pcs of this PO. The first ships ${sh(peg.need)}.</p>
+        <table class="pl-tbl"><tr><th>Customer order</th><th>Ships</th><th>Item · pcs from this PO</th><th>Status</th></tr>
+        ${peg.rows.map((r) => html`<tr><td><a href="${`${B}/so/${enc(r.o.no)}`}"><b>${r.o.outbound?.po_no ? `PO ${r.o.outbound.po_no}` : r.o.no}</b></a><div class="sub">${r.o.customer} · ${r.o.outbound?.po_no ? r.o.no : 'not in Outbound yet'}</div></td><td>${sh(r.o.date)}</td><td>${r.l.sku} · ${fN(r.f.qty)}</td><td>${r.f.late ? html`<span class="pl-chip red">${dd(-r.f.spare)} late</span>` : r.f.spare <= 3 ? html`<span class="pl-chip amb">${dd(r.f.spare)} spare</span>` : html`<span class="pl-chip grn">${dd(r.f.spare)} spare</span>`}</td></tr>`)}</table>
+        <h3 class="pl-h3">Plan back from the first order</h3><div class="pl-back">${stp.map(([l, d, n]) => html`<div><span class="sub">${l}</span><b class="${d < t ? 'neg' : ''}">${sh(d)}</b><span class="sub">${n}</span></div>`)}
+          <div class="${behind > 0 || overdue ? 'bad' : 'good'}"><span class="sub">${lines.length ? 'Realistic now' : 'Business Central date'}</span><b>${real ? sh(real) : '—'}</b><span class="sub">${!real ? 'no date yet' : overdue ? 'passed, not received' : behind > 0 ? `${dd(behind)} behind` : behind < 0 ? `${dd(-behind)} ahead` : 'on plan'}</span></div></div>
+        ${acts.length ? html`<div class="pl-acts">${acts.map(([c, k2, txt]) => html`<div><span class="${`pl-chip ${c}`}">${k2}</span><span>${txt}</span></div>`)}</div>` : ''}
+        <p class="sub">Suggestions only. Lead times: ${PN.TO_ETD} days ready → ETD, ${PN.TRANSIT} days at sea, ${PN.TO_WH} days port → warehouse, 2 days buffer before the ship date.</p></section>`; })() : '';
     pg(req, res, `PO ${po}`, html`${head(X, '')}<p class="crumbs"><a href="${B}">Planning</a> · PO journey</p>
       <div class="pl-ph1"><h1>PO ${po}</h1><span class="muted">${sup || ''}</span>${lines[0] ? html` <a class="btn ghost small" href="${`/admin/orders/view?supplier=${lines[0].supplier_id}&po=${enc(lines[0].po)}`}">Open the PO page</a>` : ''}</div>
       <section class="card"><h2>Journey</h2><ol class="pl-steps">${steps.map(([l, d, done]) => html`<li class="${done ? 'done' : d ? 'now' : ''}"><i></i><b>${l}</b><span>${d || '—'}</span></li>`)}</ol>
@@ -289,7 +335,7 @@ module.exports = function planRoutes(router, { db, config }) {
       ${cs ? html`<section class="card"><h2>Costs</h2><dl class="pl-money"><div><dt>Goods (PO value)</dt><dd>${usd(cs.goods)}</dd></div><div><dt>Freight — share of forwarder invoices</dt><dd>${cs.fdocs.length ? usd(cs.freight) : html`<span class="sub">no invoice yet</span>`}</dd></div><div><dt>Duty &amp; customs fees</dt><dd>${cs.duty ? usd(cs.duty) : html`<span class="sub">no entry yet</span>`}</dd></div>${cs.extra.map((x) => html`<div><dt>${catName(x.category)}${x.vendor ? ` · ${x.vendor}` : ''}${x.note ? html` <span class="sub">${x.note}</span>` : ''}</dt><dd>${usd(x.amount)} ${ST.can(role(req), 'delete') ? html`<form method="post" action="${`${B}/expense/${x.id}/delete`}" class="inline" data-confirm="Delete this expense?"><button class="link small">×</button></form>` : ''}</dd></div>`)}<div class="tot"><dt>Total recorded</dt><dd>${usd(cs.total)}</dd></div></dl>
         ${cs.paid.length ? html`<h3 class="pl-h3">Supplier payments</h3><table class="pl-tbl"><tr><th>#</th><th>Terms</th><th class="r">Amount</th><th>Status</th></tr>${cs.paid.map((p) => html`<tr><td>${p.no}${p.of_n ? `/${p.of_n}` : ''}</td><td>${p.label || `${p.pct}% ${p.trigger}`}</td><td class="r">${p.amount ? usd(p.amount) : `${p.pct}%`}</td><td>${p.status === 'paid' ? html`<span class="pl-chip grn">Paid ${sh(p.paid_at)}</span>` : html`<span class="pl-chip">${p.status}</span>`}</td></tr>`)}</table>` : ''}
         ${expenseForm('po', po)}</section>` : ''}
-      ${feeds.length ? html`<section class="card"><h2>Customer orders waiting for this PO</h2><ul class="pl-dec">${feeds.map((o) => html`<li class="${o.status === 'none' ? 'bad' : o.status === 'late' ? 'warn' : ''}"><a href="${`${B}/so/${enc(o.no)}`}"><b>${o.customer} ${o.no} · ships ${sh(o.date)}</b><span>${o.status === 'late' ? `complete ${sh(o.complete)}` : o.status}</span></a></li>`)}</ul></section>` : ''}`);
+      ${pegHtml}`);
   }));
 
   // ── Customer order journey ──────────────────────────────────────────────────
@@ -306,8 +352,8 @@ module.exports = function planRoutes(router, { db, config }) {
     pg(req, res, no, html`${head(X, '')}<p class="crumbs"><a href="${B}">Planning</a> · <a href="${`${B}/orders`}">Customer orders</a></p>
       <div class="pl-ph1"><h1>${o.customer}</h1><span class="muted">${ob?.po_no ? `PO ${ob.po_no} · ` : ''}${no} · ships ${wd(o.date)} (${inDays(t, o.date)})</span>${ob ? html` <a class="btn ghost small" href="${`/admin/outbound/${ob.id}`}">Open in Outbound</a>` : ''}</div>
       <section class="card"><h2>Journey</h2><ol class="pl-steps">${steps.map(([l, d, done]) => html`<li class="${done ? 'done' : d ? 'now' : ''}"><i></i><b>${l}</b><span>${d || '—'}</span></li>`)}</ol></section>
-      <section class="card"><h2>Items · where each comes from</h2><table class="pl-tbl"><tr><th>Item</th><th class="r">Ordered</th><th class="r">From stock</th><th>Rest</th><th>Status</th></tr>
-        ${o.lines.map((l) => html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(l.sku)}`}">${pic(ph, l.sku)}<span><b>${l.sku}</b>${onHand(l)}<small>${l.name}</small></span></a></td><td class="r"><b>${fN(l.qty)}</b></td><td class="r">${fsCell(l)}</td><td>${l.status === 'ok' ? '—' : l.via.length ? l.via.slice(0, 3).map((e, i) => html`${i ? ' ' : ''}${poLink(e, t)}`) : html`<b class="neg">−${fN(l.short)}</b> no PO`}</td><td>${l.status === 'ok' ? html`<span class="pl-chip grn">On hand</span>` : l.status === 'late' ? html`<span class="pl-chip amb">Complete ${sh(l.when)}</span>` : html`<span class="pl-chip red">Short</span>`}</td></tr>`)}</table></section>
+      <section class="card"><h2>Items · where each comes from</h2><table class="pl-tbl"><tr><th>Item</th><th class="r">Ordered</th><th class="r">From stock</th><th>From supplier POs</th><th>Status</th></tr>
+        ${o.lines.map((l) => html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(l.sku)}`}">${pic(ph, l.sku)}<span><b>${l.sku}</b>${onHand(l)}<small>${l.name}</small></span></a></td><td class="r"><b>${fN(l.qty)}</b></td><td class="r">${fsCell(l)}</td><td>${l.fromPos.length || l.short ? html`${lineBar(l)}${srcOf({ ...l, fromStock: 0 }, t)}` : html`<span class="sub">—</span>`}</td><td>${lineChip(l)} ${lineAct(l, X.plans.find((x) => x.sku === l.sku))}</td></tr>`)}</table></section>
       ${costs(req) ? html`<section class="card"><h2>Costs on this order</h2>${extra.length ? html`<dl class="pl-money">${extra.map((x) => html`<div><dt>${catName(x.category)}${x.vendor ? ` · ${x.vendor}` : ''}${x.note ? html` <span class="sub">${x.note}</span>` : ''}</dt><dd>${usd(x.amount)} ${ST.can(role(req), 'delete') ? html`<form method="post" action="${`${B}/expense/${x.id}/delete`}" class="inline" data-confirm="Delete this expense?"><button class="link small">×</button></form>` : ''}</dd></div>`)}<div class="tot"><dt>Total</dt><dd>${usd(extra.reduce((a, x) => a + Number(x.amount || 0), 0))}</dd></div></dl>` : html`<p class="muted">No expenses recorded on this order yet (trucking, chargebacks, labels…).</p>`}${expenseForm('so', no)}</section>` : ''}`);
   }));
 

@@ -144,29 +144,53 @@ function itemPlan(it, ctx, t = today()) {
   return { sku: it.sku, name: it.name, avail: n0(it.avail), ev, firstFirm, firstAll, minAll, minAllDate, end: all };
 }
 
-/** Customer orders: fill firm demand in date order per item → per order the forecast. */
+/** Customer orders: fill firm demand in date order per item (earliest ship date first). Each order line knows where its
+ *  pieces come from — on hand today, a supplier PO that arrives before the ship date (with spare days), or a PO that
+ *  arrives after it (late) — and what stays short. On-hand goes to the earliest orders, then each PO in arrival order. */
 function ordersOf(plans, ctx, t = today(), within = 60) {
   const orders = new Map();
   for (const p of plans) {
-    let bal = p.avail; const queue = p.ev.filter((e) => !e.placeholder && !e.forecast);
-    let prevQty = 0; let prevN = 0; let inBefore = 0;
+    const queue = p.ev.filter((e) => !e.placeholder && !e.forecast);
+    const lots = [{ stock: true, left: Math.max(0, p.avail) }];
+    const back = p.avail < 0 ? [{ l: null, need: -p.avail }] : [];   // negative stock: the first supply pays it back
+    const mine = [];
+    let bal = p.avail; let prevQty = 0; let prevN = 0; let inBefore = 0;
     for (let i = 0; i < queue.length; i++) {
       const e = queue[i]; bal += e.supply - e.demand;
-      if (!e.demand || !/sales/i.test(e.type)) { if (e.supply) inBefore += e.supply; if (e.demand) { prevQty += e.demand; prevN++; } continue; }
-      const before = bal + e.demand; const fromStock = Math.max(0, Math.min(e.demand, before));
-      let when = null; let via = [];
-      if (bal < 0) {
-        let b = bal;
-        for (const x of queue.slice(i + 1)) { b += x.supply - x.demand; if (x.supply) via.push(x); if (x.supply && b >= 0) { when = x.date; break; } }
-        if (!when) via = via.filter(Boolean);
+      if (e.supply) {
+        let q = e.supply;
+        for (const b of back) { if (!q) break; const take = Math.min(b.need, q); if (!take) continue; b.need -= take; q -= take; if (b.l) b.l.fromPos.push({ e, doc: e.doc, qty: take, date: e.date, late: true }); }
+        for (let k = back.length - 1; k >= 0; k--) if (!back[k].need) back.splice(k, 1);
+        if (q) lots.push({ e, left: q });
       }
-      const o = orders.get(e.doc) || { no: e.doc, customer: e.party, date: e.date, lines: [] };
-      if (e.date < o.date) o.date = e.date;
-      const next = queue.slice(i + 1).find((x) => x.supply);
-      o.lines.push({ sku: p.sku, name: p.name, qty: e.demand, fromStock, short: bal < 0 ? Math.min(e.demand, -bal) : 0, when, via, status: bal >= 0 ? 'ok' : when ? 'late' : 'none',
-        stock: { avail: p.avail, prevQty, prevN, inBefore, before, after: bal, next: next ? { doc: next.doc, qty: next.supply, date: next.date } : null } });
+      if (!e.demand) { if (e.supply) inBefore += e.supply; continue; }
+      let need = e.demand; const parts = [];
+      for (const lot of lots) { if (!need) break; if (!lot.left) continue; const take = Math.min(need, lot.left); lot.left -= take; need -= take; parts.push({ lot, take }); }
+      if (!/sales/i.test(e.type)) { if (need) back.push({ l: null, need }); if (e.supply) inBefore += e.supply; prevQty += e.demand; prevN++; continue; }
+      const before = bal + e.demand; const next = queue.slice(i + 1).find((x) => x.supply);
+      const l = { sku: p.sku, name: p.name, qty: e.demand, date: e.date,
+        fromStock: parts.filter((x) => x.lot.stock).reduce((a, x) => a + x.take, 0),
+        fromPos: parts.filter((x) => !x.lot.stock).map((x) => ({ e: x.lot.e, doc: x.lot.e.doc, qty: x.take, date: x.lot.e.date, late: false })),
+        stock: { avail: p.avail, prevQty, prevN, inBefore, before, after: bal, next: next ? { doc: next.doc, qty: next.supply, date: next.date } : null } };
+      if (need) back.push({ l, need });
+      mine.push({ l, doc: e.doc, party: e.party, date: e.date });
       prevQty += e.demand; prevN++;
-      orders.set(e.doc, o);
+    }
+    const left = new Map(back.filter((b) => b.l).map((b) => [b.l, b.need]));
+    for (const { l, doc, party, date } of mine) {
+      l.short = left.get(l) || 0;
+      for (const f of l.fromPos) f.spare = f.late ? -days(date, f.date) : days(f.date, date);
+      const lateParts = l.fromPos.filter((f) => f.late); const onTime = l.fromPos.filter((f) => !f.late);
+      l.onTime = l.fromStock + onTime.reduce((a, f) => a + f.qty, 0);
+      l.dep = onTime.length > 0; l.spare = onTime.length ? Math.min(...onTime.map((f) => f.spare)) : null;
+      l.when = l.short ? null : lateParts.length ? lateParts.map((f) => f.date).sort().pop() : null;
+      l.via = lateParts.map((f) => f.e);
+      l.status = l.short ? 'none' : lateParts.length ? 'late' : 'ok';
+      l.overdue = onTime.some((f) => f.e.late);   // relies on a PO whose date has passed and that isn't received
+      l.risk = l.status === 'ok' && ((l.spare != null && l.spare <= 3) || l.overdue);
+      const o = orders.get(doc) || { no: doc, customer: party, date, lines: [] };
+      if (date < o.date) o.date = date;
+      o.lines.push(l); orders.set(doc, o);
     }
   }
   const out = [];
@@ -175,11 +199,30 @@ function ordersOf(plans, ctx, t = today(), within = 60) {
     const st = o.lines.map((l) => l.status);
     o.status = st.includes('none') ? 'none' : st.includes('late') ? 'late' : 'ok';
     o.complete = o.status === 'late' ? o.lines.map((l) => l.when).filter(Boolean).sort().pop() : null;
-    o.qty = o.lines.reduce((a, l) => a + l.qty, 0); o.ready = o.lines.reduce((a, l) => a + l.fromStock, 0);
+    o.qty = o.lines.reduce((a, l) => a + l.qty, 0); o.ready = o.lines.reduce((a, l) => a + l.onTime, 0); o.inStock = o.lines.reduce((a, l) => a + l.fromStock, 0);
+    o.dep = o.lines.some((l) => l.dep); const sp = o.lines.map((l) => l.spare).filter((x) => x != null); o.spare = sp.length ? Math.min(...sp) : null;
+    o.overdue = o.lines.some((l) => l.overdue); o.risk = o.status === 'ok' && ((o.spare != null && o.spare <= 3) || o.overdue);
+    o.pos = [...new Map(o.lines.flatMap((l) => l.fromPos.filter((f) => !f.late)).map((f) => [f.doc, f.e])).values()];
     const ob = ctx?.soMap.get(String(o.no).toUpperCase()); if (ob) o.outbound = ob;
     out.push(o);
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.customer.localeCompare(b.customer));
+}
+
+/** Units per carton for an item: the latest portal PO line, else the product. */
+function upcOf(ctx, p) {
+  const lastPo = [...(p.ev || [])].reverse().find((e) => e.supply && e.line);
+  return n0(lastPo?.line?.units_per_carton) || n0(ctx?.prod.get(nsku(p.sku))?.units_per_carton) || 0;
+}
+
+/** Customer order lines that depend on one supplier PO, with the latest dates each step must hit. */
+function pegOf(orders, po) {
+  const k = PL.normPo(po); const rows = [];
+  for (const o of orders) for (const l of o.lines) for (const f of l.fromPos) if (PL.normPo(f.doc) === k) rows.push({ o, l, f });
+  rows.sort((a, b) => a.o.date.localeCompare(b.o.date));
+  const need = rows[0]?.o.date || null;
+  const plan = need ? { wh: PL.addDays(need, -2), eta: PL.addDays(need, -2 - TO_WH), etd: PL.addDays(need, -2 - TO_WH - TRANSIT), ready: PL.addDays(need, -2 - TO_WH - TRANSIT - TO_ETD) } : null;
+  return { rows, need, plan, qty: rows.reduce((a, r) => a + r.f.qty, 0) };
 }
 
 /** Restock advice for one item, or null. Timing gaps (a PO landing a few days after an order) are not a reason to buy
@@ -260,4 +303,4 @@ function poCosts(ctx, po, { lines = null } = {}) {
   return { goods, paid, paidAmt, freight, fdocs, duty, extra, extraAmt, total: goods + freight + duty + extraAmt };
 }
 
-module.exports = { LEAD_DAYS, HORIZON, STAGES, stageLabel, isoOf, parseRows, parseFile, portal, journeyOf, itemPlan, ordersOf, restockOf, build, stats, poCosts, nsku, days, today };
+module.exports = { LEAD_DAYS, HORIZON, TO_ETD, TRANSIT, TO_WH, STAGES, stageLabel, isoOf, parseRows, parseFile, portal, journeyOf, itemPlan, ordersOf, upcOf, pegOf, restockOf, build, stats, poCosts, nsku, days, today };
