@@ -72,6 +72,17 @@ module.exports = function planRoutes(router, { db, config }) {
       ${e.late ? html`<span class="pl-pcn warn">⚠ Business Central date ${sh(e.bc)} has passed and it isn't received</span>` : ''}
       <span class="pl-pcl"><a href="${`${B}/po/${enc(e.doc)}`}">Open the PO journey →</a></span></span>`;
   };
+  // "From stock" with a hover card: on hand today → what earlier orders take → free for this order → left after it
+  const fsCell = (l) => { const k = l.stock; if (!k) return fN(l.fromStock);
+    return html`<span class="or-pc" tabindex="0" data-popcard>${fN(l.fromStock)}<span class="or-pc-card"><b>${l.sku} · stock for this order</b>
+      <span class="pl-kv"><span>On hand today</span><span>${fN(k.avail)}</span></span>
+      ${k.prevQty ? html`<span class="pl-kv"><span>Earlier orders take (${k.prevN})</span><span>−${fN(k.prevQty)}</span></span>` : ''}
+      ${k.inBefore ? html`<span class="pl-kv"><span>Arriving before this order</span><span class="pos">+${fN(k.inBefore)}</span></span>` : ''}
+      <span class="pl-kv tot"><span>Free for this order</span><span>${fN(k.before)}</span></span>
+      <span class="pl-kv"><span>This order takes</span><span><b>−${fN(l.qty)}</b></span></span>
+      <span class="pl-kv"><span>Left after this order</span><span><b class="${k.after < 0 ? 'neg' : ''}">${fN(k.after)}</b></span></span>
+      ${k.next ? html`<span class="sub">Next incoming: PO ${k.next.doc} +${fN(k.next.qty)} · ${sh(k.next.date)}</span>` : ''}</span></span>`; };
+  const onHand = (l) => (l.stock ? html`<em class="pl-oh2">${fN(l.stock.avail)} on hand</em>` : '');
   const poLink = (e, t) => html`<span class="pl-po" tabindex="0" data-popcard>PO ${e.doc}${poCard(e, t)}</span>`;
 
   // ── Overview ─────────────────────────────────────────────────────────────────
@@ -173,7 +184,7 @@ module.exports = function planRoutes(router, { db, config }) {
       const ph = await photos(X.ctx, [...new Set(list.flatMap((o) => o.lines.map((l) => l.sku)))]);
       body = list.map((o) => html`<section class="card pl-ord"><div class="pl-oh">${who(o)}${fc(o)}<span class="pl-due"><b>Ships ${sh(o.date)}</b>${inDays(t, o.date)}</span></div>
         <table class="pl-tbl pl-fix"><colgroup><col><col style="width:110px"><col style="width:120px"><col style="width:250px"><col style="width:300px"></colgroup><tr><th>Item</th><th class="r">Ordered</th><th class="r">From stock</th><th>Rest</th><th>Coverage</th></tr>
-        ${o.lines.map((l) => { const g = l.qty ? Math.floor((l.fromStock / l.qty) * 100) : 100; return html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(l.sku)}`}">${pic(ph, l.sku)}<span><b>${l.sku}</b><small>${l.name}</small></span></a></td><td class="r"><b>${fN(l.qty)}</b></td><td class="r">${fN(l.fromStock)}</td>
+        ${o.lines.map((l) => { const g = l.qty ? Math.floor((l.fromStock / l.qty) * 100) : 100; return html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(l.sku)}`}">${pic(ph, l.sku)}<span><b>${l.sku}</b>${onHand(l)}<small>${l.name}</small></span></a></td><td class="r"><b>${fN(l.qty)}</b></td><td class="r">${fsCell(l)}</td>
           <td>${l.status === 'ok' ? '—' : l.via.length ? l.via.slice(0, 3).map((e, i) => html`${i ? ' ' : ''}${poLink(e, t)}`) : html`<b class="neg">−${fN(l.short)}</b> no PO`}</td>
           <td><span class="pl-bar"><i style="${`width:${g}%`}" class="g"></i><i style="${`width:${100 - g}%`}" class="${l.status === 'late' ? 'b' : l.status === 'none' ? 'r' : 'g'}"></i></span><span class="sub">${l.status === 'ok' ? 'from stock' : l.status === 'late' ? `complete ${sh(l.when)}` : 'short'}</span></td></tr>`; })}</table></section>`);
     } else {
@@ -281,7 +292,7 @@ module.exports = function planRoutes(router, { db, config }) {
       <div class="pl-ph1"><h1>${o.customer}</h1><span class="muted">${ob?.po_no ? `PO ${ob.po_no} · ` : ''}${no} · ships ${wd(o.date)} (${inDays(t, o.date)})</span>${ob ? html` <a class="btn ghost small" href="${`/admin/outbound/${ob.id}`}">Open in Outbound</a>` : ''}</div>
       <section class="card"><h2>Journey</h2><ol class="pl-steps">${steps.map(([l, d, done]) => html`<li class="${done ? 'done' : d ? 'now' : ''}"><i></i><b>${l}</b><span>${d || '—'}</span></li>`)}</ol></section>
       <section class="card"><h2>Items · where each comes from</h2><table class="pl-tbl"><tr><th>Item</th><th class="r">Ordered</th><th class="r">From stock</th><th>Rest</th><th>Status</th></tr>
-        ${o.lines.map((l) => html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(l.sku)}`}">${pic(ph, l.sku)}<span><b>${l.sku}</b><small>${l.name}</small></span></a></td><td class="r"><b>${fN(l.qty)}</b></td><td class="r">${fN(l.fromStock)}</td><td>${l.status === 'ok' ? '—' : l.via.length ? l.via.slice(0, 3).map((e, i) => html`${i ? ' ' : ''}${poLink(e, t)}`) : html`<b class="neg">−${fN(l.short)}</b> no PO`}</td><td>${l.status === 'ok' ? html`<span class="pl-chip grn">On hand</span>` : l.status === 'late' ? html`<span class="pl-chip amb">Complete ${sh(l.when)}</span>` : html`<span class="pl-chip red">Short</span>`}</td></tr>`)}</table></section>
+        ${o.lines.map((l) => html`<tr><td><a class="pl-it" href="${`${B}/item/${enc(l.sku)}`}">${pic(ph, l.sku)}<span><b>${l.sku}</b>${onHand(l)}<small>${l.name}</small></span></a></td><td class="r"><b>${fN(l.qty)}</b></td><td class="r">${fsCell(l)}</td><td>${l.status === 'ok' ? '—' : l.via.length ? l.via.slice(0, 3).map((e, i) => html`${i ? ' ' : ''}${poLink(e, t)}`) : html`<b class="neg">−${fN(l.short)}</b> no PO`}</td><td>${l.status === 'ok' ? html`<span class="pl-chip grn">On hand</span>` : l.status === 'late' ? html`<span class="pl-chip amb">Complete ${sh(l.when)}</span>` : html`<span class="pl-chip red">Short</span>`}</td></tr>`)}</table></section>
       ${costs(req) ? html`<section class="card"><h2>Costs on this order</h2>${extra.length ? html`<dl class="pl-money">${extra.map((x) => html`<div><dt>${catName(x.category)}${x.vendor ? ` · ${x.vendor}` : ''}${x.note ? html` <span class="sub">${x.note}</span>` : ''}</dt><dd>${usd(x.amount)} ${ST.can(role(req), 'delete') ? html`<form method="post" action="${`${B}/expense/${x.id}/delete`}" class="inline" data-confirm="Delete this expense?"><button class="link small">×</button></form>` : ''}</dd></div>`)}<div class="tot"><dt>Total</dt><dd>${usd(extra.reduce((a, x) => a + Number(x.amount || 0), 0))}</dd></div></dl>` : html`<p class="muted">No expenses recorded on this order yet (trucking, chargebacks, labels…).</p>`}${expenseForm('so', no)}</section>` : ''}`);
   }));
 

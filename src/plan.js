@@ -149,9 +149,10 @@ function ordersOf(plans, ctx, t = today(), within = 60) {
   const orders = new Map();
   for (const p of plans) {
     let bal = p.avail; const queue = p.ev.filter((e) => !e.placeholder && !e.forecast);
+    let prevQty = 0; let prevN = 0; let inBefore = 0;
     for (let i = 0; i < queue.length; i++) {
       const e = queue[i]; bal += e.supply - e.demand;
-      if (!e.demand || !/sales/i.test(e.type)) continue;
+      if (!e.demand || !/sales/i.test(e.type)) { if (e.supply) inBefore += e.supply; if (e.demand) { prevQty += e.demand; prevN++; } continue; }
       const before = bal + e.demand; const fromStock = Math.max(0, Math.min(e.demand, before));
       let when = null; let via = [];
       if (bal < 0) {
@@ -161,7 +162,10 @@ function ordersOf(plans, ctx, t = today(), within = 60) {
       }
       const o = orders.get(e.doc) || { no: e.doc, customer: e.party, date: e.date, lines: [] };
       if (e.date < o.date) o.date = e.date;
-      o.lines.push({ sku: p.sku, name: p.name, qty: e.demand, fromStock, short: bal < 0 ? Math.min(e.demand, -bal) : 0, when, via, status: bal >= 0 ? 'ok' : when ? 'late' : 'none' });
+      const next = queue.slice(i + 1).find((x) => x.supply);
+      o.lines.push({ sku: p.sku, name: p.name, qty: e.demand, fromStock, short: bal < 0 ? Math.min(e.demand, -bal) : 0, when, via, status: bal >= 0 ? 'ok' : when ? 'late' : 'none',
+        stock: { avail: p.avail, prevQty, prevN, inBefore, before, after: bal, next: next ? { doc: next.doc, qty: next.supply, date: next.date } : null } });
+      prevQty += e.demand; prevN++;
       orders.set(e.doc, o);
     }
   }

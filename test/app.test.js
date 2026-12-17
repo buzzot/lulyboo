@@ -8134,6 +8134,10 @@ test('planning: Business Central Planning Availability upload → overview, cust
   assert.match(pg, /PO 200014/); assert.match(pg, /On the water/); assert.match(pg, /NB0029/); assert.match(pg, /\$3,450/, 'freight from the forwarder invoice'); assert.match(pg, /Paid/); assert.match(pg, /S-ORD135318/);
   pg = (await req(base, 'GET', '/admin/plan/so/S-ORD135318', { cookie: owner })).text;
   assert.match(pg, /Open in Outbound/); assert.match(pg, /1 built/);
+  // on hand next to the item; From stock hover card walks on hand → earlier orders → free → left after
+  assert.match(pg, /2,353 on hand/); assert.match(pg, /Free for this order<\/span><span>2,353/); assert.match(pg, /Left after this order<\/span><span><b class="neg">-2,447/); assert.match(pg, /Next incoming: PO 200014 \+8,808/);
+  const bu = (await req(base, 'GET', '/admin/plan/so/S-ORD136286', { cookie: owner })).text;
+  assert.match(bu, /Earlier orders take \(1\)<\/span><span>−4,800/); assert.match(bu, /Arriving before this order<\/span><span class="pos">\+8,808/); assert.match(bu, /Free for this order<\/span><span>6,361/); assert.match(bu, /Left after this order<\/span><span><b class="">5,161/);
   // expenses
   assert.equal((await req(base, 'POST', '/admin/plan/expense', { cookie: owner, form: { scope: 'po', ref: '200014', category: 'inspection', amount: '298', vendor: 'QIMA', note: 'final inspection' } })).status, 303);
   pg = (await req(base, 'GET', '/admin/plan/po/200014', { cookie: owner })).text; assert.match(pg, /Inspection · QIMA/); assert.match(pg, /\$14,758/, 'total 11,010 + 3,450 + 298');
