@@ -139,7 +139,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <div class="sh-tf">${go ? html`<a class="btn wr-big" href="${truckUrl(os[0])}">🚚 ${T('Load truck')}</a>` : html`<span class="btn ghost wr-big sh-off">🚚 ${T('Load truck — when all POs are ready')}</span>`}
           ${bol ? html`<a class="sh-tbol" href="${purl(bol, bol.bol_file)}" data-preview="${purl(bol, bol.bol_file)}" data-type="${/pdf/i.test(bol.bol_file.type || bol.bol_file.path) ? 'pdf' : 'image'}" target="_blank" rel="noopener">📄 ${T('BOL from the office')}</a>` : ''}</div></div>`; };
     const kpi = (n, l, sub, cls = '') => html`<div class="wr-k ${cls}"><b>${n}</b><span>${l}</span>${sub ? html`<em>${sub}</em>` : ''}</div>`;
-    const all0 = open0.filter((o) => o.status === 'planned'); const tdy = all0.filter((o) => o.pickup_date === t); const tmr = all0.filter((o) => o.pickup_date === PL.addDays(t, 1)); const wk = all0.filter((o) => o.pickup_date && o.pickup_date <= PL.addDays(t, 6));
+    const all0 = open0; /* pick-ups by date: every PO not shipped yet, whatever its status */ const tdy = all0.filter((o) => o.pickup_date === t); const tmr = all0.filter((o) => o.pickup_date === PL.addDays(t, 1)); const wk = all0.filter((o) => o.pickup_date && o.pickup_date <= PL.addDays(t, 6));
     wpage(req, res, { title: 'Shipping', wide: true, body: html`
       <div class="wr-head"><h1>${T('Shipping')}</h1><span class="sub">${T.wk(t)} ${T.day(t)}</span></div>
       ${searchBox(T)}
@@ -363,6 +363,7 @@ module.exports = function outboundRoutes(router, { db, config }) {
         <label class="sh-shrow"><span><b>${T('How many cartons are there in total?')}</b><span class="sub" data-sh-shortn data-need="${l.need}" data-t="${T('{n} short')}"></span></span><input name="${`h_${l.id}`}" type="number" inputmode="numeric" min="${l.got || 0}" max="${l.need - 1}" value="${l.got}" required class="wr-num sm" data-sh-have></label>
         <div class="sh-spots" role="radiogroup" aria-label="${T('Why')}">${Object.entries(OB.SHORT_WHY).map(([k, v], i) => html`<label class="sh-spot"><input type="radio" name="reason" value="${k}" ${i ? '' : raw('checked')}><span>${T(v)}</span></label>`)}</div>
         <label class="wr-fld">${T('Note')} <span class="sub">${T('optional')}</span><input name="note" maxlength="300" autocomplete="off"></label>
+        <p class="sh-s1warn" data-sh-palwarn hidden data-photo="${T('The pallet you are building has cartons but no photo — take the pallet photo first.')}" data-ctns="${T('The pallet you are building has a photo but no cartons — enter its cartons first.')}"></p>
         <p class="sh-s1info">${T('If all other items are on pallets, the PO is marked Ready. The warehouse manager is told right away.')}</p>
         <button class="btn wr-big sh-go">✓ ${T('Confirm and inform')}</button></form></dialog>`)}` });
   }));
@@ -370,8 +371,18 @@ module.exports = function outboundRoutes(router, { db, config }) {
     const T = Tq(req); const o = await load(req.params.id);
     const { fields: f, files } = await parseForm(req, { limitBytes: 30 * 1024 * 1024 });
     const items = Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('c_')).map(([k, v]) => [k.slice(2), v]));
-    try { const n = await OB.addPallet(db, o, { items, lb: f.lb, h: f.h, photo: flat(files?.photo), by: by(req), config }); const p = n.pallets[n.pallets.length - 1]; flash(res, 'ok', T('Pallet {n} saved — {c} cartons', { n: p.n, c: p.ctns })); }
+    let saved = null;
+    try { const n = await OB.addPallet(db, o, { items, lb: f.lb, h: f.h, photo: flat(files?.photo), by: by(req), config }); saved = n.pallets[n.pallets.length - 1]; flash(res, 'ok', T('Pallet {n} saved — {c} cartons', { n: saved.n, c: saved.ctns })); }
     catch (e) { flash(res, 'warn', T.err(e.message)); }
+    // "Not enough?" pressed while this pallet was being built: the pallet is saved first (above), then the shortage
+    if (saved && f.then_short === '1') {
+      const have = Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('s_h_')).map(([k, v]) => [k.slice(4), v]));
+      try { const n = await OB.reportShort(db, await load(o.id), { have, reason: f.s_reason, note: f.s_note, by: by(req), config });
+        const pal = T('Pallet {n} saved — {c} cartons', { n: saved.n, c: saved.ctns });
+        if (OB.complete(n)) { await OB.autoReady(db, n, { by: by(req), config }); flash(res, 'warn', `${pal}. ${T('Reported — all other items are on pallets, the PO is marked Ready. Do not load the truck until the warehouse manager decides.')}`); }
+        else flash(res, 'warn', `${pal}. ${T('Reported — the warehouse manager decides: ship short or wait. Do not load the truck yet.')}`); }
+      catch (e) { flash(res, 'warn', /short/.test(e.message) && /column|schema/i.test(e.message) ? 'Run supabase/outbound-short.sql in Supabase first' : T.err(e.message)); }
+    }
     res.redirect(`${B}/${o.id}`);
   }));
   router.post(`${B}/:id/short`, G(async (req, res) => {

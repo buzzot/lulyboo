@@ -5122,3 +5122,4 @@ tr.wh-short td{background:#fffaf3}tr.wh-short td:first-child{box-shadow:inset 4p
 .pl-acts{display:flex;flex-direction:column;gap:7px;margin:4px 0 10px}.pl-acts>div{display:flex;gap:10px;align-items:baseline}.pl-acts .pl-chip{min-width:92px;text-align:center}
 @media (max-width:760px){.pl-back{grid-template-columns:1fr 1fr}}
 .pl-acts>div{justify-content:flex-start;text-align:left}.pl-acts>div>span:last-child{flex:1}
+.sh-s1warn{background:#fdecea;border:1px solid #f0b8b0;color:#9b2c20;border-radius:10px;padding:9px 12px;font-size:14px;font-weight:600;margin:6px 0}

@@ -3906,3 +3906,25 @@
   seg.addEventListener('click', function (e) { var b = e.target.closest('[data-ob-view]'); if (!b) return; var v = b.getAttribute('data-ob-view'); set(v); try { localStorage.setItem('ob-view', v); } catch (err) { /* ignore */ } });
   var q = document.querySelector('[data-sh-search] input'); if (q) q.addEventListener('input', function () { if (q.value.trim()) box.setAttribute('data-ob-q', ''); else { box.removeAttribute('data-ob-q'); set(box.getAttribute('data-ob-v')); } });
 })();
+
+// "Not enough?" opened from the pallet popup: a pallet being built (cartons + photo) is saved first, then the shortage —
+// so the cartons and the photo the worker just took are never lost when the page reloads.
+(function () {
+  document.addEventListener('submit', function (e) {
+    var sf = e.target; if (!sf.matches || !sf.matches('dialog[id^="sh-s1-"] form')) return;
+    var pd = document.getElementById('sh-pal'); var pf = pd && pd.querySelector('form'); if (!pf) return;
+    var cart = Array.prototype.some.call(pf.querySelectorAll('input[name^="c_"]:not(:disabled)'), function (i) { return Number(i.value) > 0; });
+    var ph = Array.prototype.some.call(pf.querySelectorAll('input[type=file]'), function (i) { return (i._keep && i._keep.length) || (i.files && i.files.length); });
+    if (!cart && !ph) return; // nothing on the pallet yet: report as usual
+    e.preventDefault(); e.stopImmediatePropagation();
+    var warn = sf.querySelector('[data-sh-palwarn]');
+    if (!cart || !ph) { if (warn) { warn.textContent = warn.getAttribute(ph ? 'data-ctns' : 'data-photo'); warn.hidden = false; } return; }
+    pf.querySelectorAll('[data-sh-carry]').forEach(function (x) { x.parentNode.removeChild(x); });
+    var add = function (n, v) { var i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = v; i.setAttribute('data-sh-carry', ''); pf.appendChild(i); };
+    new FormData(sf).forEach(function (v, k) { if (typeof v === 'string') add('s_' + k, v); });
+    add('then_short', '1');
+    var dlg = sf.closest('dialog'); if (dlg && dlg.open) dlg.close();
+    if (pd && !pd.open && pd.showModal) { try { pd.showModal(); } catch (err) { /* already open */ } }
+    if (pf.requestSubmit) pf.requestSubmit(); else pf.submit();
+  }, true);
+})();

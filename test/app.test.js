@@ -8183,3 +8183,36 @@ test('planning: Business Central Planning Availability upload → overview, cust
   assert.equal((await req(base, 'POST', '/admin/plan/expense', { cookie: wm, form: { scope: 'po', ref: '200014', amount: '5' } })).status, 403);
   assert.equal((await req(base, 'GET', '/admin/orders', { cookie: wm })).status, 403);
 });
+
+test('shipping fixes: pick-ups by date count every open PO; "Not enough?" from the pallet popup saves the pallet first; two phones adding pallets keep both', async (t) => {
+  const OB = require('../src/outbound'); const PL = require('../src/planning');
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'w', username: 'wfx', email: 'wfx@x.com', role: 'warehouse', password: 'temp-pass-1234' } });
+  const wl = ck(await req(base, 'POST', '/admin/login', { form: { username: 'wfx', password: 'temp-pass-1234' } })); const wk = ck(await req(base, 'POST', '/admin/profile/password', { cookie: wl, form: { password: 'wfx-pass-56789', confirm: 'wfx-pass-56789' } }));
+  const t0 = PL.today();
+  // 1 · a PO picked up today that is already Ready / Building still counts as "Pick up today"
+  await db.insert('outbound_orders', { customer: 'Burlington', po_no: 'P-R', load_no: 'L1', status: 'ready', pickup_date: t0, lines: [{ id: 'a', sku: 'A 001', qty: 24, upc: 24 }], pallets: [{ n: 1, items: [{ line: 'a', ctns: 1 }], ctns: 1, photo: { path: 'x' } }], load: {}, log: [] });
+  await db.insert('outbound_orders', { customer: 'Burlington', po_no: 'P-B', load_no: 'L1', status: 'building', pickup_date: t0, lines: [{ id: 'b', sku: 'B 001', qty: 48, upc: 24 }], pallets: [{ n: 1, items: [{ line: 'b', ctns: 1 }], ctns: 1, photo: { path: 'y' } }], load: {}, log: [] });
+  const pg = (await req(base, 'GET', '/admin/whs', { cookie: wk })).text;
+  assert.match(pg, /<b>2<\/b><span>Pick up today<\/span>/);
+  // 3 · two phones open the same PO and each saves a pallet from the page they loaded: both pallets (and photos) stay
+  const o = await db.insert('outbound_orders', { customer: 'TJ Maxx', po_no: 'P-2', status: 'planned', pickup_date: PL.addDays(t0, 2), lines: [{ id: 'l1', sku: 'SGNB 001', qty: 240, upc: 24 }, { id: 'l2', sku: 'BT 001', qty: 160, upc: 10 }], pallets: [], load: {}, log: [] });
+  const photo = () => [{ name: 'p.jpg', type: 'image/jpeg', buffer: Buffer.from('jpg') }];
+  const stale = { ...o };
+  await OB.addPallet(db, stale, { items: { l1: 4 }, photo: photo(), by: 'phone A' });
+  await OB.addPallet(db, stale, { items: { l1: 3 }, photo: photo(), by: 'phone B' });
+  let O = await db.get('outbound_orders', o.id); assert.equal(O.pallets.length, 2); assert.deepEqual(O.pallets.map((p) => p.n), [1, 2]); assert.ok(O.pallets.every((p) => p.photo?.path));
+  await OB.tick(db, stale, 1, true, 'phone A'); O = await db.get('outbound_orders', o.id); assert.equal(O.pallets.length, 2, 'a tick from an old page keeps every pallet');
+  await db.update('outbound_orders', { id: o.id }, { status: 'building', pallets: O.pallets.map((p) => ({ ...p, loaded: false })) });
+  // the "Not enough?" popup can warn instead of losing the work (pallet with cartons but no photo, or a photo but no cartons)
+  assert.match((await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text, /data-sh-palwarn hidden/);
+  // 2 · "Not enough?" pressed while building pallet 3 (cartons + photo): the pallet is saved, then the shortage is reported
+  const fd = new FormData(); fd.append('c_l2', '16'); fd.append('photo', new Blob([Buffer.from('jpg')], { type: 'image/jpeg' }), 'p3.jpg');
+  fd.append('then_short', '1'); fd.append('s_h_l1', '7'); fd.append('s_reason', 'stock'); fd.append('s_note', 'shelf empty');
+  assert.equal((await fetch(`${base}/admin/whs/${o.id}/pallet`, { method: 'POST', headers: { cookie: wk }, body: fd, redirect: 'manual' })).status, 303);
+  O = await db.get('outbound_orders', o.id);
+  assert.equal(O.pallets.length, 3); assert.equal(O.pallets[2].ctns, 16); assert.ok(O.pallets[2].photo?.path, 'the photo taken before "Not enough?" is kept');
+  assert.equal(O.short.status, 'open'); assert.deepEqual(O.short.lines.l1, { sku: 'SGNB 001', need: 10, have: 7 }); assert.match(O.short.note, /shelf empty/);
+});

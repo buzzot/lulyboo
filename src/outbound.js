@@ -141,6 +141,9 @@ async function store(db, id, files, tag) {
   return out;
 }
 const log = (o, by, text) => [...(o.log || []), { at: now(), by, text }];
+/** The order as saved right now. Pallet changes are written as the whole list, so they start from a fresh read —
+ *  two phones on the same PO (or a page that wasn't refreshed) can't overwrite each other's pallets and photos. */
+const fresh = async (db, o) => (o?.id ? (await Promise.resolve(db.get(T_, o.id)).catch(() => null)) || o : o);
 
 /** Clean the fields of an order (from the office form or the AI). Lines: [{ id, sku, name, qty, upc }]. */
 function clean(f, lines) {
@@ -187,6 +190,7 @@ async function addPallet(db, o, { items = {}, lb, h, photo = [], by = '', config
   const list = (o.lines || []).map((l) => ({ line: l.id, ctns: n0(items[l.id]) })).filter((x) => x.ctns);
   if (!list.length) throw new Error('Enter the cartons');
   const ph = await store(db, o.id, photo, 'pallet'); if (!ph.length) throw new Error('Take a photo of the wrapped pallet');
+  o = await fresh(db, o); if (o.status === 'shipped') throw new Error('Already shipped');
   const pallets = [...(o.pallets || []), { n: (o.pallets || []).length + 1, items: list, ctns: list.reduce((a, x) => a + x.ctns, 0), lb: n0(lb) || null, h: n0(h) || null, photo: ph[0], at: now(), by, loaded: false }];
   const first = o.status === 'planned';
   // a pallet added after "Ready" → building again until marked ready once more
@@ -219,6 +223,7 @@ async function sweepReady(db, list, config = null) {
   return out;
 }
 async function removePallet(db, o, n, by = '') {
+  o = await fresh(db, o);
   if (o.status === 'shipped') throw new Error('Already shipped');
   const p0 = (o.pallets || []).find((p) => p.n === Number(n)); if (!p0) throw new Error('Pallet not found');
   const pallets = (o.pallets || []).filter((p) => p !== p0).map((p, i) => ({ ...p, n: i + 1 }));
@@ -227,6 +232,7 @@ async function removePallet(db, o, n, by = '') {
 }
 /** Tick / untick a pallet as it goes on the truck. The first tick → status "loading". */
 async function tick(db, o, n, on, by = '') {
+  o = await fresh(db, o);
   if (o.status === 'shipped') throw new Error('Already shipped');
   const pallets = (o.pallets || []).map((p) => (p.n === Number(n) ? { ...p, loaded: !!on, loaded_at: on ? now() : null, loaded_by: on ? by : null } : p));
   const load = { ...(o.load || {}) }; if (on && !load.started_at) load.started_at = now();
@@ -311,6 +317,7 @@ async function ship(db, o, { truck = [], papers = [], trailer = '', seal = '', n
   const at = now();
   // photos and ticks sent are kept even when something is still missing (nothing to retake on a second try)
   const tp = await store(db, o.id, truck, 'truck'); const pp = await store(db, o.id, papers, 'bol');
+  o = await fresh(db, o); if (o.status === 'shipped') throw new Error('Already shipped');
   const pallets = (o.pallets || []).map((p) => (p.loaded || !ticked.has(p.n) ? p : { ...p, loaded: true, loaded_at: at, loaded_by: by }));
   const load = { ...(o.load || {}), started_at: o.load?.started_at || at, truck: [...(o.load?.truck || []), ...tp], papers: [...(o.load?.papers || []), ...pp], trailer: String(trailer || o.load?.trailer || o.trailer || '').trim().slice(0, 30), seal: String(seal || o.load?.seal || '').trim().slice(0, 30), note: String(note || o.load?.note || '').trim().slice(0, 1000) };
   const miss = pallets.filter((p) => !p.loaded);
@@ -409,7 +416,7 @@ async function offTruck(db, o, by = '') {
 /** Truck left with all its POs: every pallet of every PO ticked, one truck photo and one signed BOL for all of them.
  *  loaded: ["<orderId>:<pallet n>"]. Ticks and photos sent are kept even when something is still missing. */
 async function shipTruck(db, orders, { truck = [], papers = [], trailer = '', seal = '', note = '', loaded = [], by = '', config = null }) {
-  const open = orders.filter((o) => o.status !== 'shipped'); if (!open.length) throw new Error('Already shipped');
+  const open = (await Promise.all(orders.map((o) => fresh(db, o)))).filter((o) => o.status !== 'shipped'); if (!open.length) throw new Error('Already shipped');
   const sh = open.filter(shortOpen); if (sh.length) throw new Error(`Not enough stock reported on PO ${sh.map((o) => o.po_no || o.so_no).join(', ')} — the warehouse manager decides first: ship short or wait`);
   const none = open.filter((o) => !(o.pallets || []).length); if (none.length) throw new Error(`Build the pallets first: PO ${none.map((o) => o.po_no || o.so_no).join(', ')}`);
   const at = now(); const tk = new Set([].concat(loaded).map(String));
