@@ -39,6 +39,9 @@ module.exports = function planRoutes(router, { db, config }) {
   const G = (fn) => guard(config, fn);
   const role = (req) => req.staff?.role || ST.current()?.role || 'admin';
   const costs = (req) => ST.can(role(req), 'costs');
+  // a link only when this user may open it (the Warehouse manager sees Planning but not Orders / Logistics)
+  const may = (href) => !!href && !ST.deny(ST.current()?.role || 'admin', 'GET', String(href).split(/[?#]/)[0]);
+  const canUpload = () => !ST.deny(ST.current()?.role || 'admin', 'POST', `${B}/upload`);
   const by = (req) => req.staff?.name || 'Admin';
   const pg = (req, res, title, body, tab = 'plan') => res.html(page({ title, req, nav: adminNav(tab), flash: takeFlash(req, res), wide: true, body }));
   const load = async () => { try { return await PN.build(db); } catch (e) { if (/plan_snapshots/.test(e.message)) return null; throw e; } };
@@ -57,7 +60,7 @@ module.exports = function planRoutes(router, { db, config }) {
     <div class="mdrop small" data-filebox data-max="1"><div class="mdrop-box"><input type="file" name="file" accept=".xlsx" aria-label="Planning Availability report"><span class="dz-main" data-main><b>Business Central → Planning Availability</b> — drop or paste the Excel export (.xlsx)</span></div></div>
     <button class="btn">Upload</button></form>`;
   const empty = (req, res) => pg(req, res, 'Planning', html`${head(null, 'Planning', 'Plan → Buy → Ship → Store → Deliver, from Business Central’s Planning Availability report and what the portal knows about every PO and container.')}
-    <div class="card pl-empty"><h2>Start with the report</h2><p>In Business Central run <b>Planning Availability</b> for all items and export it to Excel. Upload it here — nothing else in the portal changes.</p>${upload(true)}</div>`);
+    <div class="card pl-empty"><h2>Start with the report</h2><p>In Business Central run <b>Planning Availability</b> for all items and export it to Excel. Upload it here — nothing else in the portal changes.</p>${canUpload() ? upload(true) : html`<p class="muted">The office uploads it — Planning shows here once it's in.</p>`}</div>`);
 
   // ── PO pop-up: supplier PO → journey stages, quantity, realistic warehouse date ──
   const STG = PN.STAGES;
@@ -73,7 +76,7 @@ module.exports = function planRoutes(router, { db, config }) {
       <span class="pl-pcl"><a href="${`${B}/po/${enc(e.doc)}`}">Open the PO journey →</a></span></span>`;
   };
   // the real PO in Orders (supplier + PO), when the portal has it
-  const realPo = (e) => (e.supplierId ? `/admin/orders/view?supplier=${enc(e.supplierId)}&po=${enc(e.doc)}` : '');
+  const realPo = (e) => (e.supplierId && may('/admin/orders/view') ? `/admin/orders/view?supplier=${enc(e.supplierId)}&po=${enc(e.doc)}` : '');
   // "From stock" with a hover card: on hand today → what earlier orders take → free for this order → left after it
   const fsCell = (l, shown = l.fromStock) => { const k = l.stock; if (!k) return fN(shown);
     return html`<span class="or-pc" tabindex="0" data-popcard>${fN(shown)}<span class="or-pc-card"><b>${l.sku} · stock for this order</b>
@@ -110,7 +113,7 @@ module.exports = function planRoutes(router, { db, config }) {
     const pct = S.orders60.length ? Math.round((S.ok.length / S.orders60.length) * 100) : 100;
     const nextEta = S.onWater.map((e) => e.journey?.eta).filter((d) => d && d >= t).sort()[0];
     const openPcs = S.pos.reduce((a, e) => a + e.supply, 0);
-    const m = (n, l, href, cls = '', sub = '') => html`<a class="${`pl-m ${cls}`}" href="${href}"><b>${n}</b><span>${l}</span>${sub ? html`<em>${sub}</em>` : ''}</a>`;
+    const m = (n, l, href, cls = '', sub = '') => (may(href) ? html`<a class="${`pl-m ${cls}`}" href="${href}"><b>${n}</b><span>${l}</span>${sub ? html`<em>${sub}</em>` : ''}</a>` : html`<div class="${`pl-m ${cls}`}"><b>${n}</b><span>${l}</span>${sub ? html`<em>${sub}</em>` : ''}</div>`);
     let money = null;
     if (cs) {
       const pos = [...new Set(S.pos.map((e) => e.doc))]; let goods = 0; let freight = 0; let duty = 0; let extra = 0;
@@ -132,9 +135,9 @@ module.exports = function planRoutes(router, { db, config }) {
         <section class="pl-st store"><h3><span>4</span>Store</h3>${m(fN(S.stockPcs), 'pcs on hand', `${B}/orders?view=item`, '', `${S.items} items · ${S.zero} at zero`)}${m(S.receiving.length, 'containers unloading / to review', '/admin/warehouse', S.receiving.length ? 'warn' : '')}${m(S.negative.length + S.idle.length, 'stock to check', `${B}/cockpit#cleanup`, S.negative.length ? 'bad' : '', `${S.negative.length} negative · ${S.idle.length} no demand 180 days`)}</section>
         <section class="pl-st deliver"><h3><span>5</span>Deliver</h3>${m(`${pct}%`, `of ${S.orders60.length} customer orders ship complete on time`, `${B}/orders`, pct >= 95 ? 'ok' : pct >= 85 ? 'warn' : 'bad', 'next 60 days')}${m(S.late.length, 'complete but late', `${B}/orders`, S.late.length ? 'warn' : 'ok')}${m(S.none.length, 'can’t ship complete', `${B}/orders`, S.none.length ? 'bad' : 'ok')}${m(S.outbound.length, 'outbound orders in the warehouse', '/admin/outbound')}</section>
       </div>
-      <div class="pl-cols"><section class="card"><h2>Decisions to make</h2>${dec.length ? html`<ul class="pl-dec">${dec.map((d) => html`<li class="${d.cls}"><a href="${d.h}"><b>${d.t}</b><span>${d.s}</span></a></li>`)}</ul>` : html`<p class="muted">Nothing urgent — every customer order in the next 60 days ships complete on time.</p>`}</section>
-        <section class="card">${money ? html`<h2>Open purchase orders — costs recorded</h2><dl class="pl-money"><div><dt>Goods (PO value)</dt><dd>${usd(money.goods)}</dd></div><div><dt>Freight (forwarder invoices)</dt><dd>${usd(money.freight)}</dd></div><div><dt>Duty &amp; customs fees</dt><dd>${usd(money.duty)}</dd></div><div><dt>Other expenses added</dt><dd>${usd(money.extra)}</dd></div><div class="tot"><dt>Supplier payments, last 30 days</dt><dd>${usd(money.paid30)}</dd></div></dl><p class="sub">${money.n} open POs. Open a PO for its full cost trail.</p>` : html`<h2>Costs</h2><p class="muted">Costs are shown to the Admin and Director.</p>`}
-          <h2 class="pl-h2">New report</h2>${upload()}<p class="sub">Business Central → Planning Availability → Excel. A new upload replaces the numbers above; earlier uploads are kept.</p></section></div>
+      <div class="pl-cols"><section class="card"><h2>Decisions to make</h2>${dec.length ? html`<ul class="pl-dec">${dec.map((d) => html`<li class="${d.cls}">${may(d.h) ? html`<a href="${d.h}"><b>${d.t}</b><span>${d.s}</span></a>` : html`<a><b>${d.t}</b><span>${d.s}</span></a>`}</li>`)}</ul>` : html`<p class="muted">Nothing urgent — every customer order in the next 60 days ships complete on time.</p>`}</section>
+        <section class="card">${money ? html`<h2>Open purchase orders — costs recorded</h2><dl class="pl-money"><div><dt>Goods (PO value)</dt><dd>${usd(money.goods)}</dd></div><div><dt>Freight (forwarder invoices)</dt><dd>${usd(money.freight)}</dd></div><div><dt>Duty &amp; customs fees</dt><dd>${usd(money.duty)}</dd></div><div><dt>Other expenses added</dt><dd>${usd(money.extra)}</dd></div><div class="tot"><dt>Supplier payments, last 30 days</dt><dd>${usd(money.paid30)}</dd></div></dl><p class="sub">${money.n} open POs. Open a PO for its full cost trail.</p>` : (canUpload() ? html`<h2>Costs</h2><p class="muted">Costs are shown to the Admin and Director.</p>` : '')}
+          ${canUpload() ? html`<h2 class="pl-h2">New report</h2>${upload()}<p class="sub">Business Central → Planning Availability → Excel. A new upload replaces the numbers above; earlier uploads are kept.</p>` : ''}</section></div>
       <p class="sub pl-note">Warehouse dates of supplier POs come from the portal when it knows them (ready-to-ship check, container ETD / ETA + ${5} days, delivery booked, received); otherwise Business Central’s date. Lead time for restock advice: ${PN.LEAD_DAYS} days.</p>`);
   }));
 
@@ -327,9 +330,9 @@ module.exports = function planRoutes(router, { db, config }) {
         ${acts.length ? html`<div class="pl-acts">${acts.map(([c, k2, txt]) => html`<div><span class="${`pl-chip ${c}`}">${k2}</span><span>${txt}</span></div>`)}</div>` : ''}
         <p class="sub">Suggestions only. Lead times: ${PN.TO_ETD} days ready → ETD, ${PN.TRANSIT} days at sea, ${PN.TO_WH} days port → warehouse, 2 days buffer before the ship date.</p></section>`; })() : '';
     pg(req, res, `PO ${po}`, html`${head(X, '')}<p class="crumbs"><a href="${B}">Planning</a> · PO journey</p>
-      <div class="pl-ph1"><h1>PO ${po}</h1><span class="muted">${sup || ''}</span>${lines[0] ? html` <a class="btn ghost small" href="${`/admin/orders/view?supplier=${lines[0].supplier_id}&po=${enc(lines[0].po)}`}">Open the PO page</a>` : ''}</div>
+      <div class="pl-ph1"><h1>PO ${po}</h1><span class="muted">${sup || ''}</span>${lines[0] && may('/admin/orders/view') ? html` <a class="btn ghost small" href="${`/admin/orders/view?supplier=${lines[0].supplier_id}&po=${enc(lines[0].po)}`}">Open the PO page</a>` : ''}</div>
       <section class="card"><h2>Journey</h2><ol class="pl-steps">${steps.map(([l, d, done]) => html`<li class="${done ? 'done' : d ? 'now' : ''}"><i></i><b>${l}</b><span>${d || '—'}</span></li>`)}</ol>
-        ${first?.c ? html`<p class="sub">Container <a href="${`/admin/orders/shipments/${first.c.id}`}">${first.c.name || first.c.container_no}</a>${first.c.container_no && first.c.name ? ` · ${first.c.container_no}` : ''} · ${first.basis || ''}</p>` : ''}</section>
+        ${first?.c ? html`<p class="sub">Container ${may(`/admin/orders/shipments/${first.c.id}`) ? html`<a href="${`/admin/orders/shipments/${first.c.id}`}">${first.c.name || first.c.container_no}</a>` : first.c.name || first.c.container_no}${first.c.container_no && first.c.name ? ` · ${first.c.container_no}` : ''} · ${first.basis || ''}</p>` : ''}</section>
       <section class="card"><h2>Items</h2><table class="pl-tbl"><tr><th>Item</th><th class="r">Qty</th><th>Stage</th><th>In the warehouse</th><th>Business Central date</th>${cs ? html`<th class="r">Value</th>` : ''}</tr>
         ${(js.length ? js : evs.map((e) => ({ e }))).map(({ l, j, e }) => { const ev = e || evs.find((x) => PN.nsku(x.p.sku) === PN.nsku(l.sku)); return html`<tr><td>${l ? html`<a href="${`${B}/item/${enc(ev?.p.sku || l.sku)}`}"><b>${l.sku}</b></a><div class="sub">${l.product || ''}</div>` : html`<a href="${`${B}/item/${enc(e.p.sku)}`}"><b>${e.p.sku}</b></a>`}</td><td class="r">${fN(l ? l.qty : e.supply)}</td><td>${j ? PN.stageLabel(j.stage) : html`<span class="sub">not in the portal</span>`}</td><td>${j?.wh ? `${j.basis === 'received' ? '' : '≈ '}${sh(j.wh)}` : '—'}${j?.got != null ? html`<div class="sub">${fN(j.got)} ctns counted</div>` : ''}</td><td>${ev ? sh(ev.bc) : '—'}</td>${cs ? html`<td class="r">${l && l.unit_price ? usd(l.qty * l.unit_price) : '—'}</td>` : ''}</tr>`; })}</table></section>
       ${cs ? html`<section class="card"><h2>Costs</h2><dl class="pl-money"><div><dt>Goods (PO value)</dt><dd>${usd(cs.goods)}</dd></div><div><dt>Freight — share of forwarder invoices</dt><dd>${cs.fdocs.length ? usd(cs.freight) : html`<span class="sub">no invoice yet</span>`}</dd></div><div><dt>Duty &amp; customs fees</dt><dd>${cs.duty ? usd(cs.duty) : html`<span class="sub">no entry yet</span>`}</dd></div>${cs.extra.map((x) => html`<div><dt>${catName(x.category)}${x.vendor ? ` · ${x.vendor}` : ''}${x.note ? html` <span class="sub">${x.note}</span>` : ''}</dt><dd>${usd(x.amount)} ${ST.can(role(req), 'delete') ? html`<form method="post" action="${`${B}/expense/${x.id}/delete`}" class="inline" data-confirm="Delete this expense?"><button class="link small">×</button></form>` : ''}</dd></div>`)}<div class="tot"><dt>Total recorded</dt><dd>${usd(cs.total)}</dd></div></dl>

@@ -8161,4 +8161,16 @@ test('planning: Business Central Planning Availability upload → overview, cust
   await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Wk', username: 'wkp', email: 'w@x.com', role: 'warehouse', password: 'temp-pass-1234' } });
   const wl = ck(await req(base, 'POST', '/admin/login', { form: { username: 'wkp', password: 'temp-pass-1234' } })); const wk = ck(await req(base, 'POST', '/admin/profile/password', { cookie: wl, form: { password: 'wkp-pass-56789', confirm: 'wkp-pass-56789' } }));
   assert.equal((await req(base, 'GET', '/admin/plan', { cookie: wk })).status, 403);
+  // Warehouse manager: Planning read only — no costs, no upload, no links into Orders; the Warehouse lead still can't open it
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Whm', username: 'whmp', email: 'whm@x.com', role: 'whmanager', password: 'temp-pass-1234' } });
+  const wml = ck(await req(base, 'POST', '/admin/login', { form: { username: 'whmp', password: 'temp-pass-1234' } })); const wm = ck(await req(base, 'POST', '/admin/profile/password', { cookie: wml, form: { password: 'whm-pass-56789', confirm: 'whm-pass-56789' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Wl', username: 'wlp', email: 'wl@x.com', role: 'whlead', password: 'temp-pass-1234' } });
+  const wll = ck(await req(base, 'POST', '/admin/login', { form: { username: 'wlp', password: 'temp-pass-1234' } })); const wld = ck(await req(base, 'POST', '/admin/profile/password', { cookie: wll, form: { password: 'wlp-pass-56789', confirm: 'wlp-pass-56789' } }));
+  assert.equal((await req(base, 'GET', '/admin/plan', { cookie: wld })).status, 403);
+  pg = (await req(base, 'GET', '/admin/plan', { cookie: wm })).text; assert.match(pg, /Plan · Buy · Ship · Store · Deliver/); assert.match(pg, /href="\/admin\/plan"[^>]*>Planning|>Planning</); assert.doesNotMatch(pg, /New report|Goods \(PO value\)|href="\/admin\/logistics"/);
+  pg = (await req(base, 'GET', '/admin/plan/po/200014', { cookie: wm })).text; assert.match(pg, /Customer orders waiting for this PO/); assert.doesNotMatch(pg, /\/admin\/orders\/view|Add an expense|\$11,010/);
+  assert.equal((await req(base, 'GET', '/admin/plan/orders?view=order', { cookie: wm })).status, 200);
+  assert.equal((await req(base, 'GET', '/admin/plan/item/BCM%20001', { cookie: wm })).status, 200);
+  assert.equal((await req(base, 'POST', '/admin/plan/expense', { cookie: wm, form: { scope: 'po', ref: '200014', amount: '5' } })).status, 403);
+  assert.equal((await req(base, 'GET', '/admin/orders', { cookie: wm })).status, 403);
 });

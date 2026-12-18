@@ -149,6 +149,7 @@ function adminNav(active) {
   }
   if (staff?.role === 'whmanager' || staff?.role === 'whlead') {
     const groups = [{ label: 'Warehouse', href: '/admin/warehouse', active: on('warehouse') }, { label: 'Receiving', href: '/admin/wh', active: on('wh') }, { label: 'Shipping', href: '/admin/whs', active: on('whs') }, { label: 'Outbound', href: '/admin/outbound', active: on('outbound') }];
+    if (staff.role === 'whmanager') groups.push({ label: 'Planning', href: '/admin/plan', active: on('plan') || on('plan-orders') || on('plan-cockpit') });
     return { home: '/admin/warehouse', label: 'Warehouse', groups, settings: null, items: groups, admin: true, lite: true };
   }
   if (staff?.role === 'development') {

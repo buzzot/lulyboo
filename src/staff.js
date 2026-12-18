@@ -9,6 +9,7 @@
 //              No orders, logistics, pricing, payments, bank details; no deleting.
 //   whmanager  Warehouse manager: the Warehouse page (all shipments heading to the warehouse, delivery plans, documents),
 //              Receiving, Shipping and Outbound shipments (adds and edits retail orders) and a price-free shipment view; adds documents, never deletes; doesn't mark shipments delivered.
+//              Also Planning, read only (customer orders, shortages, PO journeys) — no costs, no report upload, no expenses.
 //   whlead     Warehouse lead: everything the Warehouse manager does, but no supplier names and no supplier documents
 //              (packing lists, B/Ls, anything filed to the POs) — only delivery-side documents and the forwarder's arrival notice.
 //   warehouse  Receiving (/admin/wh) and Shipping (/admin/whs): deliveries, arrival photos, pallet counts; outbound pallets, truck, BOL. Never changes order records.
@@ -57,6 +58,8 @@ function deny(role, method, path) {
     if (/\/(delete|remove)(\/|$)/.test(path) && /^\/admin\/outbound(\/|$)/.test(path)) return 'Only an Admin can delete an outbound order.';
     // Outbound shipments: add orders (screenshot / file / typed), edit them, put POs on one truck
     if (/^\/admin\/(wh|whm|whs|outbound|profile|logout)(\/|\.|$)/.test(path)) return null;
+    // Planning (Business Central plan, read only — no costs, no report upload, no expenses): the Warehouse manager only
+    if (role === 'whmanager' && get && /^\/admin\/plan(\/|$)/.test(path)) return null;
     if (/^\/admin\/warehouse\/receipts\/[^/]+\/delivered$/.test(path)) return 'The office marks a shipment delivered. Send it back for a recount if something is wrong.';
     if (/\/(delete|remove)(\/|$)/.test(path)) return 'The Warehouse manager can add documents but not delete them.';
     if (/^\/admin\/warehouse(\/|\.|$)/.test(path)) return null;
