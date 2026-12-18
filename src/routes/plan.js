@@ -42,6 +42,7 @@ module.exports = function planRoutes(router, { db, config }) {
   // a link only when this user may open it (the Warehouse manager sees Planning but not Orders / Logistics)
   const may = (href) => !!href && !ST.deny(ST.current()?.role || 'admin', 'GET', String(href).split(/[?#]/)[0]);
   const canUpload = () => !ST.deny(ST.current()?.role || 'admin', 'POST', `${B}/upload`);
+  const newerOnly = (req) => role(req) === 'whmanager';
   const by = (req) => req.staff?.name || 'Admin';
   const pg = (req, res, title, body, tab = 'plan') => res.html(page({ title, req, nav: adminNav(tab), flash: takeFlash(req, res), wide: true, body }));
   const load = async () => { try { return await PN.build(db); } catch (e) { if (/plan_snapshots/.test(e.message)) return null; throw e; } };
@@ -136,8 +137,8 @@ module.exports = function planRoutes(router, { db, config }) {
         <section class="pl-st deliver"><h3><span>5</span>Deliver</h3>${m(`${pct}%`, `of ${S.orders60.length} customer orders ship complete on time`, `${B}/orders`, pct >= 95 ? 'ok' : pct >= 85 ? 'warn' : 'bad', 'next 60 days')}${m(S.late.length, 'complete but late', `${B}/orders`, S.late.length ? 'warn' : 'ok')}${m(S.none.length, 'can’t ship complete', `${B}/orders`, S.none.length ? 'bad' : 'ok')}${m(S.outbound.length, 'outbound orders in the warehouse', '/admin/outbound')}</section>
       </div>
       <div class="pl-cols"><section class="card"><h2>Decisions to make</h2>${dec.length ? html`<ul class="pl-dec">${dec.map((d) => html`<li class="${d.cls}">${may(d.h) ? html`<a href="${d.h}"><b>${d.t}</b><span>${d.s}</span></a>` : html`<a><b>${d.t}</b><span>${d.s}</span></a>`}</li>`)}</ul>` : html`<p class="muted">Nothing urgent — every customer order in the next 60 days ships complete on time.</p>`}</section>
-        <section class="card">${money ? html`<h2>Open purchase orders — costs recorded</h2><dl class="pl-money"><div><dt>Goods (PO value)</dt><dd>${usd(money.goods)}</dd></div><div><dt>Freight (forwarder invoices)</dt><dd>${usd(money.freight)}</dd></div><div><dt>Duty &amp; customs fees</dt><dd>${usd(money.duty)}</dd></div><div><dt>Other expenses added</dt><dd>${usd(money.extra)}</dd></div><div class="tot"><dt>Supplier payments, last 30 days</dt><dd>${usd(money.paid30)}</dd></div></dl><p class="sub">${money.n} open POs. Open a PO for its full cost trail.</p>` : (canUpload() ? html`<h2>Costs</h2><p class="muted">Costs are shown to the Admin and Director.</p>` : '')}
-          ${canUpload() ? html`<h2 class="pl-h2">New report</h2>${upload()}<p class="sub">Business Central → Planning Availability → Excel. A new upload replaces the numbers above; earlier uploads are kept.</p>` : ''}</section></div>
+        <section class="card">${money ? html`<h2>Open purchase orders — costs recorded</h2><dl class="pl-money"><div><dt>Goods (PO value)</dt><dd>${usd(money.goods)}</dd></div><div><dt>Freight (forwarder invoices)</dt><dd>${usd(money.freight)}</dd></div><div><dt>Duty &amp; customs fees</dt><dd>${usd(money.duty)}</dd></div><div><dt>Other expenses added</dt><dd>${usd(money.extra)}</dd></div><div class="tot"><dt>Supplier payments, last 30 days</dt><dd>${usd(money.paid30)}</dd></div></dl><p class="sub">${money.n} open POs. Open a PO for its full cost trail.</p>` : (!newerOnly(req) ? html`<h2>Costs</h2><p class="muted">Costs are shown to the Admin and Director.</p>` : '')}
+          ${canUpload() ? html`<h2 class="pl-h2">New report</h2>${upload()}<p class="sub">Business Central → Planning Availability → Excel. A new upload replaces the numbers above; earlier uploads are kept.${newerOnly(req) ? ` Only a report dated after ${sh(X.snap.report_date)} can be uploaded.` : ''}</p>` : ''}</section></div>
       <p class="sub pl-note">Warehouse dates of supplier POs come from the portal when it knows them (ready-to-ship check, container ETD / ETA + ${5} days, delivery booked, received); otherwise Business Central’s date. Lead time for restock advice: ${PN.LEAD_DAYS} days.</p>`);
   }));
 
@@ -146,6 +147,11 @@ module.exports = function planRoutes(router, { db, config }) {
     const f = [].concat(files?.file || []).flat().find((x) => x?.buffer?.length);
     if (!f) { flash(res, 'warn', 'Choose the Planning Availability Excel file first'); return res.redirect(B); }
     let r; try { r = PN.parseFile(f.buffer); } catch (e) { flash(res, 'warn', e.message); return res.redirect(B); }
+    if (newerOnly(req)) {   // the Warehouse manager may only bring Planning forward, never replace it with an older or same-day report
+      const cur = (await db.list('plan_snapshots', { order: 'created_at.desc', limit: 1 }).catch(() => []))[0];
+      if (!r.report_date) { flash(res, 'warn', 'Can’t read the report date in this file — ask the office to upload it'); return res.redirect(B); }
+      if (cur?.report_date && String(r.report_date) <= String(cur.report_date).slice(0, 10)) { flash(res, 'warn', `This report is dated ${sh(r.report_date)}. Planning already has the report of ${sh(cur.report_date)} — only a newer one can replace it.`); return res.redirect(B); }
+    }
     try { await db.insert('plan_snapshots', { filename: String(f.name || '').slice(0, 160), report_date: r.report_date, items: r.items, stats: { items: r.items.length, rows: r.items.reduce((a, i) => a + i.rows.length, 0) }, created_by: by(req), created_at: new Date().toISOString() }); }
     catch (e) { flash(res, 'warn', /plan_snapshots/.test(e.message) ? 'Run supabase/plan.sql in Supabase first' : e.message); return res.redirect(B); }
     flash(res, 'ok', `Report read: ${r.items.length} items${r.report_date ? ` · ${sh(r.report_date)}` : ''}`); res.redirect(B);

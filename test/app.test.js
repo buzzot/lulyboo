@@ -8167,7 +8167,16 @@ test('planning: Business Central Planning Availability upload → overview, cust
   await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'Wl', username: 'wlp', email: 'wl@x.com', role: 'whlead', password: 'temp-pass-1234' } });
   const wll = ck(await req(base, 'POST', '/admin/login', { form: { username: 'wlp', password: 'temp-pass-1234' } })); const wld = ck(await req(base, 'POST', '/admin/profile/password', { cookie: wll, form: { password: 'wlp-pass-56789', confirm: 'wlp-pass-56789' } }));
   assert.equal((await req(base, 'GET', '/admin/plan', { cookie: wld })).status, 403);
-  pg = (await req(base, 'GET', '/admin/plan', { cookie: wm })).text; assert.match(pg, /Plan · Buy · Ship · Store · Deliver/); assert.match(pg, /href="\/admin\/plan"[^>]*>Planning|>Planning</); assert.doesNotMatch(pg, /New report|Goods \(PO value\)|href="\/admin\/logistics"/);
+  pg = (await req(base, 'GET', '/admin/plan', { cookie: wm })).text; assert.match(pg, /Plan · Buy · Ship · Store · Deliver/); assert.match(pg, /Only a report dated after Dec 17 can be uploaded/); assert.doesNotMatch(pg, /Goods \(PO value\)|Costs are shown|href="\/admin\/logistics"/);
+  // upload: only a report newer than the one in Planning
+  const wup = async (buf) => { const fd = new FormData(); fd.append('file', new Blob([buf]), 'CBR.xlsx'); const r = await fetch(`${base}/admin/plan/upload`, { method: 'POST', body: fd, headers: { cookie: wm }, redirect: 'manual' }); return r; };
+  const nsnap = () => db.tables.plan_snapshots.length; const n0s = nsnap();
+  const flashOf = (r) => decodeURIComponent((r.headers.getSetCookie?.() || []).join(';'));
+  let wr = await wup(xlsx); assert.equal(wr.status, 303); assert.equal(nsnap(), n0s, 'same date refused');
+  const xlsxOf = (date) => zip([{ name: 'xl/workbook.xml', data: '<workbook><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>' }, { name: 'xl/_rels/workbook.xml.rels', data: '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>' }, { name: 'xl/worksheets/sheet1.xml', data: sheet([[...rows[0].slice(0, 11), date], ...rows.slice(1)]) }], { paths: true });
+  wr = await wup(xlsxOf('December 10, 2026')); assert.equal(nsnap(), n0s, 'older refused');
+  wr = await wup(xlsxOf('December 18, 2026')); assert.equal(nsnap(), n0s + 1, 'newer accepted'); assert.equal(db.tables.plan_snapshots.at(-1).report_date, '2026-12-18'); assert.equal(db.tables.plan_snapshots.at(-1).created_by != null, true);
+  db.tables.plan_snapshots.pop();
   pg = (await req(base, 'GET', '/admin/plan/po/200014', { cookie: wm })).text; assert.match(pg, /Customer orders waiting for this PO/); assert.doesNotMatch(pg, /\/admin\/orders\/view|Add an expense|\$11,010/);
   assert.equal((await req(base, 'GET', '/admin/plan/orders?view=order', { cookie: wm })).status, 200);
   assert.equal((await req(base, 'GET', '/admin/plan/item/BCM%20001', { cookie: wm })).status, 200);
