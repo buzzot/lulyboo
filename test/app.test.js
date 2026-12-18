@@ -8216,3 +8216,38 @@ test('shipping fixes: pick-ups by date count every open PO; "Not enough?" from t
   assert.equal(O.pallets.length, 3); assert.equal(O.pallets[2].ctns, 16); assert.ok(O.pallets[2].photo?.path, 'the photo taken before "Not enough?" is kept');
   assert.equal(O.short.status, 'open'); assert.deepEqual(O.short.lines.l1, { sku: 'SGNB 001', need: 10, have: 7 }); assert.match(O.short.note, /shelf empty/);
 });
+
+test('shipping photos are saved the moment they are taken: a reload keeps them; the pallet uses the saved photo; × removes it; the truck ships with photos saved earlier', async (t) => {
+  const OB = require('../src/outbound'); const PL = require('../src/planning');
+  const db = seedDb(); const { server, base } = await startServer(db); t.after(() => server.close());
+  const ck = (r) => r.cookies.map((x) => x.split(';')[0]).join('; ');
+  const owner = ck(await req(base, 'POST', '/admin/login', { form: { password: 'pw-test' } }));
+  await req(base, 'POST', '/admin/users', { cookie: owner, form: { name: 'w', username: 'wsn', email: 'wsn@x.com', role: 'warehouse', password: 'temp-pass-1234' } });
+  const wl = ck(await req(base, 'POST', '/admin/login', { form: { username: 'wsn', password: 'temp-pass-1234' } })); const wk = ck(await req(base, 'POST', '/admin/profile/password', { cookie: wl, form: { password: 'wsn-pass-56789', confirm: 'wsn-pass-56789' } }));
+  const o = await db.insert('outbound_orders', { customer: 'Burlington', po_no: 'P-S', status: 'planned', pickup_date: PL.today(), labels_at: '2026-12-14T10:00:00Z', lines: [{ id: 'l1', sku: 'A 001', qty: 48, upc: 24 }], pallets: [], load: {}, log: [] });
+  const snap = async (kind, name) => { const fd = new FormData(); fd.append('kind', kind); fd.append('photo', new Blob([Buffer.from('jpg-' + name)], { type: 'image/jpeg' }), name); const r = await fetch(`${base}/admin/whs/${o.id}/snap`, { method: 'POST', headers: { cookie: wk, accept: 'application/json' }, body: fd }); return r.json(); };
+  // pallet photo saved while the popup is open → after a reload the popup shows it, the tile isn't required any more
+  const a = await snap('pallet', 'a.jpg'); assert.equal(a.ok, true);
+  let O = await db.get('outbound_orders', o.id); assert.equal(O.load.pallet_draft.length, 1);
+  let pg = (await req(base, 'GET', `/admin/whs/${o.id}`, { cookie: wk })).text;
+  assert.match(pg, new RegExp(`data-snap-path="${a.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`)); assert.match(pg, /data-snap-up="\/admin\/whs\/[^"]+\/snap" data-snap-kind="pallet"/);
+  // × removes it (and the file)
+  const fd0 = new FormData(); fd0.append('path', a.path); assert.equal((await (await fetch(`${base}/admin/whs/${o.id}/snap/remove`, { method: 'POST', headers: { cookie: wk }, body: fd0 })).json()).ok, true);
+  O = await db.get('outbound_orders', o.id); assert.equal(O.load.pallet_draft.length, 0);
+  // a new photo, then "Save pallet" without sending a photo again → the pallet gets the saved photo, the draft is cleared
+  const b = await snap('pallet', 'b.jpg');
+  const fd = new FormData(); fd.append('c_l1', '2');
+  assert.equal((await fetch(`${base}/admin/whs/${o.id}/pallet`, { method: 'POST', headers: { cookie: wk }, body: fd, redirect: 'manual' })).status, 303);
+  O = await db.get('outbound_orders', o.id); assert.equal(O.pallets.length, 1); assert.equal(O.pallets[0].photo.path, b.path); assert.equal(O.load.pallet_draft.length, 0);
+  // the photo route gives a small thumbnail when asked (falls back to the file if it isn't an image)
+  assert.equal((await req(base, 'GET', `/admin/whs/photo/${o.id}?path=${encodeURIComponent(b.path)}&w=thumb`, { cookie: wk })).status, 200);
+  // truck: the truck photo is saved first; the page reloads; "Truck left" with only the BOL photo ships
+  await db.update('outbound_orders', { id: o.id }, { status: 'ready' });
+  const tr = await snap('truck', 'truck.jpg'); assert.equal(tr.ok, true);
+  pg = (await req(base, 'GET', `/admin/whs/${o.id}/load`, { cookie: wk })).text; assert.match(pg, /data-snap-kind="truck"/); assert.match(pg, /wr-th ok/);
+  const fs = new FormData(); fs.append('loaded', '1'); fs.append('trailer', 'CAJU7332872'); fs.append('papers', new Blob([Buffer.from('bol')], { type: 'image/jpeg' }), 'bol.jpg');
+  assert.equal((await fetch(`${base}/admin/whs/${o.id}/ship`, { method: 'POST', headers: { cookie: wk }, body: fs, redirect: 'manual' })).status, 303);
+  O = await db.get('outbound_orders', o.id); assert.equal(O.status, 'shipped'); assert.deepEqual(O.load.truck.map((f) => f.path), [tr.path]); assert.equal(O.load.papers.length, 1);
+  // nothing can be added after it shipped
+  assert.equal((await snap('truck', 'late.jpg')).ok, false);
+});

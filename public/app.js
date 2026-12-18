@@ -3397,38 +3397,100 @@
 })();
 
 // Receiving: photo tiles show thumbnails of what was taken; quick carton chips fill the number
+// Shipping tiles with data-snap-up also save each photo the moment it's taken (a phone may reload the page while the camera
+// is open — the photos already taken come back). Thumbnails are small copies: a full phone photo costs ~40 MB of memory to show.
 (function () {
+  var es = (document.documentElement.lang || '').slice(0, 2) === 'es';
+  var SAVING = es ? 'Guardando fotos…' : 'Saving photos…';
+  // a small JPEG of the photo (decoded once, then the full image is let go)
+  function thumb(f, done) {
+    if (f._th || f._thb || !/^image\//.test(f.type || '')) return;
+    f._thb = true; var url = URL.createObjectURL(f), img = new Image();
+    img.onload = function () {
+      try { var k = Math.min(1, 160 / Math.max(img.naturalWidth, img.naturalHeight)); var c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); f._th = c.toDataURL('image/jpeg', 0.7); c.width = c.height = 0; } catch (err) { /* keep the placeholder */ }
+      URL.revokeObjectURL(url); img.src = ''; done();
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); done(); };
+    img.src = url;
+  }
+  function savedCount(tile) { var s = tile.querySelector('[data-snap-saved]'); return s ? s.children.length : 0; }
   // each tap adds photos (phones take one at a time); × removes one; the form waits until every required tile has one
   function render(tile) {
     var inp = tile.querySelector('input[type=file]'), box = tile.querySelector('[data-snap-thumbs]'), keep = inp._keep || [];
     if (box) { box.innerHTML = ''; keep.forEach(function (f, i) {
-      var w = document.createElement('span'); w.className = 'wr-th';
-      if (/^image\//.test(f.type)) { var img = document.createElement('img'); img.alt = f.name; img.src = URL.createObjectURL(f); w.appendChild(img); } else { w.textContent = f.name; }
+      var w = document.createElement('span'); w.className = 'wr-th' + (f._st ? ' ' + f._st : '');
+      if (/^image\//.test(f.type)) { if (f._th) { var img = document.createElement('img'); img.alt = f.name; img.src = f._th; w.appendChild(img); } else { w.classList.add('wait'); thumb(f, function () { render(tile); }); } } else { w.textContent = f.name; }
+      if (f._st === 'ok') { var ok = document.createElement('i'); ok.className = 'wr-thok'; ok.textContent = '✓'; w.appendChild(ok); }
+      if (f._st === 'err') w.title = tile.getAttribute('data-snap-err') || '';
       var x = document.createElement('button'); x.type = 'button'; x.className = 'wr-thx'; x.setAttribute('data-snap-rm', i); x.setAttribute('aria-label', 'Remove photo'); x.textContent = '×'; w.appendChild(x); box.appendChild(w);
     }); }
-    tile.classList.toggle('has', keep.length > 0);
-    var b = tile.querySelector('b'); if (b) { if (!b.getAttribute('data-l')) b.setAttribute('data-l', b.textContent); b.textContent = b.getAttribute('data-l') + (keep.length ? ' · ' + keep.length + ' photo' + (keep.length > 1 ? 's' : '') : ''); }
-    var more = tile.querySelector('[data-snap-more]'); if (more) more.hidden = !keep.length;
-    try { var dt = new DataTransfer(); keep.forEach(function (f) { dt.items.add(f); }); inp.files = dt.files; } catch (err) { /* old browser: keeps the last pick */ }
+    var n = keep.length + savedCount(tile);
+    tile.classList.toggle('has', n > 0);
+    var b = tile.querySelector('b'); if (b) { if (!b.getAttribute('data-l')) b.setAttribute('data-l', b.textContent); b.textContent = b.getAttribute('data-l') + (n ? ' · ' + n + ' photo' + (n > 1 ? 's' : '') : ''); }
+    var more = tile.querySelector('[data-snap-more]'); if (more) more.hidden = !n;
+    // the form sends only photos not saved yet
+    try { var dt = new DataTransfer(); keep.forEach(function (f) { if (f._st !== 'ok' && f._st !== 'up') dt.items.add(f); }); inp.files = dt.files; } catch (err) { /* old browser: keeps the last pick */ }
     gate(tile.closest('form'));
   }
   function gate(form) {
-    if (!form) return; var req = form.querySelectorAll('[data-snap-req]'); if (!req.length) return;
-    var miss = Array.prototype.filter.call(req, function (t) { var i = t.querySelector('input[type=file]'); return !(i._keep || []).length && !(i.files && i.files.length); });
-    var btn = form.querySelector('[data-snap-go]'); if (btn) { btn.disabled = miss.length > 0; var n = form.querySelector('[data-snap-need]'); if (n) n.textContent = miss.length ? (form.getAttribute('data-snap-msg') || 'Add at least one photo of') + ' ' + miss.map(function (t) { return (t.querySelector('b').getAttribute('data-l') || t.querySelector('b').textContent).toLowerCase(); }).join(' ' + (form.getAttribute('data-snap-and') || 'and') + ' ') : ''; }
+    if (!form) return;
+    var btn = form.querySelector('[data-snap-go]'); var need = btn ? form.querySelector('[data-snap-need]') : null;
+    var busy = Array.prototype.some.call(form.querySelectorAll('[data-snap] input[type=file]'), function (i) { return (i._keep || []).some(function (f) { return f._st === 'up'; }); });
+    var req = form.querySelectorAll('[data-snap-req]');
+    var miss = Array.prototype.filter.call(req, function (t) { var i = t.querySelector('input[type=file]'); return !(i._keep || []).length && !(i.files && i.files.length) && !savedCount(t); });
+    if (!req.length && !busy && !form.hasAttribute('data-snap-busy')) return;
+    if (busy) form.setAttribute('data-snap-busy', ''); else form.removeAttribute('data-snap-busy');
+    if (btn) btn.disabled = busy || miss.length > 0;
+    if (need) need.textContent = busy ? SAVING : miss.length ? (form.getAttribute('data-snap-msg') || 'Add at least one photo of') + ' ' + miss.map(function (t) { var b = t.querySelector('b'); return ((b && (b.getAttribute('data-l') || b.textContent)) || '').toLowerCase(); }).join(' ' + (form.getAttribute('data-snap-and') || 'and') + ' ') : '';
+  }
+  function post(url, fd, cb) {
+    var x = new XMLHttpRequest(); x.open('POST', url); x.setRequestHeader('Accept', 'application/json');
+    x.onload = function () { var j = null; try { j = JSON.parse(x.responseText); } catch (err) { /* not json */ } cb(x.status < 300 && j && j.ok ? j : null); };
+    x.onerror = x.ontimeout = function () { cb(null); }; x.timeout = 120000; x.send(fd);
+  }
+  function unsave(url, path) { if (!url || !path) return; var fd = new FormData(); fd.append('path', path); post(url, fd, function () {}); }
+  function upload(tile, f) {
+    var url = tile.getAttribute('data-snap-up'); if (!url || !window.FormData || !window.XMLHttpRequest) return;
+    f._st = 'up';
+    var sh = window.LBUpload && window.LBUpload.shrink ? window.LBUpload.shrink(f, 2016, 0.82) : Promise.resolve(f);
+    sh.then(function (small) {
+      var fd = new FormData(); fd.append('kind', tile.getAttribute('data-snap-kind') || ''); fd.append('photo', small, small.name || 'photo.jpg');
+      post(url, fd, function (j) {
+        if (f._gone) { if (j) unsave(j.del, j.path); return; }   // removed while it was saving
+        if (j) { f._st = 'ok'; f._path = j.path; f._del = j.del; } else f._st = 'err';
+        render(tile);
+      });
+    });
   }
   document.addEventListener('change', function (e) {
     var inp = e.target; if (!inp.closest || inp.type !== 'file') return; var tile = inp.closest('[data-snap]'); if (!tile) return;
+    var live = tile.hasAttribute('data-snap-up'); var fresh = [];
     var keep = inp._keep || [];
-    Array.prototype.forEach.call(inp.files || [], function (f) { if (!keep.some(function (k) { return k.name === f.name && k.size === f.size && k.lastModified === f.lastModified; })) keep.push(f); });
-    inp._keep = keep.slice(0, 12); render(tile);
+    if (live && !inp.multiple) { // one photo only (the pallet): a new one replaces what was taken before
+      keep.forEach(function (f) { f._gone = true; if (f._st === 'ok') unsave(f._del, f._path); }); keep = [];
+      var sv = tile.querySelector('[data-snap-saved]'); if (sv) Array.prototype.slice.call(sv.children).forEach(function (el) { unsave(el.getAttribute('data-snap-del'), el.getAttribute('data-snap-path')); el.parentNode.removeChild(el); });
+    }
+    Array.prototype.forEach.call(inp.files || [], function (f) { if (!keep.some(function (k) { return k.name === f.name && k.size === f.size && k.lastModified === f.lastModified; })) { keep.push(f); fresh.push(f); } });
+    inp._keep = keep.slice(0, 12);
+    if (live) fresh.forEach(function (f) { if (inp._keep.indexOf(f) >= 0) upload(tile, f); });
+    render(tile);
   });
   document.addEventListener('click', function (e) {
     var x = e.target.closest && e.target.closest('[data-snap-rm]'); if (!x) return;
     e.preventDefault(); e.stopPropagation();
     var tile = x.closest('[data-snap]'), inp = tile.querySelector('input[type=file]');
+    var f = (inp._keep || [])[Number(x.getAttribute('data-snap-rm'))];
+    if (f) { f._gone = true; if (f._st === 'ok') unsave(f._del, f._path); }
     (inp._keep || []).splice(Number(x.getAttribute('data-snap-rm')), 1); render(tile);
   }, true);
+  document.addEventListener('click', function (e) { // × on a photo saved earlier (shown after a reload)
+    var x = e.target.closest && e.target.closest('[data-snap-unsave]'); if (!x) return;
+    e.preventDefault(); e.stopPropagation();
+    var th = x.closest('[data-snap-path]'), tile = x.closest('[data-snap]');
+    unsave(th.getAttribute('data-snap-del'), th.getAttribute('data-snap-path')); th.parentNode.removeChild(th); render(tile);
+  }, true);
+  document.querySelectorAll('[data-snap]').forEach(function (t) { if (savedCount(t)) render(t); });
   document.querySelectorAll('[data-snap-req]').forEach(function (t) { gate(t.closest('form')); });
   document.addEventListener('click', function (e) {
     var c = e.target.closest && e.target.closest('[data-wr-set]'); if (!c) return;
@@ -3688,7 +3750,7 @@
     var form = e.target; if (!form.matches || !form.matches('form[data-shrink]') || e.defaultPrevented) return;
     var items = [];
     form.querySelectorAll('input[type=file]').forEach(function (inp) {
-      var list = (inp._keep && inp._keep.length) ? inp._keep : Array.prototype.slice.call(inp.files || []);
+      var list = (inp._keep && inp._keep.length) ? inp._keep.filter(function (f) { return f._st !== 'ok' && f._st !== 'up'; }) : Array.prototype.slice.call(inp.files || []);
       list.forEach(function (f) { items.push({ name: inp.name, file: f, doc: inp.hasAttribute('data-doc') }); });
     });
     if (!items.length || !window.XMLHttpRequest || !window.FormData) return; // no photos: the normal submit

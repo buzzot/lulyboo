@@ -189,16 +189,42 @@ async function addPallet(db, o, { items = {}, lb, h, photo = [], by = '', config
   if (o.status === 'shipped') throw new Error('Already shipped');
   const list = (o.lines || []).map((l) => ({ line: l.id, ctns: n0(items[l.id]) })).filter((x) => x.ctns);
   if (!list.length) throw new Error('Enter the cartons');
-  const ph = await store(db, o.id, photo, 'pallet'); if (!ph.length) throw new Error('Take a photo of the wrapped pallet');
+  const ph = await store(db, o.id, photo, 'pallet');
   o = await fresh(db, o); if (o.status === 'shipped') throw new Error('Already shipped');
-  const pallets = [...(o.pallets || []), { n: (o.pallets || []).length + 1, items: list, ctns: list.reduce((a, x) => a + x.ctns, 0), lb: n0(lb) || null, h: n0(h) || null, photo: ph[0], at: now(), by, loaded: false }];
+  // photos saved while the popup was open (each photo is saved the moment it's taken) + any sent with the form; the newest is the pallet's
+  const drafts = o.load?.pallet_draft || []; const all = [...drafts, ...ph];
+  if (!all.length) throw new Error('Take a photo of the wrapped pallet');
+  const pic = all[all.length - 1]; const extra = all.filter((f) => f !== pic).map((f) => f.path);
+  const pallets = [...(o.pallets || []), { n: (o.pallets || []).length + 1, items: list, ctns: list.reduce((a, x) => a + x.ctns, 0), lb: n0(lb) || null, h: n0(h) || null, photo: { name: pic.name, path: pic.path, type: pic.type, at: pic.at }, at: now(), by, loaded: false }];
   const first = o.status === 'planned';
   // a pallet added after "Ready" → building again until marked ready once more
-  const patch = { pallets, status: first || o.status === 'ready' ? 'building' : o.status, ...(first ? { started_at: now(), started_by: by } : {}), updated_at: now() };
+  const patch = { pallets, status: first || o.status === 'ready' ? 'building' : o.status, ...(first ? { started_at: now(), started_by: by } : {}), ...(drafts.length ? { load: { ...(o.load || {}), pallet_draft: [] } } : {}), updated_at: now() };
+  if (extra.length) await Promise.resolve(db.docs.remove(extra)).catch(() => null);
   await db.update(T_, { id: o.id }, patch);
   const next = { ...o, ...patch };
   if (first) await announce(db, config, next, 'start').catch((e) => console.error('Outbound start notice failed:', e.message));
   return autoReady(db, next, { by, config });
+}
+// ── photos saved the moment they are taken (a phone may reload the page while the camera is open — nothing is lost) ──
+//    pallet → load.pallet_draft (becomes the next pallet's photo) · truck / papers → load.truck / load.papers (kept for "Truck left")
+const SNAP = { pallet: 'pallet_draft', truck: 'truck', papers: 'papers' };
+async function snapAdd(db, o, kind, file, by = '') {
+  const k = SNAP[kind]; if (!k) throw new Error('Unknown photo');
+  if (o.status === 'shipped') throw new Error('Already shipped');
+  const [f] = await store(db, o.id, [file], kind === 'papers' ? 'bol' : kind); if (!f) throw new Error('No photo');
+  o = await fresh(db, o); if (o.status === 'shipped') { await Promise.resolve(db.docs.remove([f.path])).catch(() => null); throw new Error('Already shipped'); }
+  const saved = { ...f, by };
+  await db.update(T_, { id: o.id }, { load: { ...(o.load || {}), [k]: [...(o.load?.[k] || []), saved] }, updated_at: now() });
+  return saved;
+}
+async function snapRemove(db, o, path) {
+  o = await fresh(db, o); if (o.status === 'shipped') throw new Error('Already shipped');
+  const load = { ...(o.load || {}) }; let hit = false;
+  for (const k of Object.values(SNAP)) { const a = load[k] || []; const b = a.filter((f) => f.path !== path); if (b.length !== a.length) { hit = true; load[k] = b; } }
+  if (!hit) return false;
+  await db.update(T_, { id: o.id }, { load, updated_at: now() });
+  await Promise.resolve(db.docs.remove([path])).catch(() => null);
+  return true;
 }
 /** Every item has all its cartons on pallets (an item reported short: all the cartons there are) → the PO is Ready by itself. */
 function complete(o) {
@@ -374,7 +400,7 @@ async function reopen(db, o, by = '') {
 }
 
 /** Photo paths kept on an order (pallets, truck, BOL, staged). */
-const photoPaths = (o) => [...(o.pallets || []).map((p) => p.photo?.path), ...['truck', 'papers', 'staged'].flatMap((k) => (o.load?.[k] || []).map((f) => f.path)), ...(o.short?.photos || []).map((f) => f.path)].filter(Boolean);
+const photoPaths = (o) => [...(o.pallets || []).map((p) => p.photo?.path), ...['truck', 'papers', 'staged', 'pallet_draft'].flatMap((k) => (o.load?.[k] || []).map((f) => f.path)), ...(o.short?.photos || []).map((f) => f.path)].filter(Boolean);
 // ── one truck = several POs (same carrier load #) ─────────────────────────────
 /** The truck an order goes on: its carrier load # (spaces/case ignored), or '' (a truck of its own). */
 const truckKey = (o) => String(o?.load_no || '').toUpperCase().replace(/\s+/g, '');
@@ -820,4 +846,4 @@ async function bolChecked(db, o, by = '') {
 }
 const bolWarn = (o) => (o.bol_check && !o.bol_check.checked ? o.bol_check.real || 0 : 0);
 
-module.exports = { shippedEmail, poSpot, spotOf, lineGaps, complete, autoReady, sweepReady, reportShort, decideShort, shortOpen, shortText, SHORT_WHY, closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
+module.exports = { snapAdd, snapRemove, SNAP, shippedEmail, poSpot, spotOf, lineGaps, complete, autoReady, sweepReady, reportShort, decideShort, shortOpen, shortText, SHORT_WHY, closeWithBol, readClose, previewClose, bolChecked, bolWarn, bolDiff, restorePlan, needsRestore, readBol, custFromBol, matchBol, applyBol, npo, truckKey, truckOf, trucks, truckSum, putOnTruck, offTruck, shipTruck, sharedPaths, photoPaths, resetShipment, STATUS, markReady, spots, setLabels, late, all, get, parseNote, ctnsOf, packOf, packCtx, packFor, suggest, perPallet, calc, planCheck, nsku, summary, clean, create, save, addPallet, removePallet, tick, ship, reopen, announce, labelsPdf, reportPdf, extract, isMissing, nameOf, T_ };
